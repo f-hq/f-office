@@ -247,6 +247,7 @@ impl Work<'_> {
     /// Makes the main part the part at work again, and keeps the part that was at work among the
     /// parts beside it when an edit changed it.
     pub(super) fn leave_focus(&mut self) -> Result<(), Refusal> {
+        self.drop_emptied_fields()?;
         self.settle_moves()?;
         self.follow_text_boxes()?;
         let Some(main) = self.main.take() else {

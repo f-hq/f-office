@@ -4,7 +4,8 @@
 use f_office_xml::{NodeKey, escaped};
 
 use super::super::markup::{check_unlocked, index_in_parent, w_name};
-use super::super::text_fields::fields_of;
+use super::super::objects::paragraph_of;
+use super::super::text_fields::{HeldField, broken_marks, fields_of};
 use super::super::{BlockChange, EditRange, Refusal};
 use super::order::w_prefix;
 use super::{Work, check_range};
@@ -45,9 +46,7 @@ impl Work<'_> {
                     .filter(|held| held.field.added && touched(&held.runs))
                     .flat_map(|held| held.marks);
                 for mark in gone.collect::<Vec<_>>() {
-                    let run = self.part.parent(mark).ok_or(Refusal::NotEditable)?;
-                    self.remove(mark)?;
-                    self.remove_emptied(vec![run])?;
+                    self.remove_field_mark(mark)?;
                 }
             }
             Some(instruction) => {
@@ -64,6 +63,65 @@ impl Work<'_> {
         self.changes
             .record(BlockChange::Changed { node: paragraph });
         Ok(())
+    }
+
+    /// Takes away each field that an edit made and whose result, or one of whose marks, the edits of
+    /// the transaction removed from a paragraph.
+    pub(super) fn drop_emptied_fields(&mut self) -> Result<(), Refusal> {
+        let number = self.part.number();
+        let blocks = self.changes.blocks.iter().map(|change| change.node());
+        let texts = self.changes.text.iter().map(|one| one.paragraph);
+        let mut touched: Vec<NodeKey> = texts.chain(blocks).collect();
+        touched.retain(|paragraph| {
+            paragraph.part() == number
+                && self.part.is(*paragraph, W, "p")
+                && self.part.parent(*paragraph).is_some()
+        });
+        touched.sort_unstable();
+        touched.dedup();
+        for paragraph in touched {
+            let fields = fields_of(&self.part, paragraph).into_iter();
+            let emptied = fields.filter(|held| held.field.added && held.runs.is_empty());
+            for mark in emptied.flat_map(|held| held.marks).collect::<Vec<_>>() {
+                self.remove_field_mark(mark)?;
+            }
+            let broken = broken_marks(&self.part, paragraph);
+            if broken.is_empty() {
+                continue;
+            }
+            // A field may go on in another paragraph.
+            let root = self.part.root_element().map_err(Refusal::Xml)?;
+            let everywhere = broken_marks(&self.part, root);
+            for mark in broken.into_iter().filter(|mark| everywhere.contains(mark)) {
+                self.remove_field_mark(mark)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the fields `fields` away, which a paragraph held whole, whose marks two paragraphs hold
+    /// now: the text of each half stays.
+    pub(super) fn drop_split_fields(&mut self, fields: Vec<HeldField>) -> Result<(), Refusal> {
+        for held in fields.into_iter().filter(|held| held.field.added) {
+            let holders = held
+                .marks
+                .iter()
+                .map(|mark| paragraph_of(&self.part, *mark));
+            let holders: Vec<Option<NodeKey>> = holders.collect();
+            if holders.first() != holders.last() {
+                for mark in held.marks {
+                    self.remove_field_mark(mark)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the mark `mark` of a field away, with the run that it leaves empty.
+    fn remove_field_mark(&mut self, mark: NodeKey) -> Result<(), Refusal> {
+        let run = self.part.parent(mark).ok_or(Refusal::NotEditable)?;
+        self.remove(mark)?;
+        self.remove_emptied(vec![run])
     }
 
     /// Puts the start of a field of the instruction `instruction` before the run `run`, in the

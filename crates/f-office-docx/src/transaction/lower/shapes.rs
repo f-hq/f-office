@@ -194,11 +194,18 @@ pub(super) fn position_of(place: ObjectPlace) -> Result<ObjectPosition, Refusal>
     ))
 }
 
-/// The area, the element and its text of the place `place` along one side of the page.
+/// The values of a closed set with their names in the markup.
+type Names<T> = [(T, &'static str)];
+
+/// The place along one side of the page in the markup: the name of its area, of the element that
+/// says where in it, and the text of that element.
+pub(super) type Axis = (&'static str, &'static str, String);
+
+/// The place `place` along one side of the page in the markup.
 fn axis<F: Copy + PartialEq, S: Copy + PartialEq>(
     (from, place): (F, AxisPlace<S>),
-    (areas, sides): (&[(F, &'static str)], &[(S, &'static str)]),
-) -> Result<(&'static str, &'static str, String), Refusal> {
+    (areas, sides): (&Names<F>, &Names<S>),
+) -> Result<Axis, Refusal> {
     let from = name_of(areas, from).ok_or(Refusal::InvalidValue)?;
     Ok(match place {
         AxisPlace::Offset(offset) => {
@@ -213,11 +220,8 @@ fn axis<F: Copy + PartialEq, S: Copy + PartialEq>(
     })
 }
 
-/// The elements of the two places of `position`, each with its name, its area, the name of what
-/// stands in it, and the text of that.
-pub(super) fn axes(
-    position: &ObjectPosition,
-) -> Result<[(&'static str, (&'static str, &'static str, String)); 2], Refusal> {
+/// The elements of the two places of `position` by their names.
+pub(super) fn axes(position: &ObjectPosition) -> Result<[(&'static str, Axis); 2], Refusal> {
     Ok([
         (
             "positionH",
@@ -416,13 +420,13 @@ impl Work<'_> {
     /// drawing, around its `size` and the `rest` of its elements.
     fn anchor_markup(&self, place: ObjectPlace, size: &str, rest: &str) -> Result<String, Refusal> {
         let order = self.order_above()?;
-        let side = emus(OBJECT_TEXT_DISTANCE);
+        let distance = emus(OBJECT_TEXT_DISTANCE);
         let mut markup = format!(
             concat!(
                 r#"<wp:anchor distT="0" distB="0" distL="{side}" distR="{side}" simplePos="0" relativeHeight="{order}""#,
                 r#" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#
             ),
-            side = side,
+            side = distance,
             order = order,
         );
         for (local, (from, kind, value)) in axes(&position_of(place)?)? {

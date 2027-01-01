@@ -33,7 +33,7 @@ use crate::content::{
 };
 use crate::delta::{keys_of, path_keys};
 use crate::doc::{is_first_actor, is_raise};
-use crate::drawing::{is_drawing_key, is_drawing_of, is_floating, is_floating_key};
+use crate::drawing::{is_drawing_key, is_drawing_of, is_floating, is_floating_key, unnumbered};
 use crate::moves::is_copy_id;
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
@@ -161,10 +161,11 @@ fn is_graphic(value: Option<&LoroValue>) -> bool {
 }
 
 /// The floating drawings among the properties `held` of a paragraph, with all that the shared
-/// document says of them.
+/// document says of them but their numbers: the copy that writes one again in another paragraph may
+/// know it by another number.
 fn floating_of(held: &Marks) -> Vec<(String, String)> {
     let own = held.iter().filter(|(key, _)| is_floating_key(key));
-    own.map(|(key, value)| (key.clone(), value.clone()))
+    own.map(|(key, value)| (key.clone(), unnumbered(value)))
         .collect()
 }
 
@@ -1235,6 +1236,9 @@ fn writes_own_marks(
                     if is_drawing_key(style_key) && !is_plain_object(style_value) {
                         return Ok(false);
                     }
+                    if style_key.as_str() == FIELD && !taken {
+                        return Ok(false);
+                    }
                     let is_record = style_key.as_str() == RUN_REVISION;
                     if (is_record || matches!(style_key.as_str(), INSERTED | DELETED))
                         && !taken
@@ -1246,7 +1250,7 @@ fn writes_own_marks(
                 JsonOpContent::Map(JsonMapOp::Insert { key, value }) if is_floating_key(key) => {
                     let held = drawings.get_or_insert_with(|| floating_in(check.before));
                     let is_held = string_of(Some(value))
-                        .is_some_and(|value| held.contains(&(key.clone(), value)));
+                        .is_some_and(|value| held.contains(&(key.clone(), unnumbered(&value))));
                     if !is_held {
                         return Ok(false);
                     }

@@ -112,7 +112,7 @@ impl Work<'_> {
     ) -> Result<(), Refusal> {
         let (_, shape) = self.picture_parts(object)?;
         let markup = match border {
-            None => r#"<a:ln><a:noFill/></a:ln>"#.to_owned(),
+            None => "<a:ln><a:noFill/></a:ln>".to_owned(),
             Some(PictureBorder { color, width }) => {
                 let is_color = color.len() == COLOR_DIGITS
                     && color.bytes().all(|digit| digit.is_ascii_hexdigit());

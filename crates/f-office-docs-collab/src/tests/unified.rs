@@ -1064,6 +1064,15 @@ fn many_unified_sessions_with_pictures_end_with_one_document_and_no_wrong_verdic
     println!("{:?}", run_all(640, true));
 }
 
+#[test]
+#[ignore = "runs the sessions of the seeds that a variable names"]
+fn the_named_unified_sessions_with_pictures() {
+    for seed in super::random::named_seeds() {
+        let passed = std::panic::catch_unwind(|| run_session(seed, true)).is_ok();
+        println!("seed {seed} passed: {passed}");
+    }
+}
+
 /// A suggestion or its review beside a picture or a text box made another element of it, so that
 /// the copy wrote it as a new one, which the room refuses from a commenter.
 #[test]

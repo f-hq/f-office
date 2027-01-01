@@ -1058,6 +1058,18 @@ fn write_merges(
             if record_of(&entry).is_some() {
                 entry.delete(MERGE)?;
             }
+            // The merge of a cell whose own column or row went may still take the slot, which the
+            // engine's cell holds under the key of the slot now.
+            let owner = resolved.as_ref().and_then(|shared| {
+                let slots = &shared.rows.get(area.row)?.slots;
+                slots.iter().find(|slot| slot.start == area.column)
+            });
+            if let Some(owner) = owner.filter(|owner| owner.key != *key)
+                && let Some(old) = map_at(&cells, &owner.key.key())
+                && record_of(&old).is_some()
+            {
+                old.delete(MERGE)?;
+            }
             continue;
         }
         if resolved

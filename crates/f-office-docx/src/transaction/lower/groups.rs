@@ -9,7 +9,6 @@ use f_office_units::{
 };
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
-use super::super::markup::index_in_parent;
 use super::super::object_layout::GroupMember;
 use super::super::objects::{
     ObjectKind, ObjectParts, ObjectPlace, around, child, extent, is_on, number, order,
@@ -161,7 +160,17 @@ struct Member {
     order: u32,
 }
 
-/// The place `place` moved by `left` and `top` EMU.
+/// A drawing in a group.
+#[derive(Clone, Copy, Debug)]
+struct Inside {
+    content: FrameContent,
+    /// The element that holds its names.
+    names: Option<NodeKey>,
+    /// Its transform (`a:xfrm`).
+    transform: NodeKey,
+}
+
+/// The place `place` moved by the two distances in EMU.
 fn moved(place: ObjectPlace, (across, down): (i64, i64)) -> Result<ObjectPlace, Refusal> {
     let by = |from: Length, by| Length::from_emus(emus(from) + by).ok_or(Refusal::InvalidValue);
     Ok(match place {
@@ -326,12 +335,7 @@ impl Work<'_> {
         if parts.kind == ObjectKind::Group {
             let inner = self.drawn_element(inside, (WPG, "wpg", "grpSp"), "", "");
             let inner = first_key(&self.part.replace_children(inside, end..end, &inner)?)?;
-            for (index, node) in (self.part.children(content).collect::<Vec<_>>())
-                .into_iter()
-                .enumerate()
-            {
-                self.part.move_node(node, inner, index)?;
-            }
+            self.move_children(content, inner)?;
             self.name_inside(inner, (WPG, "wpg"), parts)?;
         } else {
             self.part.move_node(content, inside, end)?;
@@ -360,13 +364,13 @@ impl Work<'_> {
     fn names_of(&self, parts: ObjectParts) -> String {
         let own = child(&self.part, parts.holder, (WP, "docPr"));
         let value = |local| own.and_then(|own| self.part.attribute(own, None, local));
-        ["id", "name", "descr"]
-            .into_iter()
-            .filter_map(|local| Some((local, value(local)?)))
-            .map(|(local, value)| format!(r#" {local}="{}""#, escaped(value)))
-            .collect::<String>()
-            .trim_start()
-            .to_owned()
+        let mut names = Vec::new();
+        for local in ["id", "name", "descr"] {
+            if let Some(value) = value(local) {
+                names.push(format!(r#"{local}="{}""#, escaped(value)));
+            }
+        }
+        names.join(" ")
     }
 
     /// Gives the shape or the inner group `content`, of a namespace with its prefix, the name and
@@ -462,15 +466,8 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Gives the drawing `node` in a group of the transform `transform`, whose frame stands at
-    /// `at`, a frame of its own with the wrap of the anchor `group`, the order `front` and the
-    /// tracked change `inserted`.
-    fn take_out(
-        &mut self,
-        node: NodeKey,
-        (transform, at): (&Transform, ObjectPlace),
-        (group, front, inserted): (NodeKey, u32, Option<NodeKey>),
-    ) -> Result<(), Refusal> {
+    /// What the drawing `node` in a group is, its names and its transform.
+    fn inside_of(&self, node: NodeKey) -> Result<Inside, Refusal> {
         let (content, names, shape) = if self.part.is(node, PIC, "pic") {
             let names = child(&self.part, node, (PIC, "nvPicPr"));
             let names = names.and_then(|names| child(&self.part, names, (PIC, "cNvPr")));
@@ -484,27 +481,48 @@ impl Work<'_> {
         } else {
             return Err(Refusal::NotEditable);
         };
-        let own = child(&self.part, node, shape)
+        let transform = child(&self.part, node, shape)
             .and_then(|shape| child(&self.part, shape, (A, "xfrm")))
             .ok_or(Refusal::NotEditable)?;
-        let (left, top) = pair(&self.part, own, "off", ["x", "y"]).unwrap_or_default();
-        let (width, height) = pair(&self.part, own, "ext", ["cx", "cy"]).unwrap_or_default();
-        let place = transform
-            .place(Place {
-                left,
-                top,
-                width,
-                height,
-                turn: number(&self.part, own, "rot"),
-            })
-            .ok_or(Refusal::InvalidValue)?;
+        Ok(Inside {
+            content,
+            names,
+            transform,
+        })
+    }
+
+    /// The place of the drawing of the transform `own` in its group.
+    fn place_inside(&self, own: NodeKey) -> Place {
+        let of = |local, names| pair(&self.part, own, local, names).unwrap_or_default();
+        let ((left, top), (width, height)) = (of("off", ["x", "y"]), of("ext", ["cx", "cy"]));
+        Place {
+            left,
+            top,
+            width,
+            height,
+            turn: number(&self.part, own, "rot"),
+        }
+    }
+
+    /// Gives the drawing `node` in a group of the transform `transform`, whose frame stands at
+    /// `at`, a frame of its own with the wrap of the anchor `group`, the order `front` and the
+    /// tracked change `inserted`.
+    fn take_out(
+        &mut self,
+        node: NodeKey,
+        (transform, at): (&Transform, ObjectPlace),
+        (group, front, inserted): (NodeKey, u32, Option<NodeKey>),
+    ) -> Result<(), Refusal> {
+        let inside = self.inside_of(node)?;
+        let place = transform.place(self.place_inside(inside.transform));
+        let place = place.ok_or(Refusal::InvalidValue)?;
         let said = |local| {
-            let value = names.and_then(|names| self.part.attribute(names, None, local));
+            let value = (inside.names).and_then(|names| self.part.attribute(names, None, local));
             value.unwrap_or_default().to_owned()
         };
         let (name, alt) = (said("name"), said("descr"));
         let frame = Frame {
-            content,
+            content: inside.content,
             name: if name.is_empty() {
                 FrameName::Numbered("Object")
             } else {
@@ -513,53 +531,76 @@ impl Work<'_> {
             alt: &alt,
             size: (place.width, place.height),
         };
-        let empty = if content == FrameContent::Group {
+        let empty = if inside.content == FrameContent::Group {
             "<wpg:wgp/>"
         } else {
             ""
         };
         let at = moved(at, (place.left, place.top))?;
         let drawing = self.insert_drawing(at, (&frame, empty), Standing::As(inserted))?;
-        let anchor = child(&self.part, drawing, (WP, "anchor")).ok_or(Refusal::NoSuchElement)?;
-        let data = child(&self.part, anchor, (A, "graphic"))
+        self.fill_frame(drawing, node, &inside)?;
+        self.turn_out(inside.transform, place, transform.flips)?;
+        let parts = ObjectParts::of(&self.part, drawing).ok_or(Refusal::NoSuchElement)?;
+        let size = (place.width, place.height);
+        self.set_reach(parts, (size, 0), (size, place.turn))?;
+        self.take_flow(group, parts.holder)?;
+        (self.part).set_attribute(parts.holder, None, "relativeHeight", &front.to_string())?;
+        let paragraph = paragraph_of(&self.part, drawing).ok_or(Refusal::NoSuchParagraph)?;
+        self.changes
+            .record(BlockChange::Changed { node: paragraph });
+        Ok(())
+    }
+
+    /// Moves the drawing `node` of a group into the new frame `drawing`, which takes its names.
+    fn fill_frame(
+        &mut self,
+        drawing: NodeKey,
+        node: NodeKey,
+        inside: &Inside,
+    ) -> Result<(), Refusal> {
+        let data = child(&self.part, drawing, (WP, "anchor"))
+            .and_then(|anchor| child(&self.part, anchor, (A, "graphic")))
             .and_then(|graphic| child(&self.part, graphic, (A, "graphicData")))
             .ok_or(Refusal::NoSuchElement)?;
-        if content == FrameContent::Group {
+        if inside.content == FrameContent::Group {
             let whole = child(&self.part, data, (WPG, "wgp")).ok_or(Refusal::NoSuchElement)?;
-            for (index, held) in (self.part.children(node).collect::<Vec<_>>())
-                .into_iter()
-                .enumerate()
-            {
-                self.part.move_node(held, whole, index)?;
-            }
+            self.move_children(node, whole)?;
         } else {
             self.part.move_node(node, data, 0)?;
         }
-        if content != FrameContent::Picture
-            && let Some(names) = names
-            && index_in_parent(&self.part, names).is_some()
+        // The frame of a picture has the names beside those of the picture.
+        match inside
+            .names
+            .filter(|_| inside.content != FrameContent::Picture)
         {
-            self.remove(names)?;
+            Some(names) => self.remove(names),
+            None => Ok(()),
         }
+    }
+
+    /// Moves the children of `from` into the empty element `to`.
+    fn move_children(&mut self, from: NodeKey, to: NodeKey) -> Result<(), Refusal> {
+        let children: Vec<NodeKey> = self.part.children(from).collect();
+        for (index, child) in children.into_iter().enumerate() {
+            self.part.move_node(child, to, index)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the transform `own` of a drawing that came out of a group its size and its turn at
+    /// `place`, and the flips `flips` of the group once more.
+    fn turn_out(&mut self, own: NodeKey, place: Place, flips: (bool, bool)) -> Result<(), Refusal> {
         self.set_offset(own, (0, 0))?;
         self.set_number(own, "rot", place.turn)?;
-        for (local, flips) in [("flipH", transform.flips.0), ("flipV", transform.flips.1)] {
+        for (local, flips) in [("flipH", flips.0), ("flipV", flips.1)] {
             if flips {
                 let on = !is_on(&self.part, own, local);
                 self.set_number(own, local, i64::from(on))?;
             }
         }
-        let size = (place.width, place.height);
-        if let Some(ext) = child(&self.part, own, (A, "ext")) {
-            self.set_size(ext, size)?;
+        match child(&self.part, own, (A, "ext")) {
+            Some(ext) => self.set_size(ext, (place.width, place.height)),
+            None => Ok(()),
         }
-        let parts = ObjectParts::of(&self.part, drawing).ok_or(Refusal::NoSuchElement)?;
-        self.set_reach(parts, (size, 0), (size, place.turn))?;
-        self.take_flow(group, anchor)?;
-        (self.part).set_attribute(anchor, None, "relativeHeight", &front.to_string())?;
-        let paragraph = paragraph_of(&self.part, drawing).ok_or(Refusal::NoSuchParagraph)?;
-        self.changes
-            .record(BlockChange::Changed { node: paragraph });
-        Ok(())
     }
 }

@@ -879,7 +879,7 @@ impl Bridge {
                 continue;
             };
             // A cell that is new, or that moved to the key of another cell, as a cell that
-            // another row gives up, brings its story.
+            // another row gives up, or a merged cell once its own column went, brings its story.
             let fresh = known.cells.get(&cell.node) != Some(key) || returned.contains(&key.key());
             if fresh || cells.is_none_or(|cells| cells.contains(key)) {
                 self.write_cell((doc, source), id, key, cell.node, pen)?;
@@ -1552,7 +1552,7 @@ impl Bridge {
         self.remember(node, id, &known, &table);
         for (row, wanted) in engine.rows.iter().zip(&shared.rows) {
             for (cell, slot) in row.cells.iter().zip(&wanted.slots) {
-                let fresh = !known.cells.contains_key(&cell.node);
+                let fresh = known.cells.get(&cell.node) != Some(&slot.key);
                 if fresh || cells.is_none_or(|cells| cells.contains(&slot.key)) {
                     self.sync_cell(doc, host, (id, &slot.key, cell.node), (commits, synced))?;
                 }

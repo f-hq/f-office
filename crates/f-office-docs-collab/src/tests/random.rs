@@ -932,6 +932,23 @@ fn many_random_sessions_with_pictures_end_with_one_document_on_every_copy() {
     run_all(960, true);
 }
 
+/// The seeds of the sessions that the variable `F_OFFICE_COLLAB_SEEDS` names, with commas between
+/// them, to run again the ones that the long runs found.
+pub(super) fn named_seeds() -> Vec<u64> {
+    let named = std::env::var("F_OFFICE_COLLAB_SEEDS").unwrap_or_default();
+    let seeds = named.split(',').filter(|seed| !seed.is_empty());
+    seeds.map(|seed| seed.parse().unwrap()).collect()
+}
+
+#[test]
+#[ignore = "runs the sessions of the seeds that a variable names"]
+fn the_named_random_sessions_with_pictures() {
+    for seed in named_seeds() {
+        let passed = std::panic::catch_unwind(|| run(seed, true)).is_ok();
+        println!("seed {seed} passed: {passed}");
+    }
+}
+
 /// Text typed within a deletion of another person of the same name took the deletion's mark.
 #[test]
 fn the_session_of_the_seed_418_ends_with_one_document() {

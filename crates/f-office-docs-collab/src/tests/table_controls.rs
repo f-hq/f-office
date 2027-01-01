@@ -166,6 +166,37 @@ fn a_suggested_table_reaches_every_copy_marked_and_a_rejection_takes_it_away() {
     assert_eq!(tables(room.clients[0].source()).len(), 1);
 }
 
+/// A merged cell whose own column another copy deleted keeps its text, and what is typed in it, in
+/// every copy when a row goes: the cell then stands under the key of a column that is left.
+#[test]
+fn a_merged_cell_keeps_its_text_when_its_column_and_then_a_row_go() {
+    let mut room = Room::new(&document(&["one"], Some((2, 3))), &[1, 2, 3]);
+    let merge = Edit::MergeCells {
+        first: first_table_cell(&room.clients[0], (0, 0)),
+        last: first_table_cell(&room.clients[0], (0, 1)),
+    };
+    edit(room.client(0), merge);
+    room.sync();
+    room.check();
+    let first = first_table_cell(&room.clients[1], (1, 0));
+    let last = first;
+    edit(room.client(1), Edit::DeleteColumns { first, last });
+    room.sync();
+    room.check();
+    let client = &room.clients[2];
+    let own = typed(client, first_table_cell(client, (0, 0)), "typed ");
+    edit(room.client(2), own);
+    let first = first_table_cell(&room.clients[2], (1, 0));
+    let last = first;
+    edit(room.client(2), Edit::DeleteRows { first, last });
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let text = client.source().text(first_table_cell(client, (0, 0)));
+        assert!(text.unwrap().text().starts_with("typed "));
+    }
+}
+
 /// The rejection of a suggested row that starts a vertical merge starts the merge in the row
 /// below it, in every copy and in the file.
 #[test]

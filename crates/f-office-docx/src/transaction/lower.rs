@@ -53,6 +53,7 @@ use super::markup::{
     w_child, w_name,
 };
 use super::shown::{Display, showing_all};
+use super::text_fields::fields_of;
 use super::{
     BlockChange, CellDeletion, ChangeSet, Edit, EditDefinitions, EditPosition, EditRange,
     PositionMap, Refusal, SourceParts, TextChange,
@@ -124,37 +125,49 @@ pub(super) struct Done {
 /// tracked changes, the edits of comments and the edits of the look of a drawing, which Word
 /// records no change of.
 const fn is_tracked(edit: &Edit) -> bool {
-    !matches!(
+    !lays_out(edit)
+        && !matches!(
+            edit,
+            Edit::AddStyle { .. }
+                | Edit::SetDefinition { .. }
+                | Edit::SetTrackRevisions { .. }
+                | Edit::InsertHeader { .. }
+                | Edit::InsertFooter { .. }
+                | Edit::RemoveHeader { .. }
+                | Edit::RemoveFooter { .. }
+                | Edit::SetOwnFirstPage { .. }
+                | Edit::SetEvenAndOddHeaders { .. }
+                | Edit::AcceptRevisions { .. }
+                | Edit::RejectRevisions { .. }
+                | Edit::ReviewAll { .. }
+                | Edit::CommentOnRevision { .. }
+                | Edit::AddComment { .. }
+                | Edit::ReplyToComment { .. }
+                | Edit::SetCommentParagraphId { .. }
+                | Edit::ResolveComment { .. }
+                | Edit::DeleteComment { .. }
+                | Edit::MoveComment { .. }
+                | Edit::SetRevisions { .. }
+                | Edit::SetField { .. }
+                | Edit::ResizeObject { .. }
+                | Edit::RotateObject { .. }
+                | Edit::SetObjectWrap { .. }
+                | Edit::CropPicture { .. }
+                | Edit::ReorderObject { .. }
+                | Edit::SetAltText { .. }
+                | Edit::ReplacePicture { .. }
+                | Edit::InsertFloating { .. }
+                | Edit::RemoveFloating { .. }
+                | Edit::SetPictureFiles { .. }
+                | Edit::SetObjectPart { .. }
+        )
+}
+
+/// Whether the edit `edit` changes the layout or the look of drawings or their groups.
+const fn lays_out(edit: &Edit) -> bool {
+    matches!(
         edit,
-        Edit::AddStyle { .. }
-            | Edit::SetDefinition { .. }
-            | Edit::SetTrackRevisions { .. }
-            | Edit::InsertHeader { .. }
-            | Edit::InsertFooter { .. }
-            | Edit::RemoveHeader { .. }
-            | Edit::RemoveFooter { .. }
-            | Edit::SetOwnFirstPage { .. }
-            | Edit::SetEvenAndOddHeaders { .. }
-            | Edit::AcceptRevisions { .. }
-            | Edit::RejectRevisions { .. }
-            | Edit::ReviewAll { .. }
-            | Edit::CommentOnRevision { .. }
-            | Edit::AddComment { .. }
-            | Edit::ReplyToComment { .. }
-            | Edit::SetCommentParagraphId { .. }
-            | Edit::ResolveComment { .. }
-            | Edit::DeleteComment { .. }
-            | Edit::MoveComment { .. }
-            | Edit::SetRevisions { .. }
-            | Edit::SetField { .. }
-            | Edit::ResizeObject { .. }
-            | Edit::RotateObject { .. }
-            | Edit::SetObjectWrap { .. }
-            | Edit::CropPicture { .. }
-            | Edit::ReorderObject { .. }
-            | Edit::SetAltText { .. }
-            | Edit::ReplacePicture { .. }
-            | Edit::SetWrapPoints { .. }
+        Edit::SetWrapPoints { .. }
             | Edit::SetObjectPosition { .. }
             | Edit::SetTextWrapping { .. }
             | Edit::KeepAspect { .. }
@@ -162,10 +175,6 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::SetPictureBorder { .. }
             | Edit::GroupObjects { .. }
             | Edit::UngroupObject { .. }
-            | Edit::InsertFloating { .. }
-            | Edit::RemoveFloating { .. }
-            | Edit::SetPictureFiles { .. }
-            | Edit::SetObjectPart { .. }
     )
 }
 
@@ -716,22 +725,10 @@ impl<'d> Work<'d> {
             | Edit::GroupObjects { .. }
             | Edit::UngroupObject { .. }
             | Edit::DeleteObject { .. } => self.object(edit).map(|()| None),
-            Edit::SetField { range, instruction } => {
-                let range = self.positions.map_range(*range);
-                self.set_field(range, instruction.as_deref()).map(|()| None)
+            Edit::SetField { .. } | Edit::InsertShape { .. } | Edit::InsertCaption { .. } => {
+                self.insert_drawn(edit)
             }
-            Edit::InsertShape { at, shape } => self.insert_shape(*at, shape),
-            Edit::InsertCaption { caption } => self.insert_caption(caption).map(Some),
-            // Clipboard
-            Edit::Paste {
-                range,
-                fragment,
-                format,
-            } => {
-                let range = self.positions.map_range(*range);
-                self.paste(range, fragment, *format).map(Some)
-            }
-            Edit::FinishMove { from, to } => self.finish_move(*from, *to).map(Some),
+            Edit::Paste { .. } | Edit::FinishMove { .. } => self.clipboard(edit).map(Some),
             Edit::SetPropertyElement { .. }
             | Edit::SetPropertyRevision { .. }
             | Edit::SetGridColumns { .. }
@@ -753,6 +750,37 @@ impl<'d> Work<'d> {
             | Edit::ResolveComment { .. }
             | Edit::MoveComment { .. }
             | Edit::DeleteComment { .. } => self.comment(edit).map(|()| None),
+        }
+    }
+
+    /// Makes one edit of the clipboard: a paste, or the end of a move of text. Gives the range of
+    /// the new text.
+    fn clipboard(&mut self, edit: &Edit) -> Result<EditRange, Refusal> {
+        match edit {
+            Edit::Paste {
+                range,
+                fragment,
+                format,
+            } => {
+                let range = self.positions.map_range(*range);
+                self.paste(range, fragment, *format)
+            }
+            Edit::FinishMove { from, to } => self.finish_move(*from, *to),
+            _ => Err(Refusal::NoSuchElement),
+        }
+    }
+
+    /// Makes one edit that draws a shape, writes a caption or makes text the result of a field, and
+    /// gives the caret in a new text.
+    fn insert_drawn(&mut self, edit: &Edit) -> Result<Option<EditRange>, Refusal> {
+        match edit {
+            Edit::InsertShape { at, shape } => self.insert_shape(*at, shape),
+            Edit::InsertCaption { caption } => self.insert_caption(caption).map(Some),
+            Edit::SetField { range, instruction } => {
+                let range = self.positions.map_range(*range);
+                self.set_field(range, instruction.as_deref()).map(|()| None)
+            }
+            _ => Err(Refusal::NoSuchElement),
         }
     }
 
@@ -1480,12 +1508,14 @@ impl<'d> Work<'d> {
             CaretMark::Kept
         };
         let boundary = self.boundary(paragraph, &map, at)?;
+        let fields = fields_of(&self.part, paragraph);
         let new = self.new_paragraph_after(paragraph, caret, at_end)?;
         let moving: Vec<NodeKey> = self.part.children(paragraph).skip(boundary).collect();
         for child in moving {
             let count = self.part.child_count(new);
             self.part.move_node(child, new, count)?;
         }
+        self.drop_split_fields(fields)?;
         self.positions.moved((paragraph, at.offset), (new, 0), true);
         self.changes
             .record(BlockChange::Changed { node: paragraph });

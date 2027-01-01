@@ -123,29 +123,33 @@ fn a_line_may_be_level_and_an_area_may_not() {
 fn a_shape_is_a_suggestion_while_the_edits_are_tracked() {
     for kind in [ShapeKind::Rectangle, ShapeKind::TextBox] {
         for in_text in [false, true] {
-            for accept in [false, true] {
-                let original = texts();
-                let mut source = open(&original);
-                let before = body(&source);
-                source.set_revision_author(Some("Ada".to_owned()));
-                source.set_own_tracking(true);
-                let paragraph = all_paragraphs(&source)[0];
-                let at = if in_text {
-                    ObjectPlace::InText(EditPosition::new(paragraph, 0, Affinity::After))
-                } else {
-                    beside(paragraph, 0, 0)
-                };
-                let shape = shape(kind);
-                apply(&mut source, Edit::InsertShape { at, shape }).unwrap();
-                assert!(body(&source).contains("<w:ins "));
-                let author = None;
-                apply(&mut source, Edit::ReviewAll { author, accept }).unwrap();
-                assert!(!body(&source).contains("<w:ins "));
-                assert_eq!(body(&source) == before, !accept);
-                assert_eq!(drawings(&source).len(), usize::from(accept));
-            }
+            reviews_a_suggested_shape(kind, in_text, false);
+            reviews_a_suggested_shape(kind, in_text, true);
         }
     }
+}
+
+/// Suggests the shape `kind`, in the line or beside it, and checks what a review leaves.
+fn reviews_a_suggested_shape(kind: ShapeKind, in_text: bool, accept: bool) {
+    let original = texts();
+    let mut source = open(&original);
+    let before = body(&source);
+    source.set_revision_author(Some("Ada".to_owned()));
+    source.set_own_tracking(true);
+    let paragraph = all_paragraphs(&source)[0];
+    let at = if in_text {
+        ObjectPlace::InText(EditPosition::new(paragraph, 0, Affinity::After))
+    } else {
+        beside(paragraph, 0, 0)
+    };
+    let shape = shape(kind);
+    apply(&mut source, Edit::InsertShape { at, shape }).unwrap();
+    assert!(body(&source).contains("<w:ins "));
+    let author = None;
+    apply(&mut source, Edit::ReviewAll { author, accept }).unwrap();
+    assert!(!body(&source).contains("<w:ins "));
+    assert_eq!(body(&source) == before, !accept);
+    assert_eq!(drawings(&source).len(), usize::from(accept));
 }
 
 /// The package of a picture that floats with the wrap `wrap`, with the edits that `edits` gives
@@ -355,69 +359,65 @@ fn three_drawings() -> (SourceDocument, Vec<GroupMember>) {
     (source, members)
 }
 
+/// Whether a text box of `source` holds the text `boxed`.
+fn has_boxed(source: &SourceDocument) -> bool {
+    let mut stories = source.stories().into_iter();
+    stories.any(|story| source.plain_text(source.story_range(story)) == "boxed")
+}
+
+/// The kind, the size and the place of each drawing of `source`, from the back to the front.
+fn laid(source: &SourceDocument) -> Vec<(ObjectKind, Length, Length, ObjectPosition)> {
+    let held = |drawing: &NodeKey| source.object_properties(*drawing).unwrap();
+    let mut all = drawings(source);
+    all.sort_by_key(|drawing| held(drawing).order);
+    let said = |drawing: &NodeKey| {
+        let (own, place) = (held(drawing), source.object_position(*drawing));
+        (own.kind, own.width, own.height, place.unwrap())
+    };
+    all.iter().map(said).collect()
+}
+
 #[test]
 fn a_group_holds_its_drawings_and_comes_apart_where_they_stood() {
     let (mut source, members) = three_drawings();
-    let boxed = |source: &SourceDocument| {
-        let mut stories = source.stories().into_iter();
-        stories.any(|story| source.plain_text(source.story_range(story)) == "boxed")
-    };
     let stories = source.stories();
     let paragraph = all_paragraphs(&source)[0];
-    let at = |left, top| ObjectPlace::OnPage {
+    let at = ObjectPlace::OnPage {
         paragraph,
-        left: inches(left),
-        top: inches(top),
+        left: inches(100),
+        top: inches(100),
     };
-    let group = Edit::GroupObjects {
-        members,
-        at: at(100, 100),
+    apply(&mut source, Edit::GroupObjects { members, at }).unwrap();
+    let [(kind, width, height, _)] = laid(&source)[..] else {
+        panic!("one drawing stands");
     };
-    apply(&mut source, group).unwrap();
-    let whole = drawings(&source);
-    assert_eq!(whole.len(), 1);
-    let found = seen(&source, 0);
-    assert_eq!(found.kind, ObjectKind::Group);
     // From 1 to 6 inches across and from 1 to 4 down.
-    assert_eq!((found.width, found.height), (inches(500), inches(300)));
+    let wanted = (ObjectKind::Group, inches(500), inches(300));
+    assert_eq!((kind, width, height), wanted);
     // The text box is the story that it was.
     assert_eq!(source.stories(), stories);
-    assert!(boxed(&source));
-    let object = whole[0];
+    assert!(has_boxed(&source));
+    let object = drawings(&source)[0];
+    let (width, height) = (inches(1000), inches(600));
     let resize = Edit::ResizeObject {
         object,
-        width: inches(1000),
-        height: inches(600),
+        width,
+        height,
     };
     apply(&mut source, resize).unwrap();
-    let apart = Edit::UngroupObject {
-        object,
-        at: at(100, 100),
+    apply(&mut source, Edit::UngroupObject { object, at }).unwrap();
+    let place = |left, top| {
+        ObjectPosition::new(
+            (AcrossFrom::Page, AxisPlace::Offset(inches(left))),
+            (DownFrom::Page, AxisPlace::Offset(inches(top))),
+        )
     };
-    apply(&mut source, apart).unwrap();
-    let mut left = drawings(&source);
-    left.sort_by_key(|drawing| source.object_properties(*drawing).unwrap().order);
-    let kinds: Vec<_> = (left.iter())
-        .map(|drawing| source.object_properties(*drawing).unwrap())
-        .map(|held| (held.kind, held.width, held.height))
-        .collect();
-    let double = (inches(400), inches(200));
-    let wanted = [ObjectKind::Picture, ObjectKind::Shape, ObjectKind::Shape];
-    assert_eq!(kinds, wanted.map(|kind| (kind, double.0, double.1)));
-    let places = (left.iter()).map(|drawing| source.object_position(*drawing).unwrap());
-    let places: Vec<_> = places.map(|held| (held.across.1, held.down.1)).collect();
-    let wanted = [(100, 100), (700, 200), (300, 500)];
-    let offset = |at| AxisPlace::Offset(inches(at));
-    assert_eq!(
-        places,
-        wanted.map(|(left, top)| (
-            AxisPlace::Offset(inches(left)),
-            AxisPlace::Offset(inches(top))
-        ))
-    );
-    let _: AxisPlace<AcrossAlign> = offset(0);
+    let (picture, shape) = (ObjectKind::Picture, ObjectKind::Shape);
+    let wanted = [(picture, 100, 100), (shape, 700, 200), (shape, 300, 500)]
+        .map(|(kind, left, top)| (kind, inches(400), inches(200), place(left, top)));
+    assert_eq!(laid(&source), wanted);
     assert_eq!(source.stories(), stories);
-    assert!(boxed(&source));
+    assert!(has_boxed(&source));
 }
 
 #[test]

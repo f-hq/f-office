@@ -67,6 +67,38 @@ pub(super) fn fields_of(part: &XmlPart, paragraph: NodeKey) -> Vec<HeldField> {
     found
 }
 
+/// The marks of fields within `node` of `part` that edits made and that form no whole field there,
+/// since an edit took the others away or another part of the text holds them.
+pub(super) fn broken_marks(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
+    const MARKS: [&str; 3] = ["fldChar", "instrText", "delInstrText"];
+    let mut broken = Vec::new();
+    let mut open: Vec<Vec<NodeKey>> = Vec::new();
+    let mut stack = vec![node];
+    while let Some(at) = stack.pop() {
+        if MARKS.iter().any(|local| part.is(at, W, local)) {
+            let kind = part.attribute(at, Some(W), "fldCharType");
+            match (kind, open.last_mut()) {
+                (Some("begin"), _) => open.push(vec![at]),
+                (_, None) => broken.push(at),
+                (Some("end"), Some(_)) => drop(open.pop()),
+                (_, Some(own)) => own.push(at),
+            }
+            continue;
+        }
+        let from = stack.len();
+        stack.extend(
+            part.children(at)
+                .filter(|child| part.name(*child).is_some()),
+        );
+        if let Some(added) = stack.get_mut(from..) {
+            added.reverse();
+        }
+    }
+    broken.extend(open.into_iter().flatten());
+    broken.retain(|mark| part.original_node(*mark).is_none());
+    broken
+}
+
 /// Steps the open fields `open` over the element `child` of the run `run`.
 fn step(
     part: &XmlPart,
@@ -122,7 +154,17 @@ fn step(
         let texts = part.children(child).filter_map(|text| part.text(text));
         own.instruction.extend(texts);
         own.marks.push(child);
-    } else if own.separated && !part.is(child, W, "rPr") && own.runs.last() != Some(&run) {
+        return;
+    }
+    // An edit may leave a text element without text.
+    let is_blank = part.is(child, W, "rPr")
+        || (["t", "delText"]
+            .iter()
+            .any(|local| part.is(child, W, local))
+            && part
+                .children(child)
+                .all(|text| part.text(text).is_none_or(|text| text.is_empty())));
+    if own.separated && !is_blank && own.runs.last() != Some(&run) {
         own.runs.push(run);
     }
 }

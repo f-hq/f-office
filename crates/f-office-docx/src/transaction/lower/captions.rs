@@ -10,6 +10,7 @@ use super::super::markup::{
 use super::super::object_layout::{CaptionPlace, NewCaption};
 use super::super::objects::{ObjectPlace, child, extent};
 use super::super::stories::{box_contents, story_of};
+use super::super::text_fields::fields_of;
 use super::super::{
     BlockChange, BuiltInStyle, Edit, EditPosition, EditRange, ParagraphProperty, Refusal, StoryKey,
 };
@@ -44,77 +45,21 @@ struct SequenceField {
     result: Vec<NodeKey>,
 }
 
-/// Where a walk of the text stands in the fields around it.
-#[derive(Default)]
-struct OpenField {
-    instruction: String,
-    result: Vec<NodeKey>,
-    separated: bool,
-}
-
-/// The fields of sequences of `part` in the order of its text, each from the branch of alternate
-/// content that is shown, without those that a tracked change deleted.
-fn sequence_fields(part: &XmlPart) -> Vec<SequenceField> {
+/// The paragraphs of `part` in the order of its text, from the branch of alternate content that is
+/// shown.
+fn shown_paragraphs(part: &XmlPart) -> Vec<NodeKey> {
     let mut found = Vec::new();
-    let mut open: Vec<OpenField> = Vec::new();
-    let mut paragraph = None;
     let mut stack: Vec<NodeKey> = part.root_element().ok().into_iter().collect();
     while let Some(node) = stack.pop() {
         if part.is(node, MC, "AlternateContent") {
             stack.extend(alternate_branch(part, node));
             continue;
         }
-        if ["del", "moveFrom"]
-            .iter()
-            .any(|local| part.is(node, W, local))
-        {
-            continue;
-        }
         if part.is(node, W, "p") {
-            paragraph = Some(node);
-        }
-        let inner = |node: NodeKey| {
-            part.children(node)
-                .filter(|child| part.text(*child).is_some())
-        };
-        if part.is(node, W, "fldChar") {
-            match part.attribute(node, Some(W), "fldCharType") {
-                Some("begin") => open.push(OpenField::default()),
-                Some("separate") => {
-                    if let Some(field) = open.last_mut() {
-                        field.separated = true;
-                    }
-                }
-                Some("end") => {
-                    let ended = open.pop().zip(paragraph);
-                    found.extend(ended.and_then(|(field, paragraph)| sequence(paragraph, field)));
-                }
-                _ => {}
-            }
-        } else if part.is(node, W, "instrText") {
-            if let Some(field) = open.last_mut() {
-                (field.instruction).extend(inner(node).filter_map(|text| part.text(text)));
-            }
-        } else if part.is(node, W, "fldSimple") {
-            let instruction = part.attribute(node, Some(W), "instr").unwrap_or_default();
-            let texts = elements_within(part, node).filter(|inner| part.is(*inner, W, "t"));
-            let field = OpenField {
-                instruction: instruction.to_owned(),
-                result: texts.flat_map(inner).collect(),
-                separated: true,
-            };
-            found.extend(paragraph.and_then(|paragraph| sequence(paragraph, field)));
-            continue;
-        } else if part.is(node, W, "t") {
-            if let Some(field) = open.last_mut().filter(|field| field.separated) {
-                field.result.extend(inner(node));
-            }
+            found.push(node);
         }
         let from = stack.len();
-        stack.extend(
-            part.children(node)
-                .filter(|child| part.name(*child).is_some()),
-        );
+        stack.extend((part.children(node)).filter(|child| part.name(*child).is_some()));
         if let Some(added) = stack.get_mut(from..) {
             added.reverse();
         }
@@ -122,14 +67,42 @@ fn sequence_fields(part: &XmlPart) -> Vec<SequenceField> {
     found
 }
 
-/// The field `field` of `paragraph` when it is one of a sequence.
-fn sequence(paragraph: NodeKey, field: OpenField) -> Option<SequenceField> {
-    parse_seq_field(&field.instruction)?;
-    Some(SequenceField {
-        paragraph,
-        instruction: field.instruction,
-        result: field.result,
-    })
+/// The text nodes of the shown text within `node`, without deleted text.
+fn texts_within(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
+    elements_within(part, node)
+        .filter(|inner| part.is(*inner, W, "t"))
+        .flat_map(|inner| part.children(inner))
+        .filter(|text| part.text(*text).is_some())
+        .collect()
+}
+
+/// The fields of sequences of `part` in the order of its text, without those that a tracked change
+/// deleted.
+fn sequence_fields(part: &XmlPart) -> Vec<SequenceField> {
+    let mut found = Vec::new();
+    for paragraph in shown_paragraphs(part) {
+        let complex = fields_of(part, paragraph).into_iter().map(|held| {
+            let texts = held.runs.iter().flat_map(|run| texts_within(part, *run));
+            (held.field.instruction, texts.collect::<Vec<_>>())
+        });
+        let simple = elements_within(part, paragraph)
+            .filter(|node| part.is(*node, W, "fldSimple"))
+            .map(|node| {
+                let instruction = part.attribute(node, Some(W), "instr");
+                let instruction = instruction.unwrap_or_default().to_owned();
+                (instruction, texts_within(part, node))
+            });
+        let fields = complex.chain(simple);
+        let sequences = fields.filter(|(instruction, result)| {
+            !result.is_empty() && parse_seq_field(instruction).is_some()
+        });
+        found.extend(sequences.map(|(instruction, result)| SequenceField {
+            paragraph,
+            instruction,
+            result,
+        }));
+    }
+    found
 }
 
 impl NewCaption {

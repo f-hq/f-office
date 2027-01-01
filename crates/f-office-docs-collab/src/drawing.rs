@@ -185,6 +185,21 @@ pub(crate) fn changed_parts(old: &str, new: &str) -> Option<Vec<(ObjectPart, Str
     )
 }
 
+/// What the value `value` of a drawing says, without the number that each copy gives the drawing:
+/// its stories, its markup with the namespaces that it declares, and each of its parts. The value
+/// itself for one that is no drawing.
+pub(crate) fn unnumbered(value: &str) -> String {
+    let Some(read) = Value::of(value) else {
+        return value.to_owned();
+    };
+    let mut said = format!("{}{NOTE_SEPARATOR}{}", read.keys, read.object.shell());
+    for part in ObjectPart::ALL {
+        said.push(NOTE_SEPARATOR);
+        said.push_str(read.object.value(part));
+    }
+    said
+}
+
 /// Whether the drawings of the values `old` and `new` are the same.
 pub(crate) fn same(old: &str, new: &str) -> bool {
     changed_parts(old, new).is_some_and(|parts| parts.is_empty())
@@ -296,6 +311,25 @@ mod tests {
         let found = changes(OBJECT, &stored, Some(&picture(5, "new")));
         assert_eq!(found, [("o/alt".to_owned(), Some("new".to_owned()))]);
         assert_eq!(changes(OBJECT, &stored, Some(&picture(5, "old"))), []);
+    }
+
+    #[test]
+    fn a_drawing_says_all_but_its_number() {
+        let own = picture(5, "a");
+        let said = super::unnumbered(&own);
+        assert_eq!(
+            super::unnumbered(&own.replace(r#"id="1""#, r#"id="9""#)),
+            said
+        );
+        let others = [
+            picture(6, "a"),
+            picture(5, "b"),
+            own.replace("<w:drawing>", r#"<w:drawing xmlns:a="u:other">"#),
+            own.replace(r#"name="P""#, r#"name="Q""#),
+            format!("textbox:1\u{1f}{own}"),
+        ];
+        assert!(others.iter().all(|other| super::unnumbered(other) != said));
+        assert_eq!(super::unnumbered("1"), "1");
     }
 
     #[test]
