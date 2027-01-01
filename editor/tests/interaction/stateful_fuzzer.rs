@@ -1274,9 +1274,23 @@ fn object_step(rng: &mut Rng) -> Step {
     }
 }
 
-/// The steps early in every fourth seed that go through a comment and its marks in turn, so that
-/// the random steps after them find some.
-fn marks_tour(seed: u64, step: usize) -> Option<Step> {
+/// The steps early in some seeds that every sweep takes: a caption in every fourth seed, a table
+/// from the grid of sizes in another fourth one, and in a third a comment and its marks in turn,
+/// so that the random steps after them find some.
+fn planned_step(seed: u64, step: usize) -> Option<Step> {
+    let at = step.checked_sub(3)?;
+    let once = match seed % 4 {
+        0 => None,
+        1 => Some(Step::CaptionDialog {
+            text: "A map",
+            end: DialogEnd::Ok,
+        }),
+        2 => Some(Step::InsertTableFlyout),
+        _ => return None,
+    };
+    if let Some(step) = once {
+        return (at == 0).then_some(step);
+    }
     let tour = [
         MarksStep::Comment {
             take: "enter",
@@ -1290,7 +1304,6 @@ fn marks_tour(seed: u64, step: usize) -> Option<Step> {
         MarksStep::Reply { card: 0 },
         MarksStep::Tab(ReviewFilter::Active),
     ];
-    let at = step.checked_sub(3).filter(|_| seed.is_multiple_of(4))?;
     tour.get(at).copied().map(Step::Marks)
 }
 
@@ -1830,7 +1843,8 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
             }
         }
         // An open dialog or list lies over the pages and takes their presses and their keys.
-        Step::GroupShapes { .. } | Step::Outline(_) if pages_are_covered(rig, cx) => {}
+        Step::GroupShapes { .. } | Step::Outline(_) | Step::Marks(_)
+            if pages_are_covered(rig, cx) => {}
         Step::GroupShapes { apart } => run_group(rig, cx, *apart, stats),
         Step::Outline(gesture) => run_outline(rig, cx, *gesture, stats),
         Step::LayoutDialog { clicks, width, end } => {
@@ -2062,6 +2076,10 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 let dialog = v.session().view_state().active_dialog;
                 (v.canvas_bounds().center(), dialog)
             });
+            // The card of a link takes the wheel over it, so the pointer goes right above it.
+            let card = cx.debug_bounds("link-chip");
+            let card = card.filter(|card| card.contains(&center));
+            let center = card.map_or(center, |card| point(center.x, card.top() - px(4.0)));
             rig.shell_notifies.set(0);
             let wheel = |cx: &mut VisualTestContext| {
                 cx.simulate_event(ScrollEvent {
@@ -3124,7 +3142,7 @@ fn run_sweep(
 
         for step_idx in 0..steps_per_seed {
             let step =
-                marks_tour(seed, step_idx).unwrap_or_else(|| generate_step(&mut rng, &rig, cx));
+                planned_step(seed, step_idx).unwrap_or_else(|| generate_step(&mut rng, &rig, cx));
             // The output of a failed run names the seed and the steps before the failure.
             eprintln!("seed {seed} {doc_kind:?} step {step_idx}: {step:?}");
             trace.push(step.clone());
