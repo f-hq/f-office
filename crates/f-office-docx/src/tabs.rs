@@ -71,7 +71,9 @@ impl Tabs {
 
     /// The stop that a tab at `from` moves to, matching custom stops and the hanging indent
     /// inclusively (`position >= from`) when `inclusive` is true (for a list-label suffix tab),
-    /// or strictly (`position > from`) otherwise. Default tab stops always strictly advance.
+    /// or strictly (`position > from`) otherwise. Default tab stops always strictly advance. The
+    /// custom stop is the first one past `from` in the order of the paragraph's stops, which
+    /// need not be the order of their places.
     #[must_use]
     pub fn next_stop_from(&self, from: Length, inclusive: bool) -> (TabStop, bool) {
         let reaches = |position: Length| {

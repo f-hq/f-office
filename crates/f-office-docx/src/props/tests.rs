@@ -2078,7 +2078,7 @@ fn reads_the_lines_of_large_gap_borders_on_a_target_that_draws_them() {
 }
 
 #[test]
-fn reads_and_merges_tab_stops() {
+fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
     let doc = parse(
         r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4306"/><w:tab w:val="left" w:pos="720"/><w:tab w:val="center" w:leader="hyphen" w:pos="1000"/><w:tab w:val="decimal" w:leader="underscore" w:pos="2000"/></w:tabs>"#,
     );
@@ -2088,29 +2088,32 @@ fn reads_and_merges_tab_stops() {
     assert_eq!(
         kinds,
         vec![
+            TabKind::Right,
             TabKind::Left,
             TabKind::Center,
-            TabKind::Decimal,
-            TabKind::Right
+            TabKind::Decimal
         ]
     );
-    assert_eq!(stops[3].leader, Some('.'));
-    assert_eq!(stops[1].leader, Some('-'));
+    assert_eq!(stops[0].leader, Some('.'));
+    assert_eq!(stops[2].leader, Some('-'));
     let doc = parse(
-        r#"<w:tabs><w:tab w:val="clear" w:pos="720"/><w:tab w:val="left" w:leader="middleDot" w:pos="3000"/></w:tabs>"#,
+        r#"<w:tabs><w:tab w:val="clear" w:pos="720"/><w:tab w:val="left" w:leader="middleDot" w:pos="3000"/><w:tab w:val="left" w:pos="1000"/></w:tabs>"#,
     );
     let level = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
     // A tab clear is no stop of its own level.
-    assert_eq!(level.tab_stops().count(), 1);
+    assert_eq!(level.tab_stops().count(), 2);
     base.apply(&level);
     let stops: Vec<TabStop> = base.tab_stops().collect();
     let positions: Vec<i64> = stops
         .iter()
         .map(|t| t.position.units() / Length::UNITS_PER_TWIP)
         .collect();
-    assert_eq!(positions, vec![1000, 2000, 3000, 4306]);
+    // The inherited stops that stay keep their order, and the level's own stops follow in
+    // theirs, also the one that replaces an inherited stop at its place.
+    assert_eq!(positions, vec![4306, 2000, 3000, 1000]);
     assert_eq!(base.tabs.len(), 4);
     assert_eq!(stops[2].leader, Some('\u{b7}'));
+    assert_eq!(stops[3].kind, TabKind::Left);
 }
 
 #[test]

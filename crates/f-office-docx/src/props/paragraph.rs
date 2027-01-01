@@ -737,9 +737,9 @@ pub struct ParaProps {
     /// top level to 8, and 9 for body text, which has no level. Only the outline of a viewer
     /// reads it.
     pub outline_level: Option<u8>,
-    /// Custom tab settings, sorted by position. A tab clear removes an inherited stop; after
-    /// the cascade only the clears of the document's defaults stay, with no stop to remove
-    /// ([`ParaProps::tab_stops`]).
+    /// Custom tab settings, in the order of [`ParaProps::apply_tabs`]. A tab clear removes an
+    /// inherited stop; after the cascade only the clears of the document's defaults stay, with
+    /// no stop to remove ([`ParaProps::tab_stops`]).
     pub tabs: Vec<TabMark>,
     /// Paragraph borders. `None` means "not set here". They are boxed, since most paragraphs
     /// have none.
@@ -1098,7 +1098,10 @@ impl ParaProps {
 
     /// Overlays the tab settings `tabs` on the tab settings: each stop replaces any stop at its
     /// position without disturbing a bar tab there, each bar tab keeps any inherited stop at its
-    /// position, and a clear removes every mark at its position.
+    /// position, and a clear removes every mark at its position. The marks keep their order: an
+    /// overlaid stop or bar tab goes after the marks that stay, also when one at its position
+    /// goes, so a tab looks for its stop among the inherited stops first, in their order, and
+    /// then among the paragraph's own, in the order that the markup writes them.
     fn apply_tabs(&mut self, tabs: &[TabMark]) {
         for mark in tabs {
             match mark {
@@ -1119,10 +1122,9 @@ impl ParaProps {
                 }
             }
         }
-        self.tabs.sort_by_key(TabMark::position);
     }
 
-    /// The custom tab stops, by position: the settings without their bar tabs or tab clears.
+    /// The custom tab stops in the order of the settings, without their bar tabs or tab clears.
     pub fn tab_stops(&self) -> impl Iterator<Item = TabStop> + '_ {
         self.tabs.iter().filter_map(TabMark::stop)
     }
@@ -1557,12 +1559,12 @@ fn read_list_level(reader: &mut PartReader, node: NodeId) -> Option<ListLevel> {
     reader.list_levels().read(reader, node)
 }
 
-/// Reads `w:tabs`, sorted by position. Bar tabs are kept as [`TabMark::Bar`] so callers can see
-/// whether a paragraph holds non-stop tab marks without treating them as tab stops.
+/// Reads `w:tabs` in the order that the markup writes them. Bar tabs are kept as
+/// [`TabMark::Bar`] so callers can see whether a paragraph holds non-stop tab marks without
+/// treating them as tab stops.
 fn read_tabs(reader: &mut PartReader, node: NodeId) -> Vec<TabMark> {
     let doc = reader.doc;
-    let mut tabs: Vec<TabMark> = doc
-        .child_elements(node)
+    doc.child_elements(node)
         .filter(|tab| doc.is(*tab, W, "tab"))
         .filter_map(|tab| {
             let position = reader.twips(tab, "pos")?;
@@ -1580,9 +1582,7 @@ fn read_tabs(reader: &mut PartReader, node: NodeId) -> Vec<TabMark> {
                 TabSetting::Bar => Some(TabMark::Bar(position)),
             }
         })
-        .collect();
-    tabs.sort_by_key(TabMark::position);
-    tabs
+        .collect()
 }
 
 /// The `automatic` space where automatic spacing is on, whatever the given value says.
