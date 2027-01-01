@@ -6,8 +6,9 @@ use crate::body::Section;
 use crate::grid::{Device, TextObject};
 use crate::item_sources::ItemSource;
 use crate::layout::{
-    CellPlace, Column, Layout, LineTurn, PlacedLine, TurnedGlyphs, Within, decisions,
+    BaselineForm, CellPlace, Column, Layout, LineTurn, PlacedLine, TurnedGlyphs, Within, decisions,
 };
+use crate::props::LineSpacing;
 use crate::table::{TextDirection, VerticalAlign};
 use f_office_paint::{FillRule, GroupPlaces, Item, PathCommand, PathItem, Point, Turn};
 use f_office_units::Length;
@@ -487,6 +488,19 @@ impl TurnedFrame {
                 device.snap(place)
             };
             return dot - (self.left + drawn + self.down);
+        }
+        if matches!(line.spacing, LineSpacing::Exact(_))
+            && line.baseline_form == BaselineForm::Bottom
+        {
+            let bottom = side + self.across - self.down - (line.top + line.height - self.top);
+            let below = crate::layout::line::height::exact_line_below(
+                device,
+                line.height,
+                line.unrounded_baseline,
+                line.height_rests.1,
+            );
+            let dot = device.snap_half_down(bottom) + below;
+            return self.left + self.across - drawn - self.down - dot;
         }
         let place = side + self.across - exact - self.down;
         let far = side + self.across - self.down - self.used;

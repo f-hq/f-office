@@ -864,7 +864,7 @@ impl Layout<'_> {
             rest,
             twips: self.line_twips(rule, (height, text_height, rest), whole_valid),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
-            centered: self.centered_face(line, props, excess, grid_place.is_some(), turned_descent),
+            centered: self.centered_face(line, props, excess, turned_descent),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             steps_band,
@@ -2896,16 +2896,50 @@ impl Layout<'_> {
             (base, form, offset)
         } else {
             let (base, form) = placed_baseline_and_form(&self.device, at, size, rounding, rests);
-            let unrounded = if form == BaselineForm::CenteredMiddle
-                && matches!(self.column.within, Within::TurnedFrame(..))
-                && size.grid_place.is_none()
-                && let Some(face) = size.centered
-            {
-                size.baseline + face.pixels - face.middle
-            } else {
-                size.baseline
-            };
+            let unrounded = self.turned_unrounded_offset(form, at.1, size);
             (base, form, unrounded)
+        }
+    }
+
+    /// Unrounded baseline offset from the line's top carried into `TurnedFrame::line_shift`.
+    fn turned_unrounded_offset(
+        &self,
+        form: BaselineForm,
+        space: SpaceBefore,
+        size: &LineBox,
+    ) -> Length {
+        if !matches!(self.column.within, Within::TurnedFrame(..)) {
+            return size.baseline;
+        }
+        match form {
+            BaselineForm::CenteredMiddle => {
+                let Some(face) = size.centered else {
+                    return size.baseline;
+                };
+                if let Some(grid) = size.grid_place {
+                    let above = self.device.snap(size.ascent - face.middle);
+                    let below = self.device.snap(face.half);
+                    let added = self.device.dots(grid.eff_whole) - (above + below);
+                    above + self.device.snap_half_away(added.div_toward_zero(2)) + face.pixels
+                } else {
+                    size.baseline + face.pixels - face.middle
+                }
+            }
+            BaselineForm::HeldSpaces if space.length() > Length::ZERO => {
+                let before = space.length();
+                let ascent = held_ascent(size);
+                let height = before + size.text_height + size.held_room + size.after;
+                let descent = descent_part(
+                    &self.device,
+                    (before + ascent, size.descent + size.held_room),
+                    height,
+                );
+                let held = self
+                    .device
+                    .held_baseline(held_ascent_part(&self.device, before, size), descent);
+                held - before
+            }
+            _ => size.baseline,
         }
     }
 
@@ -3011,7 +3045,7 @@ impl Layout<'_> {
             top_room: self.held_borders.top,
             rest: 0,
             twips: height_twips(&self.device, height, 0),
-            centered: self.centered_face(line, props, Length::ZERO, false, Length::ZERO),
+            centered: self.centered_face(line, props, Length::ZERO, Length::ZERO),
             grid_place: None,
             steps_band: None,
             fit_room: Length::ZERO,
@@ -4184,16 +4218,29 @@ fn spaced_exact_baseline(
     place(device, top, ties) + device.snap(height) - below
 }
 
+/// The rounded part below the baseline of an exact-height line of `height` and unrounded
+/// baseline `baseline` with optional twips rest `twips`.
+pub(in crate::layout) fn exact_line_below(
+    device: &Device,
+    height: Length,
+    baseline: Length,
+    twips: Option<i64>,
+) -> Length {
+    let below = height - baseline;
+    let entered = twips.map(|rest| entered_below_rest(height, below, rest));
+    device.exact_below(below, entered)
+}
+
 /// The rounded part below the baseline of a line that [`exact_baseline`] places, as
 /// [`Device::exact_below`] rounds it, with the rest of [`entered_below_rest`] for a line of exact
 /// spacing of whole twips.
 fn exact_below(device: &Device, size: &LineBox) -> Length {
-    let below = size.height - size.baseline;
-    let entered = size
-        .twips
-        .filter(|_| size.from_bottom.exact())
-        .map(|rest| entered_below_rest(size.height, below, rest));
-    device.exact_below(below, entered)
+    exact_line_below(
+        device,
+        size.height,
+        size.baseline,
+        size.twips.filter(|_| size.from_bottom.exact()),
+    )
 }
 
 /// The rest of the part `below` the baseline of a line of exact spacing of the height `height`,
