@@ -567,7 +567,7 @@ fn the_pages_mark_the_cells_of_tracked_rows_in_all_markup_only(cx: &mut TestAppC
 
 /// A table of three rows of two cells: the first as written, the second inserted and the third
 /// deleted by a tracked change of its row (`w:trPr`).
-const TRACKED_ROWS: &str = "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>\
+pub(crate) const TRACKED_ROWS: &str = "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>\
     <w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>\
     <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>\
     <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>\

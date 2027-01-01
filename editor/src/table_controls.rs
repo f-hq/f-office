@@ -42,7 +42,7 @@ use drawing::{InserterDrawing, TableControlsDrawing};
 
 /// The side of a handle and of an inserter's circle, in CSS pixels at every zoom, as Word draws
 /// them.
-pub(crate) const HANDLE_SIDE: f64 = 15.0;
+pub const HANDLE_SIDE: f64 = 15.0;
 
 /// How far beside the table's left side and above its top the pointer selects a row or a
 /// column, in CSS pixels: the band of the inserters' circles.

@@ -2,27 +2,34 @@
 //! `EditorShell -> HostedView -> EditorView` stack.
 //!
 //! Drives realistic mixed user workflows (typing, editing/navigation keys, Shift-selections,
-//! single/double/triple clicks and drag selections, toolbar clicks, menu commands, right-click
-//! `PageMenuItem` actions, `Shift+F10`, dialogs/popovers + `Escape`, zoom, table-cell `Tab`,
-//! undo/redo, copy/cut/paste) from 5 varied initial document archetypes.
+//! single/double/triple clicks and drag selections, moves of the pointer over text and tables,
+//! clicks on pictures and their wrap, toolbar clicks, menu commands, right-click `PageMenuItem`
+//! actions, `Shift+F10`, dialogs/popovers + `Escape`, zoom, table-cell `Tab`, markup display,
+//! editing mode, Accept All and Reject All, undo/redo, copy/cut/paste) from 6 varied initial
+//! document archetypes.
 //!
 //! Asserts strict invariants on EVERY tick:
 //! - zero panics or GPUI re-entrancy errors
 //! - same-tick chrome sync (`EditorShell::state` agrees with `EditorView` & `EditorSession`)
 //! - valid UTF-8 & paragraph-boundary caret/selection invariants
+//! - the table handles that the view keeps for each shown page equal those built again from the
+//!   page's lines, the tracked table rows that the pages mark equal those of the source, and a
+//!   chosen picture lies on a page
 //! - `PackageCheck` (0 findings) + DOCX save -> reopen text parity at checkpoints and end
 //! - full undo -> redo roundtrip stability
 //!
-//! Default test (`real_shell_stateful_fuzzer_default_sweep`) runs 25 deterministic seeds x 50
-//! steps (~2-3 s). Deep sweep (`real_shell_stateful_fuzzer_deep_sweep`, `#[ignore]`) is
-//! configurable via `SHELL_FUZZ_SEEDS` (default 100) and `SHELL_FUZZ_STEPS` (default 150).
+//! Default test (`real_shell_stateful_fuzzer_default_sweep`) runs 12 deterministic seeds, 2 of
+//! each archetype, x 30 steps. Deep sweep (`real_shell_stateful_fuzzer_deep_sweep`, `#[ignore]`)
+//! is configurable via `SHELL_FUZZ_SEEDS` (default 100) and `SHELL_FUZZ_STEPS` (default 150).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use f_office_docs::{TableHandles, TextPlace};
 use f_office_docx::Target;
+use f_office_docx::TextStory;
 use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
@@ -30,16 +37,18 @@ use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _, EditorCommand,
-    FindQuery, HighlightColor, HostAction, HostActionKind, LineSpacingPreset, LineStyle,
-    MeasurementUnit, NullHost, TableEdit, ThemeMode, ZoomLevel,
+    Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _,
+    EditPosition, EditingMode, EditorCommand, EditorSession, FindQuery, HighlightColor, HostAction,
+    HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NullHost,
+    ObjectAction, ObjectWrap, Rect, Selection, TableEdit, ThemeMode, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
 use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
 use f_office_editor::host::{HostedView, font_families, hosted_view, open_document};
-use f_office_editor::view::{EditorView, PageMenuItem};
+use f_office_editor::view::{EditorView, HANDLE_SIDE, PageMenuItem};
 use f_office_fonts::FontDb;
+use f_office_units::Length;
 use gpui::{
     ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, OperatingSystem, Pixels, Point,
     ScrollDelta, ScrollEvent, SharedString, TestAppContext, TouchPhase, VisualTestContext, point,
@@ -49,8 +58,9 @@ use gpui::{
 use crate::desktop_rig::{DesktopRig, open_desktop_rig};
 use crate::support::{
     built, linked, plain, reset_hosted_document, secondary_key, selection, text, typed,
-    verify_docx_package, word_key,
+    verify_docx_package, with_body, word_key,
 };
+use crate::table_controls::TRACKED_ROWS;
 
 /// Tiny deterministic SplitMix64 PRNG (zero external dependencies, 100% reproducible by seed).
 #[derive(Clone, Debug)]
@@ -88,15 +98,43 @@ enum InitialDoc {
     NestedLists,
     Table,
     MixedFormat,
+    /// A picture in the text of the first page, and on the second page a table whose rows a
+    /// tracked change inserted and deleted, with a picture after it.
+    Review,
+}
+
+/// A paragraph and a page break, then on the second page the table of [`TRACKED_ROWS`]: three
+/// rows of two cells, the first as written, the second inserted and the third deleted by a
+/// tracked change of its row (`w:trPr`). An edit of the first page that adds or removes a
+/// paragraph moves the paragraphs of the second page's cells, whose lines stay.
+fn review_body() -> String {
+    format!(
+        "{}{}{TRACKED_ROWS}",
+        "<w:p><w:r><w:t>Review alpha beta</w:t></w:r></w:p>",
+        "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+    )
+}
+
+/// A picture of 64 by 48 pixels in one color, as a PNG file.
+fn picture_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(64, 48, image::Rgba([0x22, 0x66, 0xCC, 0xFF]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("the test encodes its picture");
+    bytes
 }
 
 impl InitialDoc {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Empty,
         Self::Prose,
         Self::NestedLists,
         Self::Table,
         Self::MixedFormat,
+        Self::Review,
     ];
 
     fn build(self) -> Vec<u8> {
@@ -149,6 +187,22 @@ impl InitialDoc {
                 base = session.to_docx_bytes().expect("save mixed");
                 base
             }
+            Self::Review => {
+                let mut session = EditorSession::from_docx_bytes(&with_body(&review_body()))
+                    .expect("open review");
+                // A picture at the start of the first page, and one after the table on the
+                // second page, so that a picture shows wherever the viewport is.
+                let picture = || EditorCommand::InsertImage {
+                    bytes: picture_png(),
+                    filename: None,
+                };
+                let _ = session.dispatch(picture());
+                let last = *(session.source().paragraphs().last()).expect("a last paragraph");
+                let end = EditPosition::new(last, 0, Affinity::After);
+                let _ = session.dispatch(EditorCommand::SetSelection(Selection::caret(end)));
+                let _ = session.dispatch(picture());
+                session.to_docx_bytes().expect("save review")
+            }
         }
     }
 }
@@ -165,6 +219,15 @@ enum Step {
     DragOffsets {
         from: usize,
         to: usize,
+    },
+    /// A move of the pointer, with no button down, to the character at `offset`: over a table
+    /// it shows the table's handles and inserters.
+    HoverOffset {
+        offset: usize,
+    },
+    /// A click on the middle of the `index`th picture or shape of the pages near the viewport.
+    ClickObject {
+        index: usize,
     },
     ShellCommand(Command),
     ToolbarClick(ToolbarGroup, f32),
@@ -200,6 +263,9 @@ enum Step {
 struct SweepStats {
     clicks_hit: usize,
     drags_hit: usize,
+    hovers_hit: usize,
+    object_clicks: usize,
+    review_commands: usize,
     toolbar_clicks: usize,
     page_menu_runs: usize,
     right_clicks: usize,
@@ -341,6 +407,44 @@ fn random_char_offset(rng: &mut Rng, flat: &str) -> usize {
     *rng.pick(&boundaries)
 }
 
+/// The indexes of the pages near the viewport, which the last frame laid out.
+fn shown_pages(view: &EditorView) -> Vec<usize> {
+    (view.viewport().frame())
+        .map(|frame| frame.pages.iter().map(|shown| shown.index).collect())
+        .unwrap_or_default()
+}
+
+/// The window points of the middles of the pictures and shapes of the pages near the viewport
+/// that lie inside the canvas.
+fn object_points(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Point<Pixels>> {
+    view.read_with(cx, |v, _| {
+        let canvas = v.canvas_bounds();
+        let mut points = Vec::new();
+        for page in shown_pages(v) {
+            for object in v.doc().placed_objects(page) {
+                let edges = object.bounds.map(Length::points_f64);
+                let frame = Rect {
+                    left: edges.left,
+                    top: edges.top,
+                    width: edges.right - edges.left,
+                    height: edges.bottom - edges.top,
+                };
+                let Some(frame) = v.viewport().page_rect_in_viewport(page, frame) else {
+                    continue;
+                };
+                let at = point(
+                    canvas.origin.x + px((frame.left + frame.width / 2.0) as f32),
+                    canvas.origin.y + px((frame.top + frame.height / 2.0) as f32),
+                );
+                if canvas.contains(&at) {
+                    points.push(at);
+                }
+            }
+        }
+        points
+    })
+}
+
 /// Checks every required invariant on the exact current tick (no extra keystrokes).
 fn assert_shell_invariants(
     rig: &FuzzRig,
@@ -479,6 +583,112 @@ fn assert_shell_invariants(
             );
         }
     });
+
+    // 3. What the view keeps of its pages agrees with the pages and the source of this tick.
+    assert_view_caches(rig, cx, &ctx);
+}
+
+/// What the view keeps of its pages agrees with the pages and the source of this tick: the
+/// handles of the tables that it keeps for each page near the viewport are those that the page's
+/// lines give now, the cells that the pages mark as rows of a review are those of the source,
+/// and a chosen picture or shape lies on a page.
+fn assert_view_caches(rig: &FuzzRig, cx: &mut VisualTestContext, ctx: &dyn Fn() -> String) {
+    rig.view.read_with(cx, |v, _| {
+        // The marks from the handles and the tracked rows that the view keeps, as a frame reads
+        // them.
+        let marks: Vec<bool> = (v.tracked_row_bounds().into_iter())
+            .map(|(_, inserted)| inserted)
+            .collect();
+        let viewport = v.viewport();
+        let mut shown = Vec::new();
+        for page in shown_pages(v) {
+            let kept = viewport.table_handles(page, HANDLE_SIDE);
+            // Another side makes the core build the handles again from the page's lines.
+            let built = viewport.table_handles(page, 2.0 * HANDLE_SIDE);
+            assert_eq!(
+                table_places(&kept),
+                table_places(&built),
+                "the kept handles of the tables of page {page} are not those of its lines\n{}",
+                ctx()
+            );
+            // The view's side again, so that the core keeps what a frame leaves.
+            let _ = viewport.table_handles(page, HANDLE_SIDE);
+            shown.extend(built.into_iter().map(|handles| (page, handles)));
+        }
+        assert_eq!(
+            marks,
+            tracked_marks(v, &shown),
+            "the cells marked as rows of a review are not those of the source\n{}",
+            ctx()
+        );
+        if v.object_on_page().is_some() {
+            let pages = v.doc().layout_pages_count();
+            assert!(
+                (0..pages).any(|page| !v.doc().placed_objects(page).is_empty()),
+                "the chosen object lies on no page\n{}",
+                ctx()
+            );
+        }
+    });
+}
+
+/// The parts of the handles of the tables of a page that the side of the handles leaves alone:
+/// the box of each table, the place of its first cell and the frames and places of its cells.
+fn table_places(handles: &[TableHandles]) -> Vec<String> {
+    (handles.iter())
+        .map(|table| format!("{:?} {:?} {:?}", table.table, table.cell, table.cells))
+        .collect()
+}
+
+/// Whether a tracked change inserted, else deleted, the row of each cell that the pages mark as
+/// a row of a review, read from the source and not from what the view keeps: the cells of the
+/// tables of `shown`, each with its page, whose row a tracked change inserted or deleted
+/// (`w:trPr/w:ins`, `w:trPr/w:del`), in All Markup only.
+fn tracked_marks(v: &EditorView, shown: &[(usize, TableHandles)]) -> Vec<bool> {
+    let session = v.session();
+    if session.view_state().markup_display != MarkupDisplay::All {
+        return Vec::new();
+    }
+    let source = session.source();
+    let cell_at = |place: TextPlace| {
+        if place.story != TextStory::Body {
+            return None;
+        }
+        let paragraph = v.doc().body_source_paragraph(place.at.paragraph)?;
+        source.cell_of(paragraph)
+    };
+    let mut marks = Vec::new();
+    for (page, handles) in shown {
+        let table = cell_at(handles.cell).and_then(|cell| source.table_of(cell));
+        let Some(elements) = table.and_then(|table| source.table_elements(table).ok()) else {
+            continue;
+        };
+        for cell in &handles.cells {
+            let row = cell_at(cell.cell).and_then(|found| {
+                (elements.rows.iter()).find(|row| row.cells.iter().any(|one| one.cell == found))
+            });
+            let inserted = row.and_then(|row| {
+                (row.properties.iter()).find_map(|property| match property.name.as_str() {
+                    "w:ins" => Some(true),
+                    "w:del" => Some(false),
+                    _ => None,
+                })
+            });
+            let (left, top, right, bottom) = cell.frame;
+            let frame = Rect {
+                left,
+                top,
+                width: right - left,
+                height: bottom - top,
+            };
+            if let Some(inserted) = inserted
+                && v.viewport().page_rect_in_viewport(*page, frame).is_some()
+            {
+                marks.push(inserted);
+            }
+        }
+    }
+    marks
 }
 
 /// Checks DOCX save -> PackageCheck (0 findings) -> reopen roundtrip text parity.
@@ -518,7 +728,7 @@ fn assert_docx_roundtrip(
 fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> Step {
     // If a dialog, popover, or context menu is open, dismiss it 70% of the time so we keep
     // exercising document edits cleanly.
-    let (active_dialog, popover_open, menu_open, in_table, flat, table_count) =
+    let (active_dialog, popover_open, menu_open, in_table, flat, table_count, object_chosen) =
         rig.view.read_with(cx, |v, _| {
             let s = v.session();
             let in_table = s.source().cell_of(s.selection().focus.paragraph).is_some();
@@ -535,6 +745,7 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 in_table,
                 v.snapshot().text.to_string(),
                 table_count,
+                v.object_on_page().is_some(),
             )
         });
     let popover_open = popover_open || rig.shell.read_with(cx, |s, _| s.toolbar_popover_open());
@@ -605,8 +816,15 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             ];
             Step::Key(rng.pick(KEYS))
         }
-        // Pointer single/double/triple click & drag selections (14%)
+        // Pointer single/double/triple click, a click on a picture, drag selections and moves of
+        // the pointer (14%)
         44..=53 => {
+            let objects = object_points(&rig.view, cx).len();
+            if objects > 0 && rng.usize(2) == 0 {
+                return Step::ClickObject {
+                    index: rng.usize(objects),
+                };
+            }
             let offset = random_char_offset(rng, &flat);
             let clicks = match rng.usize(6) {
                 0..=2 => 1,
@@ -615,11 +833,14 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             };
             Step::ClickOffset { offset, clicks }
         }
-        54..=57 => {
+        54..=55 => {
             let from = random_char_offset(rng, &flat);
             let to = random_char_offset(rng, &flat);
             Step::DragOffsets { from, to }
         }
+        56..=57 => Step::HoverOffset {
+            offset: random_char_offset(rng, &flat),
+        },
         // Ruler drag, Ctrl+wheel zoom, and Insert Table flyout keyboard selection (6%)
         58..=59 => Step::RulerMarginDrag {
             delta_px: *rng.pick(&[-18.0, 18.0, 36.0]),
@@ -652,6 +873,27 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                     Command::Editor(E::OpenTableProperties),
                 ];
                 return Step::ShellCommand(rng.pick(&table_cmds).clone());
+            }
+            if object_chosen && rng.usize(2) == 0 {
+                let object_cmds = [
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Square)),
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::InLine)),
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Behind)),
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::TopAndBottom)),
+                ];
+                return Step::ShellCommand(Command::Editor(rng.pick(&object_cmds).clone()));
+            }
+            if rng.usize(4) == 0 {
+                let review_cmds = [
+                    E::SetMarkupDisplay(MarkupDisplay::All),
+                    E::SetMarkupDisplay(MarkupDisplay::Simple),
+                    E::SetMarkupDisplay(MarkupDisplay::None),
+                    E::SetEditingMode(EditingMode::Editing),
+                    E::SetEditingMode(EditingMode::Suggesting),
+                    E::AcceptAllChanges(None),
+                    E::RejectAllChanges(None),
+                ];
+                return Step::ShellCommand(Command::Editor(rng.pick(&review_cmds).clone()));
             }
             let mut cmds: Vec<Command> = vec![
                 Command::Editor(E::ToggleBold),
@@ -815,7 +1057,32 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 stats.drags_hit += 1;
             }
         }
+        Step::HoverOffset { offset } => {
+            if let Some(at) = point_for_offset(&rig.view, cx, *offset) {
+                cx.simulate_mouse_move(at, None, Modifiers::none());
+                cx.run_until_parked();
+                stats.hovers_hit += 1;
+            }
+        }
+        Step::ClickObject { index } => {
+            if let Some(at) = object_points(&rig.view, cx).get(*index).copied() {
+                cx.simulate_click(at, Modifiers::none());
+                cx.run_until_parked();
+                stats.object_clicks += 1;
+            }
+        }
         Step::ShellCommand(cmd) => {
+            if matches!(
+                cmd,
+                Command::Editor(
+                    EditorCommand::SetMarkupDisplay(_)
+                        | EditorCommand::SetEditingMode(_)
+                        | EditorCommand::AcceptAllChanges(_)
+                        | EditorCommand::RejectAllChanges(_)
+                )
+            ) {
+                stats.review_commands += 1;
+            }
             if matches!(cmd, Command::Paste(_)) && cx.read_from_clipboard().is_none() {
                 cx.write_to_clipboard(ClipboardItem::new_string("clip".to_owned()));
             }
@@ -1115,6 +1382,18 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
         "expected real pointer drags: {stats:?}"
     );
     assert!(
+        stats.hovers_hit > 0,
+        "expected moves of the pointer: {stats:?}"
+    );
+    assert!(
+        stats.object_clicks > 0,
+        "expected clicks on pictures: {stats:?}"
+    );
+    assert!(
+        stats.review_commands > 0,
+        "expected review commands: {stats:?}"
+    );
+    assert!(
         stats.toolbar_clicks > 0,
         "expected toolbar clicks: {stats:?}"
     );
@@ -1137,11 +1416,11 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
     assert!(stats.table_edits > 0, "expected table edits: {stats:?}");
 }
 
-/// Fast deterministic sweep (10 seeds across all 5 document archetypes x 30 steps + full
-/// checkpoint/final DOCX `PackageCheck` + reopen + undo/redo roundtrip) run in normal CI (~4 s).
+/// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 30 steps + full
+/// checkpoint/final DOCX `PackageCheck` + reopen + undo/redo roundtrip) run in normal CI.
 #[gpui::test]
 fn real_shell_stateful_fuzzer_default_sweep(cx: &mut TestAppContext) {
-    run_sweep(cx, 10, 30, 15);
+    run_sweep(cx, 12, 30, 15);
 }
 
 /// Deep configurable sweep for nightly / local bug hunting:

@@ -68,7 +68,7 @@ use crate::viewport::{EDIT_PAUSE_MS, Viewport};
 use crate::work::{self, Counter};
 
 pub use crate::input::{INPUT_SHORTCUTS, InputShortcut, KeyAction, PageMenuItem, editing_key};
-pub use crate::table_controls::TableControlBounds;
+pub use crate::table_controls::{HANDLE_SIDE, TableControlBounds};
 
 /// How long the caret shows and then hides while it blinks.
 const CARET_BLINK: Duration = Duration::from_millis(530);
