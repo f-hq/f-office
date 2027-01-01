@@ -247,23 +247,25 @@ fearless_simd = { git = "https://github.com/osolmaz/fearless_simd", rev = "42133
 # web build of the fork decodes only the image formats that gpui names,
 # decodes no raster pictures inside SVG files (the editor's SVG drawings are its
 # own icons; documents' SVG pictures go through f-office-svg) and bundles no time
-# zone database. The fork takes resvg and usvg 0.50 as f-office-svg does, so that
-# the module links one copy: raise both together.
-gpui = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui-macros = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_http_client = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_apple = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_ios = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_linux = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_macos = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_web = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_platform_windows = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_refineable = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_derive_refineable = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_renderer_d3d11 = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_renderer_wgpu = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_scheduler = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_shared_string = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_sum_tree = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
-gpui_util = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+# zone database. The fork also shows cursors that an application draws
+# (editor/src/cursors.rs) and the four-headed move cursor. It takes resvg and
+# usvg 0.50 as f-office-svg does, so that the module links one copy: raise both
+# together.
+gpui = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui-macros = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_http_client = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_apple = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_ios = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_linux = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_macos = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_web = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_platform_windows = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_refineable = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_derive_refineable = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_renderer_d3d11 = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_renderer_wgpu = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_scheduler = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_shared_string = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_sum_tree = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
+gpui_util = { git = "https://github.com/osolmaz/gpui", rev = "f8af22c138875deab94c547ae6f621c38d79bca6" }
