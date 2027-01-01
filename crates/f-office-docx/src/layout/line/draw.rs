@@ -6025,8 +6025,14 @@ struct EdgeGlyphs {
     /// Where the device puts the items of the overstrike that the steps stand in.
     items: ItemSteps,
     /// What the device counts beside the advances of the glyphs since the line's start or its
-    /// last tab, such as a font unit of each glyph of a bold that the target makes itself.
+    /// last tab: a font unit of each glyph of a bold that the target makes itself, and what the
+    /// whole dots in which it steps each extra of a glyph and each gap between two glyphs, such
+    /// as the side that a compressed mark gives up, add to their exact lengths.
     counted: Length,
+    /// The exact end of the glyphs that the steps placed last outside a phonetic guide or a
+    /// fitted text, since the line's start or its last tab: of the last glyph, or of the widest
+    /// item of an overstrike.
+    last_end: Option<Length>,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
     /// Where a run whose last glyph no glyph of another run follows ends its fills and lines.
@@ -6326,18 +6332,19 @@ struct GuideSteps {
 
 /// Where the device puts the items of an overstrike (`EQ \o`) of more than one item, which the
 /// layout puts on the box's dot plus a lead from both widths of each item in their own nearest
-/// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box from its exact start
-/// as it counts it, the layout's start plus what it counts beside the advances of the glyphs
-/// before the box since the line's start or its last tab, such as a font unit of each glyph of a
-/// bold that the target makes itself, and each item's width with what it counts beside its
-/// glyphs' advances. It counts each
-/// width in whole dots as the dot nearest to that start plus the width, less the dot nearest to
-/// the start, whichever dot the steps put the box on. The first item goes to the box's dot plus
-/// its lead from those widths. A later item goes to the box's dot plus the whole dots nearest to
-/// the widths of the items before it, less the whole dots of each of those items, plus its own
-/// lead, a half dot away from the box's dot: so the parts of a dot that the device leaves out of
-/// the items before move it only when they add up to more than half a dot. An item spread over
-/// the box counts the whole dots nearest to its width alone.
+/// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box from its exact start as
+/// it counts it, the layout's start plus what it counts beside the advances of the glyphs before
+/// the box since the line's start or its last tab, such as a font unit of each glyph of a bold that
+/// the target makes itself and the whole dots of each extra of a glyph and of each gap between two
+/// glyphs less their exact lengths, and each item's width with what it counts beside its glyphs'
+/// advances. An earlier box of the line counts with its exact width. It counts each width in whole
+/// dots as the dot nearest to that start plus the width, less the dot nearest to the start,
+/// whichever dot the steps put the box on. The first item goes to the box's dot plus its lead from
+/// those widths. A later item goes to the box's dot plus the whole dots nearest to the widths of
+/// the items before it, less the whole dots of each of those items, plus its own lead, a half dot
+/// away from the box's dot: so the parts of a dot that the device leaves out of the items before
+/// move it only when they add up to more than half a dot. An item spread over the box counts the
+/// whole dots nearest to its width alone.
 #[derive(Clone, Copy, Debug, Default)]
 struct ItemSteps {
     /// The first item, from its marker after the box's first glyph, until that glyph is placed.
@@ -6700,6 +6707,7 @@ impl EdgeGlyphs {
             .unwrap_or_else(|| device.snap(origin.x + placed.x));
         if self.after_tab {
             self.counted = Length::ZERO;
+            self.last_end = None;
             self.edge.tab();
             self.edge.with_stop_nudge(
                 stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
@@ -6877,6 +6885,26 @@ impl EdgeGlyphs {
         self.edge.tab();
         if let Some(start) = start {
             self.edge.with_stop_nudge(start - x);
+        }
+    }
+
+    /// Counts the gap between the exact place `x` of a glyph of advance `advance` and the exact
+    /// end of the glyphs before it, such as the side that a compressed mark gives up, in whole
+    /// dots, as the device steps it on its own.
+    fn count_gap(&mut self, device: &Device, x: Length, advance: Length) {
+        let end = x + advance;
+        match self.guide.as_ref().map(|guide| guide.shifts) {
+            None => {
+                if let Some(before) = self.last_end {
+                    let gap = x - before;
+                    self.counted += device.snap(gap) - gap;
+                }
+                self.last_end = Some(end);
+            }
+            Some(ShiftsInside::GoOn) => {
+                self.last_end = Some(self.last_end.map_or(end, |before| before.max(end)));
+            }
+            Some(ShiftsInside::Restart) => self.last_end = None,
         }
     }
 
@@ -7139,6 +7167,7 @@ impl EdgeGlyphs {
             // target that keeps them in the advance.
             // quirk: DeviceAdvance (src/quirks.rs)
             self.edge.with_extra(extra);
+            self.count_gap(device, x, advance + stretch);
             self.step_word_start(is_word_space(glyph_ch));
             if let Some(dot) = self.tabs.take_start(x) {
                 self.edge.with_stop_nudge(dot - x);
@@ -7148,6 +7177,8 @@ impl EdgeGlyphs {
             self.note_guide_start(device);
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
+                // A later box's start counts the extra in the whole dots that the device steps.
+                self.counted += self.edge.pending_extra(device) - extra.length();
             }
             place + self.last_glyph_move(device, numbers, last, (x, advance + stretch))
         } + self.shift
@@ -8325,6 +8356,38 @@ mod tests {
             grid_pitch: Length::ZERO,
             step,
         }
+    }
+
+    /// A later box's start counts each gap between two glyphs in the whole dots that the device
+    /// steps it, such as the side that a compressed mark gives up after an ideograph and after a
+    /// box, whose glyphs end at the end of its widest item; a phonetic guide and a tab leave the
+    /// glyphs before them out.
+    #[test]
+    fn counts_the_gaps_between_glyphs_in_whole_dots() {
+        let u = Length::from_units;
+        let (device, _, _) = end_move_device();
+        let dot = device.dots(1);
+        let mut glyphs = super::EdgeGlyphs::new(&device);
+        // An ideograph of 100 dots, then a mark that gives up 10.93 dots of its left side, which
+        // the device steps as 11 dots: 0.07 dots less.
+        glyphs.count_gap(&device, Length::ZERO, dot * 100);
+        glyphs.count_gap(&device, dot * 100 - u(33_312), u(271_488));
+        assert_eq!(glyphs.counted, u(-216));
+        // A box of a circle of 60.40 dots and a narrower digit inside it, then a mark that gives
+        // up 11.77 dots of its left side from the circle's end, which the device steps as 12.
+        let start = dot * 200;
+        glyphs.guide = Some(super::GuideSteps::new(&glyphs.edge, super::ShiftsInside::GoOn));
+        glyphs.count_gap(&device, start, u(184_100));
+        glyphs.count_gap(&device, start + u(2_679), u(178_743));
+        glyphs.guide = None;
+        glyphs.count_gap(&device, start + u(184_100 - 35_865), u(268_935));
+        assert_eq!(glyphs.counted, u(-216 - 711));
+        // Glyphs of a phonetic guide end the count of the gaps before them.
+        glyphs.guide = Some(super::GuideSteps::new(&glyphs.edge, super::ShiftsInside::Restart));
+        glyphs.count_gap(&device, dot * 400, dot * 50);
+        glyphs.guide = None;
+        glyphs.count_gap(&device, dot * 500 - u(33_312), dot * 100);
+        assert_eq!(glyphs.counted, u(-216 - 711));
     }
 
     /// The device draws a justified line's last visible glyph by the place that the steps give
