@@ -21,8 +21,9 @@ use gpui_component::{
 
 use super::command::{
     ALIGNMENTS, BORDER_ITEMS, BORDER_STYLES, BORDER_WIDTHS, Command, HIGHLIGHTS, LINE_SPACINGS,
-    Rgb, ThemeColorSlot, ThemeShade, border_command, border_item_label_for, border_style_label_for,
-    border_width_label, highlight_label, pressed, style_label_for,
+    Rgb, SHAPES, ThemeColorSlot, ThemeShade, border_command, border_item_label_for,
+    border_style_label_for, border_width_label, highlight_label, pressed, shape_face,
+    style_label_for,
 };
 use super::command_table::{
     CONTEXT, EDITING_MODES, RunCommand, TopMenu, ZOOM_LEVELS, alignment_label, label_for,
@@ -35,10 +36,10 @@ use super::palette::{
     text_color_hsla,
 };
 use super::step_list::StepsOf;
-use super::{ChromeState, EditorShell};
+use super::{ChromeState, EditorShell, tagged};
 use crate::contract::{
     Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditingMode, EditorCommand,
-    HighlightColor, HostAction, LineSpacingPreset, ListKind, TriState, ZoomLevel,
+    HighlightColor, HostAction, LineSpacingPreset, ListKind, ShapeKind, TriState, ZoomLevel,
 };
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::{ChromeTheme, Palette, size};
@@ -87,6 +88,8 @@ pub enum ToolbarGroup {
     Color,
     /// Insert link and image.
     Link,
+    /// The shapes and the text box.
+    Shapes,
     /// Alignment and line spacing.
     Paragraph,
     /// Numbered and bulleted lists.
@@ -103,7 +106,7 @@ pub enum ToolbarGroup {
 
 impl ToolbarGroup {
     /// Every group, in the toolbar's order.
-    pub const ALL: [ToolbarGroup; 14] = [
+    pub const ALL: [ToolbarGroup; 15] = [
         ToolbarGroup::History,
         ToolbarGroup::Output,
         ToolbarGroup::Style,
@@ -112,6 +115,7 @@ impl ToolbarGroup {
         ToolbarGroup::Emphasis,
         ToolbarGroup::Color,
         ToolbarGroup::Link,
+        ToolbarGroup::Shapes,
         ToolbarGroup::Paragraph,
         ToolbarGroup::Lists,
         ToolbarGroup::Indent,
@@ -130,14 +134,15 @@ impl ToolbarGroup {
             | ToolbarGroup::RightEnd => None,
             ToolbarGroup::Clear => Some(1),
             ToolbarGroup::Indent => Some(2),
-            ToolbarGroup::Lists => Some(3),
-            ToolbarGroup::Paragraph => Some(4),
-            ToolbarGroup::Link => Some(5),
-            ToolbarGroup::Color => Some(6),
-            ToolbarGroup::Output => Some(7),
-            ToolbarGroup::Font => Some(8),
-            ToolbarGroup::Style => Some(9),
-            ToolbarGroup::Table => Some(10),
+            ToolbarGroup::Shapes => Some(3),
+            ToolbarGroup::Lists => Some(4),
+            ToolbarGroup::Paragraph => Some(5),
+            ToolbarGroup::Link => Some(6),
+            ToolbarGroup::Color => Some(7),
+            ToolbarGroup::Output => Some(8),
+            ToolbarGroup::Font => Some(9),
+            ToolbarGroup::Style => Some(10),
+            ToolbarGroup::Table => Some(11),
         }
     }
 
@@ -152,6 +157,7 @@ impl ToolbarGroup {
             ToolbarGroup::Emphasis => "emphasis",
             ToolbarGroup::Color => "color",
             ToolbarGroup::Link => "link",
+            ToolbarGroup::Shapes => "shapes",
             ToolbarGroup::Paragraph => "paragraph",
             ToolbarGroup::Lists => "lists",
             ToolbarGroup::Indent => "indent",
@@ -172,6 +178,7 @@ impl ToolbarGroup {
             ToolbarGroup::Emphasis => "toolbar-emphasis",
             ToolbarGroup::Color => "toolbar-color",
             ToolbarGroup::Link => "toolbar-link",
+            ToolbarGroup::Shapes => "toolbar-shapes",
             ToolbarGroup::Paragraph => "toolbar-paragraph",
             ToolbarGroup::Lists => "toolbar-lists",
             ToolbarGroup::Indent => "toolbar-indent",
@@ -219,6 +226,8 @@ pub enum Control {
     Link,
     /// Insert image.
     Image,
+    /// Insert a shape or a text box, a button with the list of them.
+    Shapes,
     /// The alignment menu.
     Align,
     /// The line & paragraph spacing menu.
@@ -251,7 +260,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, in the toolbar's order.
-    pub const ALL: [Control; 31] = [
+    pub const ALL: [Control; 32] = [
         Control::Undo,
         Control::Redo,
         Control::Print,
@@ -269,6 +278,7 @@ impl Control {
         Control::Highlight,
         Control::Link,
         Control::Image,
+        Control::Shapes,
         Control::Align,
         Control::LineSpacing,
         Control::BulletedList,
@@ -296,6 +306,7 @@ impl Control {
             Control::Bold | Control::Italic | Control::Underline => ToolbarGroup::Emphasis,
             Control::TextColor | Control::Highlight => ToolbarGroup::Color,
             Control::Link | Control::Image => ToolbarGroup::Link,
+            Control::Shapes => ToolbarGroup::Shapes,
             Control::Align | Control::LineSpacing => ToolbarGroup::Paragraph,
             Control::NumberedList | Control::BulletedList => ToolbarGroup::Lists,
             Control::DecreaseIndent | Control::IncreaseIndent => ToolbarGroup::Indent,
@@ -318,6 +329,7 @@ impl Control {
             Control::LineWeight => 60.0,
             Control::TextColor
             | Control::Highlight
+            | Control::Shapes
             | Control::Align
             | Control::LineSpacing
             | Control::NumberedList
@@ -340,6 +352,7 @@ impl Control {
         match self {
             Control::Zoom => editor(&mut ZOOM_LEVELS.into_iter().map(E::SetZoom)),
             Control::Style => editor(&mut TOOLBAR_STYLES.into_iter().map(E::ApplyStyle)),
+            Control::Shapes => editor(&mut SHAPES.into_iter().map(E::InsertShape)),
             Control::Align => editor(&mut ALIGNMENTS.into_iter().map(E::Align)),
             Control::LineSpacing => editor(&mut LINE_SPACINGS.into_iter().map(E::SetLineSpacing)),
             Control::Borders => editor(&mut BORDER_ITEMS.concat().into_iter().map(border_command)),
@@ -371,6 +384,7 @@ impl Control {
             Control::Highlight => E::SetHighlight(None),
             Control::Link => E::OpenLinkPopover,
             Control::Image => E::OpenInsertImage,
+            Control::Shapes => E::InsertShape(ShapeKind::Rectangle),
             Control::Align => E::Align(Alignment::Start),
             Control::LineSpacing => E::SetLineSpacing(LineSpacingPreset::Single),
             Control::NumberedList => E::ToggleNumberedList,
@@ -470,6 +484,7 @@ enum Popup {
     TextColor,
     Highlight,
     Align,
+    Shapes,
     PenColor,
     /// The text colors of the mini toolbar.
     MiniTextColor,
@@ -478,6 +493,9 @@ enum Popup {
     /// The list of the steps that Undo or Redo takes.
     Steps(StepsOf),
 }
+
+/// The width of the list of shapes.
+const SHAPES_WIDTH: f32 = 188.0;
 
 /// What a list's split button shows and runs.
 struct ListButton {
@@ -1087,6 +1105,7 @@ impl EditorShell {
                     cx,
                 )
                 .into_any_element(),
+            Control::Shapes => self.render_shapes(state, cx),
             Control::Align => self.render_align(state, cx),
             Control::LineSpacing => {
                 let (entries, depth) =
@@ -1516,6 +1535,75 @@ impl EditorShell {
                 .into_any_element()
         })
         .into_any_element()
+    }
+
+    /// The Shapes button, whose list draws a shape or a text box.
+    fn render_shapes(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ChromeTheme::palette(cx).ink.hsla();
+        let shapes: Vec<(ShapeKind, Command, bool)> = SHAPES
+            .into_iter()
+            .map(|kind| {
+                let command = Command::Editor(EditorCommand::InsertShape(kind));
+                let on = enabled(&command, state);
+                (kind, command, on)
+            })
+            .filter(|(_, command, _)| self.available(command, cx))
+            .collect();
+        let trigger = with_arrow(
+            Button::new("insert-shape"),
+            Icon::Shapes.element(size::ICON, ink),
+            cx,
+        )
+        .disabled(!shapes.iter().any(|(_, _, on)| *on))
+        .tooltip(t(cx, MessageKey::EditorMenuShapes));
+        let shell = cx.entity().downgrade();
+        let list = self.popover("shape-options", Popup::Shapes, trigger, cx, move |_, cx| {
+            let rows = shapes.iter().map(|(kind, command, on)| {
+                let (name, label, icon) = shape_face(*kind);
+                let (shell, command) = (shell.clone(), command.clone());
+                let face = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap_2()
+                    .child(icon.element(size::ICON, ink))
+                    .child(t(cx, label));
+                let id = SharedString::from(format!("shape-{name}"));
+                div()
+                    .debug_selector({
+                        let id = id.clone();
+                        move || id.to_string()
+                    })
+                    .child(
+                        Button::new(id)
+                            .ghost()
+                            .h(px(size::MENU_ITEM))
+                            .w_full()
+                            .px_2()
+                            .disabled(!on)
+                            .child(face)
+                            .on_click(move |_, window, cx| {
+                                let command = command.clone();
+                                shell
+                                    .update(cx, |shell, cx| {
+                                        shell.set_popup(None, cx);
+                                        shell.run(command, window, cx);
+                                        shell.focus_document(window, cx);
+                                    })
+                                    .ok();
+                            }),
+                    )
+            });
+            div()
+                .debug_selector(|| "shape-options".to_owned())
+                .flex()
+                .flex_col()
+                .w(px(SHAPES_WIDTH))
+                .children(rows)
+                .into_any_element()
+        });
+        tagged("insert-shape", list).into_any_element()
     }
 
     fn render_list(

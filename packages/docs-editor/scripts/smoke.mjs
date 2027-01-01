@@ -258,6 +258,8 @@ await check("the editor's messages read as the package's types", () => {
     url: "https://x.test/",
   });
   assert.deepEqual(host.actionOf({ type: "share" }), { type: "share" });
+  const picture = { type: "savePicture", fileName: "Plan.png", bytes: new Uint8Array([1, 2]) };
+  assert.deepEqual(host.actionOf(picture), picture);
   assert.deepEqual(host.actionOf({ type: "custom", id: "sign" }), { type: "custom", id: "sign" });
   assert.deepEqual(host.actionOf({ type: "rename" }), { type: "rename" });
   assert.equal(host.actionOf({ type: "launch" }), null);

@@ -1088,7 +1088,12 @@ impl EditorView {
             }
             other => other,
         };
-        let object_edit = matches!(cmd, EditorCommand::EditObject { .. }).then(|| cmd.clone());
+        let object_edit = matches!(
+            cmd,
+            EditorCommand::EditObject { .. } | EditorCommand::EditObjects(_)
+        )
+        .then(|| cmd.clone());
+        let drawings = self.drawings_before(&cmd);
         let hides = matches!(cmd, EditorCommand::ToggleWhiteSpace);
         let outcome = self.doc.dispatch(cmd).inspect_err(|refusal| {
             self.refusal = Some(refusal.clone());
@@ -1119,6 +1124,9 @@ impl EditorView {
         }
         if let Some(edit) = object_edit {
             self.after_object_command(&edit);
+        }
+        if let Some(before) = drawings {
+            self.choose_new_objects(&before);
         }
         self.caret_visible = true;
         cx.notify();

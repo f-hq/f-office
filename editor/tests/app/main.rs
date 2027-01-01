@@ -14,6 +14,7 @@
 mod documents;
 #[path = "../chrome/headless.rs"]
 mod headless;
+mod objects;
 mod on_page;
 mod page_view;
 mod sheet;
@@ -1711,6 +1712,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
         .into_iter()
         .chain(on_page::states())
         .chain(on_page::menu_and_dialog_states())
+        .chain(objects::states())
         .chain(page_view::states())
         .chain(word_gestures::states())
         .chain(steps::states())

@@ -38,6 +38,8 @@ pub enum HostActionKind {
     About,
     /// Open an external URL (`Ctrl+click` on hyperlink).
     OpenUrl,
+    /// Save the file of the selected picture.
+    SavePicture,
 }
 
 impl HostActionKind {
@@ -46,7 +48,7 @@ impl HostActionKind {
     /// A compile-time exhaustive `match` guarantees that adding a new variant fails compilation
     /// until `ALL` is updated, keeping capability tables and runtime coverage gates exhaustive by
     /// construction.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::OpenDocumentList,
         Self::NewDocument,
         Self::OpenFile,
@@ -63,6 +65,7 @@ impl HostActionKind {
         Self::CloseDocument,
         Self::About,
         Self::OpenUrl,
+        Self::SavePicture,
     ];
 
     /// Exhaustive declaration-order index matching [`Self::ALL`].
@@ -84,6 +87,7 @@ impl HostActionKind {
             Self::CloseDocument => 13,
             Self::About => 14,
             Self::OpenUrl => 15,
+            Self::SavePicture => 16,
         }
     }
 }
@@ -139,6 +143,8 @@ pub enum HostAction {
         /// External target URL.
         url: String,
     },
+    /// Save the file of the selected picture, as the document holds it.
+    SavePicture,
 }
 
 impl HostAction {
@@ -162,6 +168,7 @@ impl HostAction {
             Self::CloseDocument => HostActionKind::CloseDocument,
             Self::About => HostActionKind::About,
             Self::OpenUrl { .. } => HostActionKind::OpenUrl,
+            Self::SavePicture => HostActionKind::SavePicture,
         }
     }
 }
@@ -270,7 +277,8 @@ impl HostCapabilities {
             | HostActionKind::ExportMarkdown
             | HostActionKind::CloseDocument
             | HostActionKind::About
-            | HostActionKind::OpenUrl => true,
+            | HostActionKind::OpenUrl
+            | HostActionKind::SavePicture => true,
         }
     }
 }

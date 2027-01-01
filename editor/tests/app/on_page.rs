@@ -519,7 +519,7 @@ fn drag_over_goals(cx: &mut HeadlessAppContext, app: &OpenApp) {
     drag(cx, app, from, to);
 }
 
-fn change(cx: &mut HeadlessAppContext, app: &OpenApp, action: ObjectAction) {
+pub(super) fn change(cx: &mut HeadlessAppContext, app: &OpenApp, action: ObjectAction) {
     run(cx, app, EditorCommand::ChangeSelectedObject(action));
 }
 

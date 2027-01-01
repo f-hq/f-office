@@ -159,6 +159,22 @@ pub enum Icon {
     PasteMerge,
     /// A clipboard with an A: keep the text only.
     PasteText,
+    /// A circle behind a square: insert a shape.
+    Shapes,
+    /// A rectangle.
+    Rectangle,
+    /// A rectangle with rounded corners.
+    RoundedRectangle,
+    /// An oval.
+    Oval,
+    /// A line.
+    Line,
+    /// An arrow.
+    Arrow,
+    /// A box with lines of text.
+    TextBox,
+    /// A picture in a frame: the styles and the border of a picture.
+    PictureStyles,
 }
 
 /// A drawing of an icon on a square grid.
@@ -207,7 +223,7 @@ const ASKED_SIDE: f32 = 16.0;
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 69] = [
+    pub const ALL: [Icon; 77] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -277,6 +293,14 @@ impl Icon {
         Icon::PasteSource,
         Icon::PasteMerge,
         Icon::PasteText,
+        Icon::Shapes,
+        Icon::Rectangle,
+        Icon::RoundedRectangle,
+        Icon::Oval,
+        Icon::Line,
+        Icon::Arrow,
+        Icon::TextBox,
+        Icon::PictureStyles,
     ];
 
     /// Every drawing of the icon, the smallest first.

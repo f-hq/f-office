@@ -689,6 +689,12 @@ impl AppHost for WebHost {
                 let markdown = view.read(cx).doc().write_markdown();
                 self.send_file(action, "md", markdown.map_err(|error| format!("{error:#}")));
             }
+            HostAction::SavePicture => {
+                // Without a picture to save, the command is off.
+                if let Some(picture) = view.read(cx).selected_picture() {
+                    self.send_file(action, &picture.extension, Ok(picture.data.to_vec()));
+                }
+            }
             _ => return false,
         }
         true

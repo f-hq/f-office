@@ -8,7 +8,9 @@ use f_office::transaction::{
 };
 
 use super::EditorSession;
-use crate::editor::commands::{CommandOutcome, EditorCommand};
+use crate::editor::commands::{
+    CommandOutcome, EditingAccess, EditorCommand, ObjectAction, ObjectChange,
+};
 use crate::editor::{EditRefusal, Selection, SourceHost};
 
 /// The text at the start of a new note, its mark and a space, after which Word puts the caret.
@@ -46,6 +48,57 @@ const fn needs_body(cmd: &EditorCommand) -> bool {
     )
 }
 
+/// Whether `cmd` draws a shape, lays a drawing out, groups drawings, gives a picture its look or
+/// inserts a caption, which a person who may only comment cannot do, not as a suggestion either.
+pub(super) fn draws(cmd: &EditorCommand) -> bool {
+    let lays_out = |change: &ObjectChange| {
+        matches!(
+            change,
+            ObjectChange::WrapPoints(_)
+                | ObjectChange::Position(_)
+                | ObjectChange::TextWrapping { .. }
+                | ObjectChange::KeepAspect(_)
+                | ObjectChange::PictureStyle(_)
+                | ObjectChange::PictureBorder(_)
+                | ObjectChange::Ungroup(_)
+        )
+    };
+    match cmd {
+        EditorCommand::InsertShape(_)
+        | EditorCommand::GroupObjects { .. }
+        | EditorCommand::InsertCaption { .. }
+        | EditorCommand::OpenObjectLayout
+        | EditorCommand::OpenInsertCaption
+        | EditorCommand::ChangeSelectedObject(
+            ObjectAction::EditWrapPoints
+            | ObjectAction::Group
+            | ObjectAction::Ungroup
+            | ObjectAction::Change(_),
+        ) => true,
+        EditorCommand::EditObject { changes, .. } => changes.iter().any(lays_out),
+        EditorCommand::EditObjects(objects) => {
+            (objects.iter()).any(|(_, changes)| changes.iter().any(lays_out))
+        }
+        _ => false,
+    }
+}
+
+/// Whether Word turns `cmd` off in the story that `story` gives: a note and a text box take no
+/// new shape, and a note no caption. Only a command that asks for the story costs its search.
+fn has_no_place_in(cmd: &EditorCommand, story: impl FnOnce() -> StoryKey) -> bool {
+    match cmd {
+        cmd if needs_body(cmd) => story() != StoryKey::Body,
+        EditorCommand::InsertShape(_) => !matches!(
+            story(),
+            StoryKey::Body | StoryKey::Header(_) | StoryKey::Footer(_)
+        ),
+        EditorCommand::InsertCaption { .. } | EditorCommand::OpenInsertCaption => {
+            matches!(story(), StoryKey::Footnote(_) | StoryKey::Endnote(_))
+        }
+        _ => false,
+    }
+}
+
 impl<H: SourceHost> EditorSession<H> {
     /// The story that the selection stands in, which the person edits (**Active story**).
     #[must_use]
@@ -55,11 +108,15 @@ impl<H: SourceHost> EditorSession<H> {
             .unwrap_or(StoryKey::Body)
     }
 
-    /// Whether `cmd` is one that Word turns off in the active story, so that its control is off
-    /// there: outside the body a comment, a footnote or an endnote, and a page or a column break.
+    /// Whether the control of `cmd` is off now: where Word turns it off in the active story, as
+    /// outside the body a comment, a footnote or an endnote, and a page or a column break; and
+    /// for a person who may only comment one that draws or lays out a drawing.
     #[must_use]
     pub fn is_turned_off(&self, cmd: &EditorCommand) -> bool {
-        needs_body(cmd) && self.active_story() != StoryKey::Body
+        if self.editing_access() == EditingAccess::Comment && draws(cmd) {
+            return true;
+        }
+        has_no_place_in(cmd, || self.active_story())
     }
 
     pub(super) fn dispatch_story(

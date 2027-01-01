@@ -17,6 +17,7 @@ mod gesture_container_matrix;
 mod i18n;
 mod links;
 mod new_tables;
+mod object_layout;
 mod on_page;
 mod page_menu;
 mod page_view;

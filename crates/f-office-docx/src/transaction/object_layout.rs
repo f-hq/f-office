@@ -543,6 +543,21 @@ impl SourceDocument {
         Some((parts.shape?, inside))
     }
 
+    /// The border of the picture of the drawing `object`: none without one, and for one whose line
+    /// has no plain color of its own, such as a color of the theme.
+    #[must_use]
+    pub fn picture_border(&self, object: NodeKey) -> Option<PictureBorder> {
+        let part = self.part_of(object);
+        let parts = ObjectParts::of(part, object)?;
+        let line = child(part, parts.shape?, (A, "ln"))?;
+        let fill = child(part, line, (A, "solidFill"))?;
+        let color = part.attribute(child(part, fill, (A, "srgbClr"))?, None, "val")?;
+        Some(PictureBorder {
+            color: color.to_owned(),
+            width: Length::from_emus(number(part, line, "w"))?,
+        })
+    }
+
     /// The file of the picture of the drawing `object`, as Word saves it with Save as Picture:
     /// none for a drawing that shows no picture and for one whose file the document only links to.
     #[must_use]

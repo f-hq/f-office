@@ -2,11 +2,16 @@
 //! just pasted, and the edits of a picture, each one step of the history.
 
 use f_office::Length;
-use f_office::transaction::{Fragment, ObjectPlace, ObjectWrap, PasteFormat};
+use f_office::transaction::{
+    AcrossFrom, AxisPlace, CaptionPlace, DownFrom, Fragment, GroupMember, ObjectPlace,
+    ObjectPosition, ObjectWrap, PasteFormat, PictureBorder, PictureStyle, ShapeKind, StoryKey,
+    WrapPoint, WrapSides,
+};
 
 use super::insert::png;
 use super::*;
-use crate::editor::commands::ObjectChange;
+use crate::editor::commands::{ObjectAction, ObjectChange};
+use crate::editor::steps::ObjectStep;
 
 /// Drags the text from `from` to `to` of the paragraph `index` to `target`, and gives the text
 /// and the selected text after it.
@@ -316,4 +321,221 @@ fn pasted_words_are_parted_from_the_words_beside_them() {
     assert_eq!(pasted(4), format!("one {red} two\nend"));
     assert_eq!(pasted(7), format!("one two {red}\nend"));
     assert_eq!(pasted(1), format!("o{red}ne two\nend"), "inside a word");
+}
+
+fn inches(count: i64) -> Length {
+    Length::from_points(count * 72).unwrap()
+}
+
+/// Draws a shape of the kind `kind` at the caret, and gives its drawing.
+fn shape(session: &mut EditorSession, kind: ShapeKind) -> NodeKey {
+    let known = session.source().drawings();
+    run(session, EditorCommand::InsertShape(kind));
+    let new = session.source().drawings();
+    *new.iter().find(|one| !known.contains(one)).unwrap()
+}
+
+#[test]
+fn a_new_shape_floats_in_front_of_the_text_at_the_caret() {
+    let mut session = words("ab");
+    select(&mut session, 0, 1, 1);
+    for kind in [
+        ShapeKind::Rectangle,
+        ShapeKind::RoundedRectangle,
+        ShapeKind::Oval,
+        ShapeKind::Line,
+        ShapeKind::Arrow,
+    ] {
+        let object = shape(&mut session, kind);
+        let shown = session.source().object_properties(object).unwrap();
+        assert_eq!(shown.wrap, ObjectWrap::InFront, "{kind:?}");
+        assert!(matches!(session.active_story(), StoryKey::Body));
+        assert_eq!(session.undo_list(1), [EditStep::Shape(kind)]);
+    }
+}
+
+#[test]
+fn a_new_text_box_takes_the_caret_and_no_shape() {
+    let mut session = words("ab");
+    shape(&mut session, ShapeKind::TextBox);
+    assert!(matches!(session.active_story(), StoryKey::TextBox(_)));
+    type_text(&mut session, "in the box");
+    assert!(main_xml(&session).contains("in the box"));
+    let inside = EditorCommand::InsertShape(ShapeKind::Oval);
+    assert!(session.is_turned_off(&inside));
+    assert!(
+        session.dispatch(inside).is_err(),
+        "a text box takes no shape"
+    );
+}
+
+/// The changes of a picture that the Layout dialog, its wrap points and its look make, with the
+/// name of each step.
+fn layout_changes() -> Vec<(ObjectChange, ObjectStep)> {
+    let corners = [(0, 0), (21_600, 0), (10_800, 21_600)];
+    let points = corners.map(|(x, y)| WrapPoint { x, y }).to_vec();
+    let position = ObjectPosition::new(
+        (AcrossFrom::Page, AxisPlace::Offset(inches(1))),
+        (DownFrom::Margin, AxisPlace::Offset(inches(2))),
+    );
+    let distances = f_office::Edges {
+        left: inches(1),
+        top: Length::ZERO,
+        right: inches(1),
+        bottom: Length::ZERO,
+    };
+    let sides = WrapSides::Left;
+    let border = PictureBorder::new("C00000".to_owned(), Length::from_points(3).unwrap());
+    vec![
+        (
+            ObjectChange::WrapPoints(Some(points)),
+            ObjectStep::WrapPoints,
+        ),
+        (ObjectChange::WrapPoints(None), ObjectStep::WrapPoints),
+        (ObjectChange::Position(position), ObjectStep::Layout),
+        (
+            ObjectChange::TextWrapping { sides, distances },
+            ObjectStep::Layout,
+        ),
+        (ObjectChange::KeepAspect(false), ObjectStep::Layout),
+        (
+            ObjectChange::PictureStyle(Some(PictureStyle::SoftEdgeOval)),
+            ObjectStep::PictureStyle,
+        ),
+        (
+            ObjectChange::PictureBorder(Some(border)),
+            ObjectStep::PictureBorder,
+        ),
+    ]
+}
+
+/// A session with a floating picture whose text follows its outline.
+fn floating_picture() -> (EditorSession, NodeKey) {
+    let mut session = words("ab");
+    session.insert_image(png(4, 4), None).unwrap();
+    let object = drawing(&session);
+    let at = Some(ObjectPlace::OnPage {
+        paragraph: paragraph(&session, 0),
+        left: inches(1),
+        top: inches(1),
+    });
+    let wrap = ObjectWrap::Tight;
+    let changes = vec![ObjectChange::Wrap { wrap, at }];
+    run(&mut session, EditorCommand::EditObject { object, changes });
+    (session, object)
+}
+
+#[test]
+fn each_change_of_a_layout_is_one_named_step() {
+    let (mut session, object) = floating_picture();
+    for (change, step) in layout_changes() {
+        let before = main_xml(&session);
+        let changes = vec![change.clone()];
+        run(&mut session, EditorCommand::EditObject { object, changes });
+        assert_ne!(main_xml(&session), before, "{change:?}");
+        assert_eq!(session.undo_list(1), [EditStep::Object(step)]);
+        run(&mut session, EditorCommand::Undo);
+        assert_eq!(main_xml(&session), before);
+        run(&mut session, EditorCommand::Redo);
+    }
+    // A dialog that changes a size and a position makes one step of the name of the dialog.
+    let size = ObjectChange::Size {
+        width: inches(2),
+        height: inches(2),
+    };
+    let (position, _) = layout_changes().swap_remove(2);
+    let changes = vec![size, position];
+    run(&mut session, EditorCommand::EditObject { object, changes });
+    let layout = EditStep::Object(ObjectStep::Layout);
+    assert_eq!(session.undo_list(1), [layout]);
+    // The picture's own size, as Reset gives it: four pixels of 96 to an inch.
+    let pixels = Length::from_points(3).unwrap();
+    assert_eq!(session.picture_size(object), Some((pixels, pixels)));
+}
+
+#[test]
+fn several_objects_move_and_go_in_one_step_and_form_one_group() {
+    let mut session = words("ab");
+    let objects = [ShapeKind::Rectangle, ShapeKind::Oval].map(|kind| shape(&mut session, kind));
+    let count = |session: &EditorSession| session.source().drawings().len();
+    let gone = objects.map(|object| (object, vec![ObjectChange::Delete]));
+    run(&mut session, EditorCommand::EditObjects(gone.to_vec()));
+    assert_eq!(count(&session), 0);
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(count(&session), 2);
+    let at = ObjectPlace::WithText {
+        paragraph: paragraph(&session, 0),
+        left: Length::ZERO,
+        top: Length::ZERO,
+    };
+    let member = |object| GroupMember::new(object, Length::ZERO, Length::ZERO);
+    let members = objects.map(member).to_vec();
+    run(&mut session, EditorCommand::GroupObjects { members, at });
+    assert_eq!(count(&session), 1);
+    let object = session.source().drawings()[0];
+    let changes = vec![ObjectChange::Ungroup(at)];
+    run(&mut session, EditorCommand::EditObject { object, changes });
+    assert_eq!(count(&session), 2);
+    let ungroup = EditStep::Object(ObjectStep::Ungroup);
+    let group = EditStep::Command(EditorCommandKind::GroupObjects);
+    assert_eq!(session.undo_list(2), [ungroup, group]);
+}
+
+fn caption(text: &str, above: bool, place: Option<CaptionPlace>) -> EditorCommand {
+    EditorCommand::InsertCaption {
+        label: "Figure".to_owned(),
+        text: text.to_owned(),
+        above,
+        place,
+    }
+}
+
+#[test]
+fn a_caption_stands_at_the_paragraph_of_the_caret_and_keeps_a_word_off_its_number() {
+    let mut session = words("ab");
+    select(&mut session, 0, 1, 1);
+    run(&mut session, caption("a map", false, None));
+    assert_eq!(text(&session), "ab\nFigure 1 a map\nend");
+    select(&mut session, 2, 1, 1);
+    run(&mut session, caption(": the end", true, None));
+    assert_eq!(text(&session), "ab\nFigure 1 a map\nFigure 2: the end\nend");
+    assert_eq!(session.source().text_fields().len(), 2);
+}
+
+/// A person who may only comment draws nothing, also not as a suggestion, and a reader nothing at
+/// all; the controls of both are off.
+#[test]
+fn a_commenter_and_a_reader_lay_no_drawing_out() {
+    let (mut session, object) = floating_picture();
+    let mut commands: Vec<EditorCommand> = (layout_changes().into_iter())
+        .map(|(change, _)| EditorCommand::EditObject {
+            object,
+            changes: vec![change],
+        })
+        .collect();
+    commands.push(EditorCommand::InsertShape(ShapeKind::TextBox));
+    commands.push(caption("", false, None));
+    commands.push(EditorCommand::OpenObjectLayout);
+    commands.push(EditorCommand::OpenInsertCaption);
+    let before = main_xml(&session);
+    for access in [EditingAccess::Comment, EditingAccess::View] {
+        session.set_editing_access(access);
+        for command in &commands {
+            let refused = session.dispatch(command.clone());
+            assert_eq!(refused, Err(EditRefusal::NotAllowed), "{command:?}");
+            assert!(access == EditingAccess::View || session.is_turned_off(command));
+        }
+        for action in [
+            ObjectAction::EditWrapPoints,
+            ObjectAction::Group,
+            ObjectAction::Ungroup,
+        ] {
+            let command = EditorCommand::ChangeSelectedObject(action);
+            assert_eq!(
+                session.is_turned_off(&command),
+                access == EditingAccess::Comment
+            );
+        }
+        assert_eq!(main_xml(&session), before);
+    }
 }

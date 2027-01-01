@@ -5,12 +5,14 @@
 //! `f-office`, with zero UI mocks or duplicate definitions.
 
 pub use f_office::transaction::{
-    Affinity, BreakKind, BuiltInStyle, CellBorderSides, CellDeletion, CellTextDirection,
-    ChangeScope, CommentThread, EditPosition, EditRange, FindQuery, FirstLine, FormatChange,
-    Fragment, HeaderPages, ListKind, NodeKey, ObjectKind, ObjectOrder, ObjectPlace,
-    ObjectProperties, ObjectWrap, PageOrientation, PageSetup, PasteFormat, PlacedObject, Refusal,
-    SelectionFormat, SourceDocument, StoryKey, TabStop, TabStopKind, TablePart, ThreadComment,
-    TrackedChange, TrackedChangeKind, TriState, WordCount,
+    AcrossAlign, AcrossFrom, Affinity, AxisPlace, BreakKind, BuiltInStyle, CaptionPlace,
+    CellBorderSides, CellDeletion, CellTextDirection, ChangeScope, CommentThread, DownAlign,
+    DownFrom, EditPosition, EditRange, FindQuery, FirstLine, FormatChange, Fragment, GroupMember,
+    HeaderPages, ListKind, NodeKey, ObjectKind, ObjectOrder, ObjectPlace, ObjectPosition,
+    ObjectProperties, ObjectWrap, PageOrientation, PageSetup, PasteFormat, PictureBorder,
+    PictureStyle, PlacedObject, Refusal, SavedPicture, SelectionFormat, ShapeKind, SourceDocument,
+    StoryKey, TabStop, TabStopKind, TablePart, ThreadComment, TrackedChange, TrackedChangeKind,
+    TriState, WordCount, WrapPoint, WrapSides,
 };
 pub use f_office::{
     Alignment, BorderStyle, DashStyle, HighlightColor, LineSpacing, LineStyle, Strike, Underline,

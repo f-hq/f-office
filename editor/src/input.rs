@@ -35,8 +35,8 @@ use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
 use crate::contract::{
     CellBorderSides, ChangeScope, EditRange, EditingMode, EditorCommand, Fragment, HitKind,
-    HostAction, ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, StoryKey,
-    TableEdit, TablePart, TrackedChange, TrackedChangeKind, UiDialog,
+    HostAction, ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, PictureStyle,
+    StoryKey, TableEdit, TablePart, TrackedChange, TrackedChangeKind, UiDialog,
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
@@ -177,6 +177,24 @@ pub enum PageMenuItem {
     EditAltText,
     /// Starts or ends the crop mode of the selected picture.
     Crop,
+    /// Saves the file of the selected picture.
+    SavePicture,
+    /// The items that group the selected objects, in a menu of their own.
+    GroupMenu,
+    /// Puts the selected objects into one group.
+    Group,
+    /// Takes the selected group apart.
+    Ungroup,
+    /// The styles of the selected picture, in a menu of their own.
+    PictureStyleMenu,
+    /// Gives the selected picture a style, or for none takes it away.
+    PictureStyle(Option<PictureStyle>),
+    /// Starts or ends the edit of the outline that the text follows around the selected object.
+    EditWrapPoints,
+    /// Opens the Layout dialog of the selected object.
+    MoreLayoutOptions,
+    /// Opens the dialog of a new caption of the selected object or table.
+    InsertCaption,
     /// The items that bring the selected object forward, in a menu of their own.
     BringMenu,
     /// The items that send the selected object back, in a menu of their own.
@@ -261,6 +279,14 @@ impl PageMenuItem {
             Self::MoveWithText(false) => MessageKey::EditorObjectFixPosition,
             Self::EditAltText => MessageKey::EditorObjectEditAltText,
             Self::Crop => MessageKey::EditorObjectCrop,
+            Self::SavePicture => MessageKey::EditorObjectSavePicture,
+            Self::GroupMenu | Self::Group => MessageKey::EditorObjectGroup,
+            Self::Ungroup => MessageKey::EditorObjectUngroup,
+            Self::PictureStyleMenu => MessageKey::EditorObjectPictureStyles,
+            Self::PictureStyle(style) => crate::chrome::command::picture_style_face(*style).1,
+            Self::EditWrapPoints => MessageKey::EditorObjectEditWrapPoints,
+            Self::MoreLayoutOptions => MessageKey::EditorObjectMoreLayoutOptions,
+            Self::InsertCaption => MessageKey::EditorCmdInsertCaption,
             Self::GoToFootnote => MessageKey::EditorStoryGoToFootnote,
             Self::GoToEndnote => MessageKey::EditorStoryGoToEndnote,
             Self::HeadingMenu => MessageKey::EditorHeadingExpandCollapse,
@@ -308,7 +334,16 @@ impl PageMenuItem {
                     Self::Wrap(ObjectWrap::Behind),
                     Self::Wrap(ObjectWrap::InFront),
                 ],
+                vec![Self::EditWrapPoints],
                 vec![Self::MoveWithText(true), Self::MoveWithText(false)],
+                vec![Self::MoreLayoutOptions],
+            ],
+            Self::GroupMenu => vec![vec![Self::Group, Self::Ungroup]],
+            Self::PictureStyleMenu => vec![
+                vec![Self::PictureStyle(None)],
+                PictureStyle::ALL
+                    .map(|style| Self::PictureStyle(Some(style)))
+                    .to_vec(),
             ],
             Self::HeadingMenu => vec![vec![
                 Self::CollapseHeading(false),
@@ -745,6 +780,9 @@ impl EditorView {
         self.stop_following(cx);
         self.hide_page_controls();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
+        if self.edits_outline() && self.press_outline(at, event.modifiers, cx) {
+            return;
+        }
         if self.take_object_handle(at, cx) {
             return;
         }
@@ -760,6 +798,13 @@ impl EditorView {
         }
         if !event.modifiers.shift && self.take_table_control(at, window, cx) {
             self.drop_object_choice();
+            return;
+        }
+        if event.modifiers.secondary(cx)
+            && !event.modifiers.shift
+            && self.selected_object().is_some()
+            && self.toggle_object(at, window, cx)
+        {
             return;
         }
         if self.take_object(at, window, cx) {
@@ -877,27 +922,37 @@ impl EditorView {
     /// The items of the editor page menu for the selected picture or shape: the clipboard's,
     /// Change picture for a picture, the order, which a drawing in line with the text has none
     /// of, the wraps, and the alternative text and the crop.
-    fn object_menu(own: &ObjectProperties, edits: bool) -> Vec<Vec<(PageMenuItem, bool)>> {
+    fn object_menu(&self, own: &ObjectProperties, edits: bool) -> Vec<Vec<(PageMenuItem, bool)>> {
+        let one = self.selected_objects().len() == 1;
+        let lays_out = edits && one && self.can_lay_out(ObjectAction::Change(Vec::new()));
+        let (group, ungroup) = self.can_group();
         let floats = own.wrap.floats();
         let picture = own.kind == ObjectKind::Picture;
-        let mut last = vec![(PageMenuItem::EditAltText, edits)];
+        let mut last = vec![(PageMenuItem::EditAltText, edits && one)];
         if picture {
-            last.push((PageMenuItem::Crop, edits));
+            last.push((PageMenuItem::Crop, edits && one));
         }
+        last.push((PageMenuItem::MoreLayoutOptions, lays_out));
         let mut groups = vec![vec![
-            (PageMenuItem::Cut, edits),
-            (PageMenuItem::Copy, true),
+            (PageMenuItem::Cut, edits && one),
+            (PageMenuItem::Copy, one),
             (PageMenuItem::Paste, edits),
             (PageMenuItem::Delete, edits),
         ]];
         if picture {
-            groups.push(vec![(PageMenuItem::ChangePicture, edits)]);
+            groups.push(vec![
+                (PageMenuItem::ChangePicture, edits && one),
+                (PageMenuItem::SavePicture, one),
+                (PageMenuItem::PictureStyleMenu, lays_out),
+            ]);
         }
         groups.push(vec![
+            (PageMenuItem::GroupMenu, group || ungroup),
             (PageMenuItem::BringMenu, edits && floats),
             (PageMenuItem::SendMenu, edits && floats),
             (PageMenuItem::WrapMenu, edits),
         ]);
+        groups.push(vec![(PageMenuItem::InsertCaption, lays_out)]);
         groups.push(last);
         groups
     }
@@ -924,9 +979,19 @@ impl EditorView {
         let Some((_, object)) = self.selected_object() else {
             return (false, false);
         };
-        let own = object.properties;
+        let own = &object.properties;
         match item {
             PageMenuItem::Wrap(wrap) => (true, own.wrap == *wrap),
+            PageMenuItem::EditWrapPoints => (self.can_edit_outline(&object), self.edits_outline()),
+            PageMenuItem::Group => (self.can_group().0, false),
+            PageMenuItem::Ungroup => (self.can_group().1, false),
+            PageMenuItem::PictureStyle(_) | PageMenuItem::MoreLayoutOptions => {
+                let one = self.selected_objects().len() == 1;
+                (
+                    one && self.can_lay_out(ObjectAction::Change(Vec::new())),
+                    false,
+                )
+            }
             PageMenuItem::MoveWithText(with_text) => {
                 let floats = own.wrap.floats();
                 (floats, floats && own.moves_with_text == *with_text)
@@ -948,7 +1013,7 @@ impl EditorView {
         let edits = session.view_state().editing_mode != EditingMode::Viewing;
         if let Some((_, object)) = self.selected_object() {
             let own = &object.properties;
-            let mut groups = Self::object_menu(own, edits && !own.deleted);
+            let mut groups = self.object_menu(own, edits && !own.deleted);
             groups.extend(self.review_menu(edits));
             return groups;
         }
@@ -1066,6 +1131,10 @@ impl EditorView {
             borders.push((PageMenuItem::AutoFitMenu, any(&TABLE_FITS)));
         }
         groups.push(borders);
+        if part == Some(TablePart::Table) {
+            let on = edits && !session.is_turned_off(&EditorCommand::OpenInsertCaption);
+            groups.push(vec![(PageMenuItem::InsertCaption, on)]);
+        }
         groups.push(vec![
             opens(PageMenuItem::TextDirection, UiDialog::TextDirection),
             (PageMenuItem::TableProperties, true),
@@ -1133,10 +1202,26 @@ impl EditorView {
                 EditorCommand::ChangeSelectedObject(ObjectAction::MoveWithText(with_text))
             }
             PageMenuItem::Crop => EditorCommand::ChangeSelectedObject(ObjectAction::Crop),
+            PageMenuItem::Group => EditorCommand::ChangeSelectedObject(ObjectAction::Group),
+            PageMenuItem::Ungroup => EditorCommand::ChangeSelectedObject(ObjectAction::Ungroup),
+            PageMenuItem::EditWrapPoints => {
+                EditorCommand::ChangeSelectedObject(ObjectAction::EditWrapPoints)
+            }
+            PageMenuItem::PictureStyle(style) => {
+                crate::chrome::command::picture_style_command(style)
+            }
+            PageMenuItem::SavePicture => {
+                cx.emit(HostAction::SavePicture);
+                return;
+            }
+            PageMenuItem::MoreLayoutOptions => EditorCommand::OpenObjectLayout,
+            PageMenuItem::InsertCaption => EditorCommand::OpenInsertCaption,
             PageMenuItem::EditAltText => EditorCommand::OpenAltText,
             // These open menus of their own.
             PageMenuItem::BringMenu
             | PageMenuItem::SendMenu
+            | PageMenuItem::GroupMenu
+            | PageMenuItem::PictureStyleMenu
             | PageMenuItem::WrapMenu
             | PageMenuItem::HeadingMenu
             | PageMenuItem::InsertMenu

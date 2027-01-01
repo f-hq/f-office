@@ -1624,10 +1624,11 @@ impl DesktopHost {
     fn export(
         &self,
         bytes: impl Future<Output = Result<Vec<u8>, String>> + 'static,
-        extension: &'static str,
+        extension: &str,
         cx: &mut Context<HostedView<Self>>,
     ) {
-        let suggested = self.suggested_file_name(extension);
+        let extension = extension.to_owned();
+        let suggested = self.suggested_file_name(&extension);
         let target = self
             .platform
             .prompt_save_path(&self.folder(), &suggested, cx);
@@ -3132,6 +3133,11 @@ impl AppHost for DesktopHost {
                 let markdown = view.read(cx).doc().write_markdown();
                 let markdown = markdown.map_err(|error| format!("{error:#}"));
                 self.export(ready(markdown), "md", cx);
+            }
+            HostAction::SavePicture => {
+                if let Some(picture) = view.read(cx).selected_picture() {
+                    self.export(ready(Ok(picture.data.to_vec())), &picture.extension, cx);
+                }
             }
             HostAction::Print => {
                 self.print_document(view, window, cx);

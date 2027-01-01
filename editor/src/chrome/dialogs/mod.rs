@@ -1,6 +1,6 @@
 //! The dialogs: Page setup, Word count, Indentation options, Custom spacing, Word's Font and
 //! Paragraph dialogs, Table properties, Split cells, Delete cells, Text direction, Keyboard
-//! shortcuts and Search the menus.
+//! shortcuts, Search the menus, Alt text, Layout and Insert caption.
 //!
 //! The view's state says which dialog is open ([`UiDialog`]); the chrome draws it over the
 //! window. Each dialog is modal: it takes the focus into its first field, closes with Escape,
@@ -10,10 +10,12 @@
 //! message and keeps the dialog open.
 
 mod alt_text;
+mod caption;
 mod delete_cells;
 mod font;
 mod indentation;
 mod menu_search;
+mod object_layout;
 mod page_setup;
 mod paragraph;
 mod shortcuts;
@@ -74,6 +76,8 @@ pub(super) fn is_modal(dialog: Option<UiDialog>) -> bool {
                 | UiDialog::SplitCells
                 | UiDialog::DeleteCells
                 | UiDialog::TextDirection
+                | UiDialog::ObjectLayout
+                | UiDialog::InsertCaption
         )
     )
 }
@@ -94,6 +98,8 @@ pub(super) struct DialogsState {
     split_cells: split_cells::SplitCellsForm,
     delete_cells: delete_cells::DeleteCellsForm,
     text_direction: text_direction::TextDirectionForm,
+    object_layout: object_layout::ObjectLayoutForm,
+    caption: caption::CaptionForm,
     /// A message that keeps the dialog open, such as for margins that leave no room for text.
     message: Option<SharedString>,
     /// Whether the menu of one of the dialog's list buttons is open: a press outside the menu
@@ -117,6 +123,8 @@ impl DialogsState {
             split_cells: split_cells::SplitCellsForm::new(window, cx),
             delete_cells: delete_cells::DeleteCellsForm::new(cx),
             text_direction: text_direction::TextDirectionForm::new(cx),
+            object_layout: object_layout::ObjectLayoutForm::new(window, cx),
+            caption: caption::CaptionForm::new(window, cx),
             message: None,
             list_open: false,
         }
@@ -411,6 +419,8 @@ impl EditorShell {
             UiDialog::SplitCells => self.open_split_cells(state, window, cx),
             UiDialog::DeleteCells => self.open_delete_cells(state, window, cx),
             UiDialog::TextDirection => self.open_text_direction(state, window, cx),
+            UiDialog::ObjectLayout => self.open_object_layout(state, window, cx),
+            UiDialog::InsertCaption => self.open_caption(state, window, cx),
             UiDialog::WordCount
             | UiDialog::FocusTitle
             | UiDialog::Find
@@ -435,6 +445,8 @@ impl EditorShell {
             Some(UiDialog::SplitCells) => self.apply_split_cells(window, cx),
             Some(UiDialog::DeleteCells) => self.apply_delete_cells(window, cx),
             Some(UiDialog::TextDirection) => self.apply_text_direction(window, cx),
+            Some(UiDialog::ObjectLayout) => self.apply_object_layout(window, cx),
+            Some(UiDialog::InsertCaption) => self.apply_caption(window, cx),
             Some(UiDialog::WordCount | UiDialog::KeyboardShortcuts) => {
                 self.close_dialog(window, cx);
             }
@@ -541,6 +553,18 @@ impl EditorShell {
                 t(cx, MessageKey::EditorObjectAltText),
                 420.0,
                 self.render_alt_text(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::ObjectLayout => (
+                t(cx, MessageKey::EditorDialogLayoutTitle),
+                480.0,
+                self.render_object_layout(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::InsertCaption => (
+                t(cx, MessageKey::EditorDialogCaptionTitle),
+                420.0,
+                self.render_caption(cx),
                 self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::MenuSearch => (

@@ -2,15 +2,25 @@
 //! selected text to where the pointer drops it, and another format for the text that was just
 //! pasted. Each is one step of the history.
 
+use f_office::Length;
 use f_office::edit::{EditLimits, image_file};
 use f_office::transaction::{
-    Affinity, Edit, EditPosition, EditRange, Fragment, HistoryMode, NodeKey, PasteFormat,
-    TablePart, VersionId,
+    Affinity, CaptionPlace, Edit, EditPosition, EditRange, Fragment, HistoryMode, NewCaption,
+    NewShape, NodeKey, ObjectPlace, PasteFormat, ShapeKind, TablePart, VersionId,
 };
 
 use super::{EditorSession, inserted, is_empty};
 use crate::editor::commands::{CommandOutcome, EditorCommand, ObjectChange};
 use crate::editor::{EditRefusal, Selection, SourceHost};
+
+/// The points of an inch.
+const POINTS_PER_INCH: i64 = 72;
+
+/// The width and the height in inches that Word gives a shape drawn by a click.
+const SHAPE_INCHES: (i64, i64) = (1, 1);
+
+/// The width and the height of a new text box in inches, which hold a few words.
+const TEXT_BOX_INCHES: (i64, i64) = (2, 1);
 
 /// The text that was just pasted, for as long as no other edit follows the paste (**Paste
 /// offer**).
@@ -56,10 +66,57 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
     matches!(
         cmd,
         EditorCommand::EditObject { .. }
+            | EditorCommand::EditObjects(_)
+            | EditorCommand::GroupObjects { .. }
+            | EditorCommand::InsertShape(_)
+            | EditorCommand::InsertCaption { .. }
             | EditorCommand::CopyObject { .. }
             | EditorCommand::MoveSelection { .. }
             | EditorCommand::SetPasteFormat(_)
     )
+}
+
+/// The edit that makes `change` of the drawing `object`.
+fn edit_of(object: NodeKey, change: ObjectChange) -> Result<Edit, EditRefusal> {
+    Ok(match change {
+        ObjectChange::Size { width, height } => Edit::ResizeObject {
+            object,
+            width,
+            height,
+        },
+        ObjectChange::Rotation(rotation) => Edit::RotateObject { object, rotation },
+        ObjectChange::Place(to) => Edit::MoveObject { object, to },
+        ObjectChange::Wrap { wrap, at } => Edit::SetObjectWrap { object, wrap, at },
+        ObjectChange::Crop {
+            crop,
+            width,
+            height,
+        } => Edit::CropPicture {
+            object,
+            crop,
+            width,
+            height,
+        },
+        ObjectChange::Order(order) => Edit::ReorderObject { object, order },
+        ObjectChange::AltText(text) => Edit::SetAltText { object, text },
+        ObjectChange::Picture(bytes) => Edit::ReplacePicture {
+            object,
+            file: image_file(bytes, &EditLimits::default())
+                .map_err(|error| EditRefusal::InvalidArgument(error.to_string()))?,
+        },
+        ObjectChange::WrapPoints(points) => Edit::SetWrapPoints { object, points },
+        ObjectChange::Position(position) => Edit::SetObjectPosition { object, position },
+        ObjectChange::TextWrapping { sides, distances } => Edit::SetTextWrapping {
+            object,
+            sides,
+            distances,
+        },
+        ObjectChange::KeepAspect(on) => Edit::KeepAspect { object, on },
+        ObjectChange::PictureStyle(style) => Edit::SetPictureStyle { object, style },
+        ObjectChange::PictureBorder(border) => Edit::SetPictureBorder { object, border },
+        ObjectChange::Ungroup(at) => Edit::UngroupObject { object, at },
+        ObjectChange::Delete => Edit::DeleteObject { object },
+    })
 }
 
 /// Whether `ch` is a character of a word, which a space parts from the next word.
@@ -73,7 +130,20 @@ impl<H: SourceHost> EditorSession<H> {
         cmd: EditorCommand,
     ) -> Result<CommandOutcome, EditRefusal> {
         match cmd {
-            EditorCommand::EditObject { object, changes } => self.edit_object(object, changes),
+            EditorCommand::EditObject { object, changes } => {
+                self.edit_objects(vec![(object, changes)])
+            }
+            EditorCommand::EditObjects(objects) => self.edit_objects(objects),
+            EditorCommand::GroupObjects { members, at } => {
+                self.commit_here(&[Edit::GroupObjects { members, at }])
+            }
+            EditorCommand::InsertShape(kind) => self.insert_shape(kind),
+            EditorCommand::InsertCaption {
+                label,
+                text,
+                above,
+                place,
+            } => self.insert_caption(label, text, (above, place)),
             EditorCommand::CopyObject { object, cut } => self.copy_object(object, cut),
             EditorCommand::MoveSelection { to, copy } => self.move_selection(to, copy),
             EditorCommand::SetPasteFormat(format) => self.set_paste_format(format),
@@ -93,49 +163,95 @@ impl<H: SourceHost> EditorSession<H> {
         })
     }
 
-    /// Makes `changes` of the drawing `object` in one step.
-    fn edit_object(
+    /// Makes the changes of each drawing of `objects` in one step.
+    fn edit_objects(
         &mut self,
-        object: NodeKey,
-        changes: Vec<ObjectChange>,
+        objects: Vec<(NodeKey, Vec<ObjectChange>)>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        if changes.is_empty() {
-            return Ok(CommandOutcome::NoOp);
-        }
-        let edits = changes
+        let edits = objects
             .into_iter()
-            .map(|change| {
-                Ok(match change {
-                    ObjectChange::Size { width, height } => Edit::ResizeObject {
-                        object,
-                        width,
-                        height,
-                    },
-                    ObjectChange::Rotation(rotation) => Edit::RotateObject { object, rotation },
-                    ObjectChange::Place(to) => Edit::MoveObject { object, to },
-                    ObjectChange::Wrap { wrap, at } => Edit::SetObjectWrap { object, wrap, at },
-                    ObjectChange::Crop {
-                        crop,
-                        width,
-                        height,
-                    } => Edit::CropPicture {
-                        object,
-                        crop,
-                        width,
-                        height,
-                    },
-                    ObjectChange::Order(order) => Edit::ReorderObject { object, order },
-                    ObjectChange::AltText(text) => Edit::SetAltText { object, text },
-                    ObjectChange::Picture(bytes) => Edit::ReplacePicture {
-                        object,
-                        file: image_file(bytes, &EditLimits::default())
-                            .map_err(|error| EditRefusal::InvalidArgument(error.to_string()))?,
-                    },
-                    ObjectChange::Delete => Edit::DeleteObject { object },
-                })
+            .flat_map(|(object, changes)| {
+                let edit = move |change| edit_of(object, change);
+                changes.into_iter().map(edit)
             })
             .collect::<Result<Vec<Edit>, EditRefusal>>()?;
+        if edits.is_empty() {
+            return Ok(CommandOutcome::NoOp);
+        }
         self.commit_here(&edits)
+    }
+
+    /// Draws a shape of the kind `kind` in front of the text, at the top left of the paragraph
+    /// of the caret. The caret goes into a new text box.
+    fn insert_shape(&mut self, kind: ShapeKind) -> Result<CommandOutcome, EditRefusal> {
+        let (width, height) = match kind {
+            ShapeKind::TextBox => TEXT_BOX_INCHES,
+            _ => SHAPE_INCHES,
+        };
+        let inches = |count: i64| {
+            Length::from_points(count * POINTS_PER_INCH).ok_or(EditRefusal::InvalidPosition)
+        };
+        let shape = NewShape::new(kind, inches(width)?, inches(height)?);
+        let at = ObjectPlace::WithText {
+            paragraph: self.selection_range().end.paragraph,
+            left: Length::ZERO,
+            top: Length::ZERO,
+        };
+        self.commit_to_caret(&[Edit::InsertShape { at, shape }])
+    }
+
+    /// Inserts the caption of the label `label` at `place`, or else above or below the table of
+    /// the selection, or its paragraph outside the tables.
+    fn insert_caption(
+        &mut self,
+        label: String,
+        text: String,
+        (above, place): (bool, Option<CaptionPlace>),
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let place = place.unwrap_or_else(|| {
+            let source = self.source();
+            let paragraph = self.selection_range().end.paragraph;
+            let cell = source.cell_of(paragraph);
+            let block = cell
+                .and_then(|cell| source.table_of(cell))
+                .unwrap_or(paragraph);
+            if above {
+                CaptionPlace::Above(block)
+            } else {
+                CaptionPlace::Below(block)
+            }
+        });
+        // A word keeps its distance from the number; a colon stands at it.
+        let text = if in_word(text.chars().next()) {
+            format!(" {text}")
+        } else {
+            text
+        };
+        let caption = NewCaption::new(label, text, place);
+        self.commit_to_caret(&[Edit::InsertCaption { caption }])
+    }
+
+    /// The width and the height of the picture of the drawing `object` at the resolution of its
+    /// own file, less what its crop cuts off, which Reset of the Layout dialog gives it. None for
+    /// a drawing without a picture.
+    #[must_use]
+    pub fn picture_size(&self, object: NodeKey) -> Option<(Length, Length)> {
+        /// The whole of a picture's side in the units of its crop.
+        const WHOLE: i64 = 100_000;
+        let source = self.source();
+        let picture = source.saved_picture(object)?;
+        let file = image_file(picture.data.to_vec(), &EditLimits::default()).ok()?;
+        let crop = source.object_properties(object)?.crop;
+        let kept = |side: Length, cut: i64| {
+            Some(Length::from_units(
+                side.units().checked_mul(WHOLE - cut)? / WHOLE,
+            ))
+        };
+        let (width, height) = file.size();
+        Some((
+            kept(width, crop.left + crop.right)?,
+            kept(height, crop.top + crop.bottom)?,
+        ))
     }
 
     /// Where the text that was just pasted ends, and the format that it has; none once another

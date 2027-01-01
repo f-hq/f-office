@@ -14,13 +14,13 @@ use super::ChromeConfig;
 use super::browser_keys::{KeyHost, system_key};
 use super::command::{
     ALIGNMENTS, BORDER_ITEMS, BORDER_STYLES, BORDER_WIDTHS, BULLETS, COLUMN_COUNTS, Command,
-    LINE_SPACINGS, MENU_STYLES, NUMBERINGS, PAGINATION_FLAGS, alignment_name, border_command,
-    border_item_label, border_item_label_for, border_item_name, border_style_label,
+    LINE_SPACINGS, MENU_STYLES, NUMBERINGS, PAGINATION_FLAGS, SHAPES, alignment_name,
+    border_command, border_item_label, border_item_label_for, border_item_name, border_style_label,
     border_style_label_for, border_style_name, border_width_label, bullet_label, bullet_label_for,
     bullet_name, columns_label, columns_label_for, line_spacing_label, line_spacing_label_for,
     line_spacing_name, numbering_label, numbering_label_for, numbering_name, pagination_label,
-    pagination_label_for, pagination_name, style_label, style_label_for, style_name, theme_name,
-    zoom_name,
+    pagination_label_for, pagination_name, picture_style_command, picture_style_face,
+    picture_styles, shape_face, style_label, style_label_for, style_name, theme_name, zoom_name,
 };
 use super::measure::{UNITS, unit_label, unit_label_for, unit_name};
 use super::palette::STANDARD_COLORS;
@@ -28,7 +28,7 @@ use super::{dialogs, find_bar, step_list, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Alignment, BuiltInStyle, EditingMode, EditorCommand, HeaderPages, HostAction, MarkupDisplay,
-    TableEdit, ThemeMode, ZoomLevel,
+    ObjectAction, ObjectChange, TableEdit, ThemeMode, ZoomLevel,
 };
 use crate::host::message::kind_name;
 use crate::i18n::{MessageKey, t};
@@ -242,6 +242,9 @@ pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
         "Border color" => Some(MessageKey::EditorMenuBorderColor),
         "Mode" => Some(MessageKey::EditorMenuMode),
         "Markup mode" => Some(MessageKey::ViewerMarkupLabel),
+        "Shapes" => Some(MessageKey::EditorMenuShapes),
+        "Picture & shape" => Some(MessageKey::EditorMenuPictureAndShape),
+        "Picture styles" => Some(MessageKey::EditorObjectPictureStyles),
         _ => None,
     };
     match key {
@@ -272,6 +275,7 @@ pub fn localized_command_label(
             let key = match action {
                 HostAction::NewDocument => Some(MessageKey::CommonNew),
                 HostAction::OpenFile => Some(MessageKey::CommonOpenEllipsis),
+                HostAction::SavePicture => Some(MessageKey::EditorObjectSavePicture),
                 HostAction::DownloadDocx => Some(MessageKey::CommonDownloadDocx),
                 HostAction::ExportPdf => Some(MessageKey::CommonExportPdf),
                 HostAction::ExportDocx => Some(MessageKey::CommonExportDocx),
@@ -342,6 +346,20 @@ pub fn localized_command_label(
             E::ToggleBulletedList => t(cx, MessageKey::EditorCmdBulletedList),
             E::ApplyNumbering(choice) => numbering_label_for(*choice, cx),
             E::ApplyBullets(choice) => bullet_label_for(*choice, cx),
+            E::InsertShape(kind) => t(cx, shape_face(*kind).1),
+            E::OpenInsertCaption => t(cx, MessageKey::EditorCmdInsertCaption),
+            E::OpenObjectLayout => t(cx, MessageKey::EditorObjectMoreLayoutOptions),
+            E::ChangeSelectedObject(ObjectAction::EditWrapPoints) => {
+                t(cx, MessageKey::EditorObjectEditWrapPoints)
+            }
+            E::ChangeSelectedObject(ObjectAction::Group) => t(cx, MessageKey::EditorObjectGroup),
+            E::ChangeSelectedObject(ObjectAction::Ungroup) => {
+                t(cx, MessageKey::EditorObjectUngroup)
+            }
+            E::ChangeSelectedObject(ObjectAction::Change(changes)) => match changes.as_slice() {
+                [ObjectChange::PictureStyle(style)] => t(cx, picture_style_face(*style).1),
+                _ => canonical.clone(),
+            },
             E::SetColumns(count) => columns_label_for(*count, cx),
             E::TogglePaintFormat => t(cx, MessageKey::EditorCmdPaintFormat),
             E::CopyFormatting => t(cx, MessageKey::EditorCmdCopyFormatting),
@@ -631,6 +649,44 @@ impl Rows {
     }
 }
 
+/// The rows of Format > Picture & shape, for the picture or the shape that is selected.
+fn object_rows(r: &mut Rows) {
+    use EditorCommand as E;
+    const MENU: &str = "Picture & shape";
+    r.at(TopMenu::Format, &[MENU, "Picture styles"], 2, 0);
+    for style in picture_styles() {
+        let (name, label) = picture_style_face(style);
+        r.editor(
+            format!("pictureStyle:{name}"),
+            picture_style_command(style),
+            label.english(),
+            &[],
+        );
+    }
+    r.at(TopMenu::Format, &[MENU], 2, 0);
+    r.host(HostAction::SavePicture, "Save as picture…", &[]);
+    r.at(TopMenu::Format, &[MENU], 2, 1);
+    for (id, action, label) in [
+        ("groupObjects", ObjectAction::Group, "Group"),
+        ("ungroupObjects", ObjectAction::Ungroup, "Ungroup"),
+    ] {
+        r.editor(id, E::ChangeSelectedObject(action), label, &[]);
+    }
+    r.at(TopMenu::Format, &[MENU], 2, 2);
+    r.editor(
+        "editWrapPoints",
+        E::ChangeSelectedObject(ObjectAction::EditWrapPoints),
+        "Edit wrap points",
+        &[],
+    );
+    r.editor(
+        "objectLayout",
+        E::OpenObjectLayout,
+        "More layout options…",
+        &[],
+    );
+}
+
 /// The rows of Format > Table's border lists, as Word's Borders, Line style, Line weight and Pen
 /// color lists: the items of the Borders list in their groups, the pen's styles and widths, and
 /// its automatic color and Word's standard colors, which the toolbar's palette also offers with
@@ -851,6 +907,23 @@ fn build_rows() -> Vec<CommandRow> {
     r.at(Insert, &[], 0, 0);
     r.editor("insertImage", E::OpenInsertImage, "Image", &[]);
     r.editor("insertTable", E::OpenInsertTable, "Table", &[]);
+    r.at(Insert, &["Shapes"], 0, 0);
+    for kind in SHAPES {
+        let (name, label, _) = shape_face(kind);
+        r.editor(
+            format!("shape:{name}"),
+            E::InsertShape(kind),
+            label.english(),
+            &[],
+        );
+    }
+    r.at(Insert, &[], 0, 0);
+    r.editor(
+        "insertCaption",
+        E::OpenInsertCaption,
+        "Insert caption…",
+        &[],
+    );
     r.editor("insertLink", E::OpenLinkPopover, "Link", &["secondary-k"]);
     r.editor(
         "horizontalLine",
@@ -1150,6 +1223,7 @@ fn build_rows() -> Vec<CommandRow> {
         "Table properties",
         &[],
     );
+    object_rows(&mut r);
     r.at(Format, &[], 3, 0);
     r.editor(
         "clearFormatting",

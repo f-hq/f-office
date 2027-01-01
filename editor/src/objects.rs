@@ -19,17 +19,23 @@ use f_office_units::{Edges, Length};
 use gpui::{Context, CursorStyle, Modifiers, Pixels, Point, RenderImage, Window};
 
 use crate::contract::{
-    Affinity, EditPosition, EditRefusal, EditorCommand, NodeKey, ObjectAction, ObjectChange,
-    ObjectKind, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject, Selection,
+    Affinity, CaptionPlace, EditPosition, EditRefusal, EditorCommand, NodeKey, ObjectAction,
+    ObjectChange, ObjectKind, ObjectPlace, ObjectProperties, ObjectWrap, PictureBorder,
+    PlacedObject, Selection,
 };
 use crate::view::EditorView;
 use crate::viewport::paint::viewport_point;
 
+pub(crate) mod choice;
 pub(crate) mod drawing;
 pub(crate) mod geometry;
+pub(crate) mod layout;
+pub(crate) mod outline;
 
 use drawing::{CropDrawing, Ghost, ObjectDrawing};
 use geometry::{Crop, Frame, Handle, Place};
+pub use layout::ObjectLayout;
+use outline::OutlineMode;
 
 /// How near the pointer must come to the middle of a handle to take it, in CSS pixels.
 const HANDLE_REACH: f64 = 8.0;
@@ -46,6 +52,10 @@ pub(crate) const TURN_STEM: f64 = 41.0;
 
 /// How far the pointer moves before a press drags, in CSS pixels.
 pub(crate) const DRAG_START: f64 = 4.0;
+
+/// How far over a floating object the box of a caption above it starts, in points: the height of
+/// its one line with the space after it.
+const CAPTION_HEIGHT: f64 = 24.0;
 
 /// The resolution at which the crop mode draws the whole picture, in pixels per inch.
 const CROP_DPI: u32 = 144;
@@ -118,8 +128,12 @@ pub(crate) struct Objects {
     /// The choice of an object, which a search that finds it on another page moves there and
     /// one that finds it nowhere ends.
     selected: Cell<Option<Selected>>,
+    /// The other selected objects, each with the page that showed it last.
+    also: Vec<(NodeKey, usize)>,
     drag: Option<ObjectDrag>,
     crop: Option<CropMode>,
+    /// The edit of the outline that the text follows around it, while it is on.
+    outline: Option<OutlineMode>,
     /// The drawing whose picture the next image file replaces.
     replaces: Option<NodeKey>,
 }
@@ -135,6 +149,18 @@ pub struct ObjectOnPage {
     pub cropping: bool,
     /// Whether a drag of it lasts.
     pub dragged: bool,
+    /// Whether the edit of the outline that the text follows is on.
+    pub outlining: bool,
+    /// Whether that edit can start or end.
+    pub can_outline: bool,
+    /// How many objects are selected with it, it among them.
+    pub count: usize,
+    /// Whether the selected objects can form a group.
+    pub can_group: bool,
+    /// Whether it is a group that can come apart.
+    pub can_ungroup: bool,
+    /// The border of its picture, of a plain color.
+    pub border: Option<PictureBorder>,
 }
 
 /// `length` in points.
@@ -320,6 +346,8 @@ impl EditorView {
             window.notify_text_selection_changed(&self.focus_handle);
         }
         self.objects.crop = None;
+        self.objects.outline = None;
+        self.objects.also.clear();
         self.objects.selected.set(Some(Selected {
             node: object.node,
             page,
@@ -337,7 +365,8 @@ impl EditorView {
     /// handle, or in the crop mode a crop handle or the picture.
     fn grip_at(&self, at: (f64, f64)) -> Option<(Grip, usize, Frame)> {
         let (page, object) = self.selected_object()?;
-        if !self.edits() || object.properties.deleted {
+        let several = !self.objects.also.is_empty();
+        if !self.edits() || object.properties.deleted || several || self.edits_outline() {
             return None;
         }
         let near = |place: Place, reach: f64| (place.0 - at.0).hypot(place.1 - at.1) <= reach;
@@ -392,6 +421,14 @@ impl EditorView {
         let Some((page, object)) = self.object_at(at) else {
             return false;
         };
+        if self.holds_choice(object.node) {
+            // A press on one of several objects moves them all; a click takes that one alone.
+            let chosen = self.selected_object();
+            if let Some((page, last)) = chosen.filter(|_| self.edits()) {
+                self.start_object_drag(Grip::Body, (page, frame_of(&last)), at);
+                return true;
+            }
+        }
         self.select_object(page, &object, window, cx);
         if self.edits() && !object.properties.deleted {
             self.start_object_drag(Grip::Body, (page, frame_of(&object)), at);
@@ -411,7 +448,7 @@ impl EditorView {
             return false;
         };
         let chosen = self.selected_object().map(|(_, chosen)| chosen.node);
-        if chosen != Some(object.node) {
+        if chosen != Some(object.node) && !self.holds_choice(object.node) {
             self.select_object(page, &object, window, cx);
         }
         true
@@ -435,8 +472,8 @@ impl EditorView {
     }
 
     /// Whether a drag of an object lasts.
-    pub(crate) const fn drags_object(&self) -> bool {
-        self.objects.drag.is_some()
+    pub(crate) fn drags_object(&self) -> bool {
+        self.objects.drag.is_some() || self.drags_outline()
     }
 
     /// Moves the drag of the object to the pointer's `position` in the window.
@@ -448,6 +485,7 @@ impl EditorView {
     ) {
         let at = viewport_point(self.canvas_bounds().origin, position);
         let Some(mut drag) = self.objects.drag else {
+            self.drag_outline(at, cx);
             return;
         };
         drag.moves |= (at.0 - drag.pressed.0).hypot(at.1 - drag.pressed.1) >= DRAG_START;
@@ -502,16 +540,31 @@ impl EditorView {
     /// undo step; whether a drag lasted.
     pub(crate) fn release_object(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(drag) = self.objects.drag.take() else {
-            return false;
+            return self.release_outline(cx);
         };
         cx.notify();
         if !drag.moves {
+            if let Some((page, object)) = self.object_at(drag.pressed)
+                && self.holds_choice(object.node)
+            {
+                self.select_object(page, &object, window, cx);
+            }
             return true;
         }
         let Some((page, object)) = self.selected_object() else {
             return true;
         };
         self.begin_input();
+        if !self.objects.also.is_empty() {
+            let by = (
+                drag.now.middle.0 - drag.start.middle.0,
+                drag.now.middle.1 - drag.start.middle.1,
+            );
+            if self.move_objects(by, cx).is_ok() {
+                window.notify_text_input_changed(&self.focus_handle);
+            }
+            return true;
+        }
         let changes = self.changes_of(&drag, (page, &object));
         if !changes.is_empty() && self.change_object(object.node, changes, cx).is_ok() {
             window.notify_text_input_changed(&self.focus_handle);
@@ -554,6 +607,16 @@ impl EditorView {
             }
             Grip::Size(_) | Grip::Turn | Grip::Crop(_) | Grip::Slide => Vec::new(),
         }
+    }
+
+    /// Moves each selected object by `by`, in points of its page, in one step.
+    fn move_objects(&mut self, by: Place, cx: &mut Context<Self>) -> Result<(), EditRefusal> {
+        let command = self.change_each(|(page, object)| {
+            let frame = frame_of(object).moved(by);
+            let place = self.floating_place(page, frame, object.properties.moves_with_text)?;
+            Some(vec![ObjectChange::Place(place)])
+        });
+        command.map_or(Ok(()), |command| self.run_command(command, cx).map(drop))
     }
 
     /// Whether `place` is a side of the character of `object`, where a move leaves it.
@@ -647,7 +710,9 @@ impl EditorView {
 
     /// The command that `command` is while an object is selected: a copy, a cut or a deletion
     /// is the object's, an image file that Change picture asked for takes its picture's place,
-    /// and a change of the selected object names it.
+    /// a caption goes beside a floating object, and a change of the selected objects names them.
+    /// A copy or a cut of several objects, which the clipboard's one drawing cannot hold, does
+    /// nothing.
     pub(crate) fn command_for_object(&mut self, command: EditorCommand) -> EditorCommand {
         let replaces = self.objects.replaces.take();
         if let EditorCommand::InsertImage { bytes, .. } = &command
@@ -670,22 +735,68 @@ impl EditorView {
                 | EditorCommand::DeleteForward
                 | EditorCommand::ChangeSelectedObject(_)
         );
-        let Some((page, chosen)) = whole.then(|| self.selected_object()).flatten() else {
+        if let EditorCommand::InsertCaption {
+            label,
+            text,
+            above,
+            place: None,
+        } = command
+        {
+            let place = self.caption_place(above);
+            return EditorCommand::InsertCaption {
+                label,
+                text,
+                above,
+                place,
+            };
+        }
+        let Some((_, chosen)) = whole.then(|| self.selected_object()).flatten() else {
             return command;
         };
         let object = chosen.node;
-        let changes = match command {
-            EditorCommand::Copy => return EditorCommand::CopyObject { object, cut: false },
-            EditorCommand::Cut => return EditorCommand::CopyObject { object, cut: true },
-            EditorCommand::ChangeSelectedObject(action) => {
-                match self.changes_for(&action, (page, &chosen)) {
-                    Some(changes) => changes,
-                    None => return EditorCommand::ChangeSelectedObject(action),
-                }
+        let several = !self.objects.also.is_empty();
+        let named = match &command {
+            EditorCommand::Copy | EditorCommand::Cut if several => {
+                Some(EditorCommand::EditObjects(Vec::new()))
             }
-            _ => vec![ObjectChange::Delete],
+            EditorCommand::Copy => Some(EditorCommand::CopyObject { object, cut: false }),
+            EditorCommand::Cut => Some(EditorCommand::CopyObject { object, cut: true }),
+            EditorCommand::ChangeSelectedObject(ObjectAction::Group) => self.group_command(),
+            EditorCommand::ChangeSelectedObject(action) => {
+                self.change_each(|placed| self.changes_for(action, placed))
+            }
+            _ => self.change_each(|_| Some(vec![ObjectChange::Delete])),
         };
-        EditorCommand::EditObject { object, changes }
+        named.unwrap_or(command)
+    }
+
+    /// Where a caption `above` or below the selected object goes: in a box of its own beside a
+    /// floating one, and else at the paragraph that holds it. None without an object.
+    fn caption_place(&self, above: bool) -> Option<CaptionPlace> {
+        let (page, object) = self.selected_object()?;
+        let paragraph = object.paragraph;
+        if !object.properties.wrap.floats() {
+            return Some(if above {
+                CaptionPlace::Above(paragraph)
+            } else {
+                CaptionPlace::Below(paragraph)
+            });
+        }
+        let bounds = frame_of(&object).bounds();
+        let top = if above {
+            (bounds.top - CAPTION_HEIGHT).max(0.0)
+        } else {
+            bounds.bottom()
+        };
+        let at = self.doc.object_place(
+            page,
+            (length(bounds.left), length(top)),
+            object.properties.moves_with_text,
+        )?;
+        Some(CaptionPlace::Beside {
+            object: object.node,
+            at,
+        })
     }
 
     /// The changes of the document that `action` makes of `object`; none for one that the view
@@ -710,6 +821,22 @@ impl EditorView {
                 .collect(),
             ObjectAction::Order(order) => vec![ObjectChange::Order(*order)],
             ObjectAction::AltText(text) => vec![ObjectChange::AltText(text.clone())],
+            ObjectAction::Ungroup => here(own.moves_with_text)
+                .map(ObjectChange::Ungroup)
+                .into_iter()
+                .collect(),
+            ObjectAction::Change(changes) => changes
+                .iter()
+                .map(|change| match change {
+                    ObjectChange::Wrap { wrap, at: None }
+                        if wrap.floats() && !own.wrap.floats() =>
+                    {
+                        let at = here(true);
+                        ObjectChange::Wrap { wrap: *wrap, at }
+                    }
+                    change => change.clone(),
+                })
+                .collect(),
             _ => return None,
         })
     }
@@ -724,6 +851,9 @@ impl EditorView {
             ObjectAction::Crop if self.objects.crop.is_some() => self.keep_crop(cx),
             ObjectAction::Crop if self.edits() => self.start_crop((page, &object)),
             ObjectAction::ChangePicture => self.objects.replaces = Some(object.node),
+            ObjectAction::EditWrapPoints if self.can_lay_out(action.clone()) => {
+                self.toggle_outline(&object);
+            }
             _ => {}
         }
         cx.notify();
@@ -731,11 +861,33 @@ impl EditorView {
 
     /// Keeps the object that the edit `command` changed selected.
     pub(crate) fn after_object_command(&mut self, command: &EditorCommand) {
-        if let EditorCommand::EditObject { object, changes } = command
-            && !changes.contains(&ObjectChange::Delete)
-        {
+        let (object, changes) = match command {
+            EditorCommand::EditObject { object, changes } => (object, changes),
+            EditorCommand::EditObjects(objects) => match objects.last() {
+                Some((object, changes)) => (object, changes),
+                None => return,
+            },
+            _ => return,
+        };
+        if !changes.contains(&ObjectChange::Delete) {
             self.follow_object(*object);
         }
+    }
+
+    /// Selects the drawings `nodes`, each with the page that shows it.
+    fn choose_nodes(&mut self, mut nodes: Vec<(NodeKey, usize)>) {
+        let Some((node, page)) = nodes.pop() else {
+            return;
+        };
+        self.objects = Objects {
+            selected: Cell::new(Some(Selected {
+                node,
+                page,
+                selection: self.doc.session().selection(),
+            })),
+            also: nodes,
+            ..Objects::default()
+        };
     }
 
     /// Starts the crop mode of the picture `object`.
@@ -836,9 +988,12 @@ impl EditorView {
                 mode.crop = crop;
             }
             true
-        } else if self.objects.crop.take().is_some() {
+        } else if self.cancel_outline_drag() || self.objects.crop.take().is_some() {
             true
         } else {
+            // The edit of an outline ends with the choice, and the caret comes back, as in Word.
+            self.objects.outline = None;
+            self.objects.also.clear();
             let chosen = self.selected_object().is_some();
             self.objects.selected.set(None);
             chosen
@@ -851,7 +1006,7 @@ impl EditorView {
 
     /// Ends a drag of the object without a change, as the window's loss of its activation does.
     pub(crate) fn cancel_object_drag(&mut self, cx: &mut Context<Self>) {
-        if self.objects.drag.is_some() {
+        if self.drags_object() {
             self.cancel_object(cx);
         }
     }
@@ -870,6 +1025,9 @@ impl EditorView {
     /// The pointer's shape over the selected object's handles and over an object at the viewport
     /// point `at`; and over the whole window while a drag lasts.
     pub(crate) fn object_shape(&self, at: (f64, f64)) -> Option<(CursorStyle, bool)> {
+        if self.edits_outline() {
+            return self.outline_shape(at);
+        }
         let floats = || {
             self.selected_object()
                 .is_some_and(|(_, object)| object.properties.wrap.floats())
@@ -902,11 +1060,18 @@ impl EditorView {
     pub fn object_on_page(&self) -> Option<ObjectOnPage> {
         let (page, object) = self.selected_object()?;
         let place = self.frame_in_viewport(page, frame_of(&object))?.bounds();
+        let (can_group, can_ungroup) = self.can_group();
         Some(ObjectOnPage {
             place,
+            outlining: self.edits_outline(),
+            can_outline: self.can_edit_outline(&object),
+            count: self.objects.also.len() + 1,
+            can_group,
+            can_ungroup,
+            border: self.doc.source().picture_border(object.node),
             properties: object.properties,
             cropping: self.crops(),
-            dragged: self.objects.drag.is_some_and(|drag| drag.moves),
+            dragged: self.objects.drag.is_some_and(|drag| drag.moves) || self.drags_outline(),
         })
     }
 
@@ -933,6 +1098,8 @@ impl EditorView {
                         Some((image.clone(), place(rect)?))
                     }),
                 }),
+                outline: None,
+                others: Vec::new(),
                 handles: true,
                 turns: false,
                 ghost: None,
@@ -954,10 +1121,14 @@ impl EditorView {
                     to: frame.upright(),
                 })
             });
-        let editable = self.edits() && !object.properties.deleted;
+        let several = !self.objects.also.is_empty();
+        let editable = self.edits() && !object.properties.deleted && !several;
+        let by = (now.middle.0 - start.middle.0, now.middle.1 - start.middle.1);
         Some(ObjectDrawing {
             frame,
             crop: None,
+            outline: self.outline_on_page(),
+            others: self.other_frames(by),
             handles: editable,
             turns: editable && turns(object.properties.kind),
             ghost,

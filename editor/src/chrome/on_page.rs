@@ -13,11 +13,20 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
 };
 
-use super::command::Command;
+use f_office::Length;
+
+use super::command::{
+    BORDER_WIDTHS, Command, Rgb, border_width_label, picture_style_command, picture_style_face,
+    picture_styles,
+};
 use super::icons::Icon;
+use super::palette::STANDARD_COLORS;
 use super::toolbar::Control;
-use super::{ChromeState, EditorShell, icon_button, surface, tagged};
-use crate::contract::{EditorCommand, ObjectAction, ObjectKind, ObjectWrap, PasteFormat};
+use super::{ChromeState, EditorShell, heading, icon_button, surface, tagged};
+use crate::contract::{
+    EditorCommand, ObjectAction, ObjectChange, ObjectKind, ObjectWrap, PasteFormat, PictureBorder,
+    PictureStyle,
+};
 use crate::i18n::{MessageKey, t};
 use crate::objects::ObjectOnPage;
 use crate::on_page::{MiniToolbarPlace, PasteOptionsPlace};
@@ -41,6 +50,14 @@ const LAYOUT_SIDE: f32 = 28.0;
 
 /// The side of a wrap's button in the Layout Options, in CSS pixels.
 const WRAP_SIDE: f32 = 40.0;
+
+/// The width and the height of a tile of the picture styles, in CSS pixels.
+const STYLE_TILE: (f32, f32) = (52.0, 40.0);
+
+/// The color and the width of a border that the person gives by the other of the two: black, and
+/// three quarters of a point, the width of a line that the markup gives none.
+const FIRST_BORDER_COLOR: &str = "000000";
+const FIRST_BORDER_WIDTH: Length = Length::from_units(Length::UNITS_PER_POINT * 3 / 4);
 
 /// The controls of the mini toolbar of text, in its two rows.
 const MINI_ROWS: [&[Control]; 2] = [
@@ -94,6 +111,8 @@ pub(crate) const fn wrap_face(wrap: ObjectWrap) -> (MessageKey, Icon) {
 pub(super) struct OnPageState {
     /// Whether the Layout Options are open.
     layout_open: bool,
+    /// Whether the picture styles are open, in the place of the Layout Options.
+    styles_open: bool,
 }
 
 /// `part` in the window with its corner `anchor` at `at`, moved into the window where it does
@@ -135,17 +154,20 @@ impl EditorShell {
     ) -> Vec<AnyElement> {
         let controls = &state.controls;
         let object = controls.object.as_ref();
-        if object.is_none_or(|(_, object)| object.cropping || object.dragged) {
+        let plain = |object: &ObjectOnPage| {
+            !(object.cropping || object.outlining || object.dragged) && object.count == 1
+        };
+        if object.is_none_or(|(_, object)| !plain(object)) {
             self.on_page.layout_open = false;
+            self.on_page.styles_open = false;
         }
         let mut parts = Vec::new();
         if let Some((bounds, object)) = object
-            && !object.cropping
-            && !object.dragged
+            && plain(object)
             && self.available(&Command::Editor(wrap_command(ObjectWrap::InLine)), cx)
             && !object.properties.deleted
         {
-            parts.extend(self.render_layout_options(*bounds, object, state.controls.view, cx));
+            parts.extend(self.render_layout_options(*bounds, object, state, cx));
         }
         if let Some(paste) = controls.paste {
             parts.push(self.render_paste_options(paste, cx));
@@ -159,7 +181,10 @@ impl EditorShell {
             );
             parts.push(placed(at, Anchor::TopLeft, card));
         }
-        if let Some(mini) = controls.mini {
+        // The picture styles that the toolbar opens take its place.
+        if let Some(mini) = controls.mini
+            && !self.on_page.styles_open
+        {
             let body = match object {
                 Some((_, object)) => self.render_object_toolbar(object, state, cx),
                 None => self.render_mini_toolbar(state, cx),
@@ -257,6 +282,31 @@ impl EditorShell {
             )
             .selected(object.cropping)
         });
+        let styles = Command::Editor(picture_style_command(None));
+        let styles = (object.properties.kind == ObjectKind::Picture).then(|| {
+            tagged(
+                "mini-picture-styles",
+                Button::new("mini-picture-styles")
+                    .ghost()
+                    .h(px(size::BUTTON))
+                    .px_2()
+                    .disabled(!super::menus::enabled(&styles, state))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(Icon::PictureStyles.element(size::ICON, palette.ink.hsla()))
+                            .child(t(cx, MessageKey::EditorObjectPictureStyles)),
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.on_page.styles_open = true;
+                        shell.on_page.layout_open = false;
+                        cx.notify();
+                    })),
+            )
+        });
         let alt = button(
             "mini-alt-text",
             MessageKey::EditorObjectAltText,
@@ -271,6 +321,7 @@ impl EditorShell {
             .flex_row()
             .items_center()
             .gap_1()
+            .children(styles)
             .children(crop)
             .child(alt)
             .into_any_element()
@@ -282,9 +333,10 @@ impl EditorShell {
         &self,
         bounds: Bounds<Pixels>,
         object: &ObjectOnPage,
-        view: Bounds<Pixels>,
+        state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let view = state.controls.view;
         let palette = ChromeTheme::palette(cx);
         if bounds.bottom() < view.origin.y || bounds.origin.y > view.bottom() {
             return Vec::new();
@@ -309,11 +361,18 @@ impl EditorShell {
             .child(Icon::WrapSquare.element(size::ICON, palette.ink.hsla()))
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.on_page.layout_open = !shell.on_page.layout_open;
+                shell.on_page.styles_open = false;
                 cx.notify();
             }));
         let mut parts = vec![placed(point(left, top), Anchor::TopLeft, button)];
         if open {
-            let pane = self.render_layout_pane(object, cx);
+            let pane = self.render_layout_pane(object, state, cx);
+            let at = point(left + px(LAYOUT_SIDE + 4.0), top);
+            parts.push(placed(at, Anchor::TopLeft, pane));
+        } else if self.on_page.styles_open
+            && super::menus::enabled(&Command::Editor(picture_style_command(None)), state)
+        {
+            let pane = self.render_styles_pane(object, cx);
             let at = point(left + px(LAYOUT_SIDE + 4.0), top);
             parts.push(placed(at, Anchor::TopLeft, pane));
         }
@@ -321,15 +380,14 @@ impl EditorShell {
     }
 
     /// The pane of the Layout Options: the wraps, and whether the object moves with its text.
-    fn render_layout_pane(&self, object: &ObjectOnPage, cx: &mut Context<Self>) -> AnyElement {
+    fn render_layout_pane(
+        &self,
+        object: &ObjectOnPage,
+        state: &ChromeState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let own = &object.properties;
-        let heading = |key: MessageKey| {
-            div()
-                .text_size(px(size::LABEL_TEXT))
-                .text_color(palette.muted.hsla())
-                .child(t(cx, key))
-        };
         let choice = |wrap: ObjectWrap| {
             let (key, icon) = wrap_face(wrap);
             Button::new(SharedString::from(format!("wrap-{wrap:?}")))
@@ -380,6 +438,19 @@ impl EditorShell {
             shell.on_page.layout_open = false;
             cx.notify();
         }));
+        let layout = Command::Editor(EditorCommand::OpenObjectLayout);
+        let more = tagged(
+            "layout-more",
+            Button::new("layout-more")
+                .ghost()
+                .h(px(size::BUTTON))
+                .px_1()
+                .disabled(!super::menus::enabled(&layout, state))
+                .label(t(cx, MessageKey::EditorObjectMoreLayoutOptions))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(layout.clone(), window, cx);
+                })),
+        );
         let title = div()
             .flex()
             .flex_row()
@@ -400,9 +471,9 @@ impl EditorShell {
             .flex_col()
             .gap_2()
             .child(title)
-            .child(heading(MessageKey::EditorObjectWrapInLine))
+            .child(heading(MessageKey::EditorObjectWrapInLine, cx))
             .child(choice(ObjectWrap::InLine))
-            .child(heading(MessageKey::EditorObjectWithTextWrapping))
+            .child(heading(MessageKey::EditorObjectWithTextWrapping, cx))
             .child(
                 div()
                     .flex()
@@ -421,6 +492,128 @@ impl EditorShell {
                 MessageKey::EditorObjectFixPosition,
                 "fix-position",
             ))
+            .child(more)
+            .into_any_element()
+    }
+
+    /// The pane of the picture styles: a tile for each look, and the colors and the widths of the
+    /// picture's border. A new color keeps the width of the border, and a new width its color.
+    fn render_styles_pane(&self, object: &ObjectOnPage, cx: &mut Context<Self>) -> AnyElement {
+        let palette = ChromeTheme::palette(cx);
+        let tiles = picture_styles().map(|style| {
+            let (name, label) = picture_style_face(style);
+            let id = SharedString::from(format!("picture-style-{name}"));
+            tagged_by(
+                id.clone(),
+                Button::new(id)
+                    .ghost()
+                    .p_0()
+                    .w(px(STYLE_TILE.0))
+                    .h(px(STYLE_TILE.1))
+                    .tooltip(t(cx, label))
+                    .child(style_tile(style, cx))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let command = picture_style_command(style);
+                        shell.run(Command::Editor(command), window, cx);
+                    })),
+            )
+        });
+        let border = object.border.clone();
+        let (color, width) = border.map_or_else(
+            || (FIRST_BORDER_COLOR.to_owned(), FIRST_BORDER_WIDTH),
+            |border| (border.color, border.width),
+        );
+        let black = Rgb::from_hex(FIRST_BORDER_COLOR);
+        let standard = STANDARD_COLORS.iter().map(|(rgb, _)| *rgb);
+        let colors = black.into_iter().chain(standard).map(|rgb| {
+            let value = rgb.hex();
+            let id = SharedString::from(format!("picture-border-{value}"));
+            let chosen = object.border.is_some() && value.eq_ignore_ascii_case(&color);
+            div()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
+                .size(px(18.0))
+                .rounded(px(size::SMALL_RADIUS))
+                .border_1()
+                .border_color(if chosen {
+                    palette.accent.hsla()
+                } else {
+                    palette.line.hsla()
+                })
+                .bg(gpui::rgb(rgb.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let border = PictureBorder::new(value.clone(), width);
+                    shell.run(Command::Editor(border_command(Some(border))), window, cx);
+                }))
+        });
+        let widths = BORDER_WIDTHS.map(|eighths| {
+            let length = Length::from_units(Length::UNITS_PER_POINT * i64::from(eighths) / 8);
+            let color = color.clone();
+            let id = SharedString::from(format!("picture-border-width-{eighths}"));
+            tagged_by(
+                id.clone(),
+                Button::new(id)
+                    .ghost()
+                    .h(px(24.0))
+                    .px_1()
+                    .selected(object.border.is_some() && length == width)
+                    .label(border_width_label(eighths))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let border = PictureBorder::new(color.clone(), length);
+                        shell.run(Command::Editor(border_command(Some(border))), window, cx);
+                    })),
+            )
+        });
+        let none = tagged(
+            "picture-border-none",
+            Button::new("picture-border-none")
+                .ghost()
+                .h(px(24.0))
+                .px_1()
+                .label(t(cx, MessageKey::EditorBorderNone))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.run(Command::Editor(border_command(None)), window, cx);
+                })),
+        );
+        let close = icon_button(
+            "styles-close",
+            Icon::Close,
+            t(cx, MessageKey::CommonClose),
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.on_page.styles_open = false;
+            cx.notify();
+        }));
+        let row = || div().flex().flex_row().flex_wrap().gap_1();
+        surface(cx)
+            .id("styles-pane")
+            .debug_selector(|| "styles-pane".to_owned())
+            .w(px(266.0))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(t(cx, MessageKey::EditorObjectPictureStyles)),
+                    )
+                    .child(close),
+            )
+            .child(row().children(tiles))
+            .child(heading(MessageKey::EditorObjectPictureBorder, cx))
+            .child(row().children(colors))
+            .child(row().children(widths))
+            .child(div().flex().flex_row().child(none))
             .into_any_element()
     }
 
@@ -522,6 +715,55 @@ impl EditorShell {
 /// The command that gives the selected object the wrap `wrap`.
 const fn wrap_command(wrap: ObjectWrap) -> EditorCommand {
     EditorCommand::ChangeSelectedObject(ObjectAction::Wrap(wrap))
+}
+
+/// The command that gives the selected picture the border `border`.
+fn border_command(border: Option<PictureBorder>) -> EditorCommand {
+    EditorCommand::ChangeSelectedObject(ObjectAction::Change(vec![ObjectChange::PictureBorder(
+        border,
+    )]))
+}
+
+/// A small picture of the look `style`: a plain block for a picture, in the style's frame.
+fn style_tile(style: Option<PictureStyle>, cx: &App) -> gpui::Div {
+    let palette = ChromeTheme::palette(cx);
+    let (ink, soft) = (palette.muted.hsla(), palette.muted.hsla().opacity(0.35));
+    let shade = |across: f32, down: f32, blur: f32| gpui::BoxShadow {
+        color: ink,
+        offset: point(px(across), px(down)),
+        blur_radius: px(blur),
+        spread_radius: px(0.0),
+        inset: false,
+    };
+    let block = div().w(px(34.0)).h(px(22.0)).bg(ink);
+    let soft_block = |block: gpui::Div| block.bg(soft).flex().items_center().justify_center();
+    let inner = || div().w(px(26.0)).h(px(14.0)).bg(ink);
+    match style {
+        Some(PictureStyle::SimpleFrameWhite) => div()
+            .p(px(3.0))
+            .bg(palette.paper.hsla())
+            .border_1()
+            .border_color(palette.line.hsla())
+            .child(inner()),
+        Some(PictureStyle::DropShadowRectangle) => block.shadow(vec![shade(3.0, 3.0, 3.0)]),
+        Some(PictureStyle::CenterShadowRectangle) => block.shadow(vec![shade(0.0, 0.0, 4.0)]),
+        Some(PictureStyle::ReflectedRoundedRectangle) => div()
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .child(block.h(px(20.0)).rounded(px(4.0)))
+            .child(div().w(px(34.0)).h(px(6.0)).rounded_t(px(4.0)).bg(soft)),
+        Some(PictureStyle::SoftEdgeRectangle) => soft_block(block).child(inner()),
+        Some(PictureStyle::SoftEdgeOval) => {
+            soft_block(block.rounded_full()).child(inner().rounded_full())
+        }
+        _ => block,
+    }
+}
+
+/// `part` with the name `id` for the tests, as [`tagged`] gives a name that is not made here.
+fn tagged_by(id: SharedString, part: impl IntoElement) -> gpui::Div {
+    div().debug_selector(move || id.to_string()).child(part)
 }
 
 /// The looks that the buttons on the pages share.

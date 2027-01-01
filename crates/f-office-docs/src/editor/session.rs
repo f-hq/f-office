@@ -607,6 +607,9 @@ impl<H: SourceHost> EditorSession<H> {
         }
         let cmd = self.key_in_table(cmd);
         if leaves_to_view(&cmd) {
+            if story::draws(&cmd) {
+                self.check_allowed(&cmd)?;
+            }
             return Ok(self.dispatch_view(&cmd));
         }
         self.check_allowed(&cmd)?;
@@ -663,6 +666,9 @@ impl<H: SourceHost> EditorSession<H> {
         if self.view_state.editing_mode == EditingMode::Viewing && !reads_only(cmd) {
             return Err(EditRefusal::NotAllowed);
         }
+        if self.editing_access == EditingAccess::Comment && story::draws(cmd) {
+            return Err(EditRefusal::NotAllowed);
+        }
         if self.is_turned_off(cmd) {
             return Err(EditRefusal::NotInStory);
         }
@@ -712,6 +718,8 @@ impl<H: SourceHost> EditorSession<H> {
                 view.active_dialog = Some(UiDialog::KeyboardShortcuts);
             }
             EditorCommand::OpenAltText => view.active_dialog = Some(UiDialog::AltText),
+            EditorCommand::OpenObjectLayout => view.active_dialog = Some(UiDialog::ObjectLayout),
+            EditorCommand::OpenInsertCaption => view.active_dialog = Some(UiDialog::InsertCaption),
             EditorCommand::CloseDialog => view.active_dialog = None,
             _ => return CommandOutcome::NoOp,
         }

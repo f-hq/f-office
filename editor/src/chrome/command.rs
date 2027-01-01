@@ -7,11 +7,13 @@
 
 use gpui::{App, SharedString};
 
+use super::icons::Icon;
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Alignment, BorderStyle, BuiltInStyle, BulletChoice, CellBorderSides, DashStyle, EditorCommand,
     FirstLine, HighlightColor, HostAction, LineSpacingPreset, LineStyle, ListKind, NumberingChoice,
-    PaginationFlag, SelectionFormat, TabStopKind, ThemeMode, TriState, VerticalAlign, ZoomLevel,
+    ObjectAction, ObjectChange, PaginationFlag, PictureStyle, SelectionFormat, ShapeKind,
+    TabStopKind, ThemeMode, TriState, VerticalAlign, ZoomLevel,
 };
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
 
@@ -45,7 +47,7 @@ pub enum Command {
 
 /// The families of commands that differ only in a value, such as the alignments; a page hides a
 /// whole family, its menu items and its toolbar control, by the family's name.
-pub const FAMILIES: [&str; 20] = [
+pub const FAMILIES: [&str; 22] = [
     "zoom",
     "theme",
     "unit",
@@ -66,6 +68,8 @@ pub const FAMILIES: [&str; 20] = [
     "borderColor",
     "mode",
     "markup",
+    "shape",
+    "pictureStyle",
 ];
 
 /// The family of a command that differs from others only in a value, such as `align` for every
@@ -96,12 +100,88 @@ pub fn family(command: &Command) -> Option<&'static str> {
         E::SetBorderPenWidth(_) => "borderWidth",
         E::SetBorderPenColor(_) => "borderColor",
         E::SetEditingMode(_) => "mode",
+        E::InsertShape(_) => "shape",
+        E::ChangeSelectedObject(ObjectAction::Change(changes))
+            if matches!(changes.as_slice(), [ObjectChange::PictureStyle(_)]) =>
+        {
+            "pictureStyle"
+        }
         _ => return None,
     })
 }
 
 // The names of the choices of the commands, as the ids of the command table and the page's
 // messages write them (`align:center`, a format's `alignment: "center"`).
+
+/// The shapes that the editor draws, in the order of its lists.
+pub const SHAPES: [ShapeKind; 6] = [
+    ShapeKind::Rectangle,
+    ShapeKind::RoundedRectangle,
+    ShapeKind::Oval,
+    ShapeKind::Line,
+    ShapeKind::Arrow,
+    ShapeKind::TextBox,
+];
+
+/// A shape's name in the ids of the commands, the message of its label and its icon.
+pub const fn shape_face(kind: ShapeKind) -> (&'static str, MessageKey, Icon) {
+    match kind {
+        ShapeKind::RoundedRectangle => (
+            "roundedRectangle",
+            MessageKey::EditorShapeRoundedRectangle,
+            Icon::RoundedRectangle,
+        ),
+        ShapeKind::Oval => ("oval", MessageKey::EditorShapeOval, Icon::Oval),
+        ShapeKind::Line => ("line", MessageKey::EditorShapeLine, Icon::Line),
+        ShapeKind::Arrow => ("arrow", MessageKey::EditorShapeArrow, Icon::Arrow),
+        ShapeKind::TextBox => ("textBox", MessageKey::EditorShapeTextBox, Icon::TextBox),
+        // The list of the shapes has no other one.
+        _ => (
+            "rectangle",
+            MessageKey::EditorShapeRectangle,
+            Icon::Rectangle,
+        ),
+    }
+}
+
+/// The looks that the lists of picture styles offer: none, and each style of the engine.
+pub fn picture_styles() -> impl Iterator<Item = Option<PictureStyle>> {
+    std::iter::once(None).chain(PictureStyle::ALL.map(Some))
+}
+
+/// A picture style's name in the ids of the commands and the message of its label.
+pub const fn picture_style_face(style: Option<PictureStyle>) -> (&'static str, MessageKey) {
+    use MessageKey as M;
+    match style {
+        Some(PictureStyle::SimpleFrameWhite) => {
+            ("simpleFrameWhite", M::EditorObjectStyleSimpleFrameWhite)
+        }
+        Some(PictureStyle::DropShadowRectangle) => (
+            "dropShadowRectangle",
+            M::EditorObjectStyleDropShadowRectangle,
+        ),
+        Some(PictureStyle::ReflectedRoundedRectangle) => (
+            "reflectedRoundedRectangle",
+            M::EditorObjectStyleReflectedRoundedRectangle,
+        ),
+        Some(PictureStyle::SoftEdgeRectangle) => {
+            ("softEdgeRectangle", M::EditorObjectStyleSoftEdgeRectangle)
+        }
+        Some(PictureStyle::CenterShadowRectangle) => (
+            "centerShadowRectangle",
+            M::EditorObjectStyleCenterShadowRectangle,
+        ),
+        Some(PictureStyle::SoftEdgeOval) => ("softEdgeOval", M::EditorObjectStyleSoftEdgeOval),
+        _ => ("none", M::EditorObjectStyleNone),
+    }
+}
+
+/// The command that gives the selected picture the look `style`.
+pub fn picture_style_command(style: Option<PictureStyle>) -> EditorCommand {
+    EditorCommand::ChangeSelectedObject(ObjectAction::Change(vec![ObjectChange::PictureStyle(
+        style,
+    )]))
+}
 
 /// A theme choice's name, such as `dark`.
 pub fn theme_name(mode: ThemeMode) -> &'static str {

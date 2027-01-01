@@ -7,8 +7,9 @@
 //! actions, the page menu's search, `Shift+F10`, dialogs/popovers + `Escape`, Word's Font and
 //! Paragraph dialogs with OK or `Escape` and the keyboard's return to the document after them,
 //! zoom, table-cell `Tab`, markup display, editing mode, Accept All and Reject All, undo/redo,
-//! the lists of Undo and Redo, typing in Overtype, copy/cut/paste) from 6 varied initial
-//! document archetypes.
+//! the lists of Undo and Redo, typing in Overtype, copy/cut/paste, shapes and text boxes,
+//! several selected objects and their groups, the outline of a wrap, the Layout and the caption
+//! dialog, picture styles and borders) from 6 varied initial document archetypes.
 //!
 //! Asserts strict invariants on EVERY tick:
 //! - zero panics or GPUI re-entrancy errors
@@ -22,7 +23,8 @@
 //!
 //! Default test (`real_shell_stateful_fuzzer_default_sweep`) runs 12 deterministic seeds, 2 of
 //! each archetype, x 30 steps. Deep sweep (`real_shell_stateful_fuzzer_deep_sweep`, `#[ignore]`)
-//! is configurable via `SHELL_FUZZ_SEEDS` (default 100) and `SHELL_FUZZ_STEPS` (default 150).
+//! is configurable via `SHELL_FUZZ_SEEDS` (default 100), `SHELL_FUZZ_STEPS` (default 150) and
+//! `SHELL_FUZZ_FIRST`, its first seed (default 0).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -33,20 +35,22 @@ use f_office_docs::{TableHandles, TextPlace};
 use f_office_docx::Target;
 use f_office_docx::TextStory;
 use f_office_docx::package_check::PackageCheck;
-use f_office_editor::chrome::command::Command;
+use f_office_editor::chrome::command::{Command, SHAPES, picture_style_command};
 use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
 use f_office_editor::chrome::dialogs::{Effect, pagination_box_id};
 use f_office_editor::chrome::step_list::{STEPS_MOST, StepsOf};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
-use f_office_editor::chrome::{ChromeTarget as _, EditorShell, TableCommands, bind_keys};
+use f_office_editor::chrome::{
+    ChromeTarget as _, EditorShell, TableCommands, bind_keys, command_enabled,
+};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CellDeletion,
     CellTextDirection, DashStyle, DocHost as _, EditPosition, EditStep, EditingMode, EditorCommand,
     EditorSession, FindQuery, FontChanges, HeaderPages, HighlightColor, HostAction, HostActionKind,
     LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NodeKey, NullHost, ObjectAction,
-    ObjectWrap, PaginationFlag, ParagraphChanges, Rect, Selection, StoryKey, TableEdit, TablePart,
-    ThemeMode, UiDialog, ZoomLevel,
+    ObjectChange, ObjectWrap, PaginationFlag, ParagraphChanges, PictureBorder, PictureStyle, Rect,
+    Selection, StoryKey, TableEdit, TablePart, ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -267,6 +271,30 @@ enum Step {
         story_index: usize,
         kind: ContainerGestureKind,
     },
+    /// A click with Ctrl on the `index`th of them, which selects it with the others.
+    CtrlClickObject {
+        index: usize,
+    },
+    /// Draws two shapes, moves one off the other, selects both, and groups them; then it takes
+    /// the group apart again for `apart`.
+    GroupShapes {
+        apart: bool,
+    },
+    /// One gesture on the outline of the selected object, which takes a tight wrap first when its
+    /// wrap has no outline.
+    Outline(OutlineGesture),
+    /// The Layout dialog of the selected object: a click on each of these controls that its tab
+    /// shows, a width in its field, and its end.
+    LayoutDialog {
+        clicks: Vec<&'static str>,
+        width: Option<&'static str>,
+        end: DialogEnd,
+    },
+    /// The dialog of a new caption with this text, and its end.
+    CaptionDialog {
+        text: &'static str,
+        end: DialogEnd,
+    },
     ShellCommand(Command),
     ToolbarClick(ToolbarGroup, f32),
     PageMenuItem(PageMenuItem),
@@ -331,7 +359,17 @@ enum Step {
     Escape,
 }
 
-/// How a [`Step::TableDialog`] ends.
+/// A gesture on an outline, on the `corner`th of its corners or the line after it.
+#[derive(Clone, Copy, Debug)]
+enum OutlineGesture {
+    MoveCorner { corner: usize, by: (f32, f32) },
+    PullLine { corner: usize, by: (f32, f32) },
+    DropCorner { corner: usize },
+    EscapeDrag { corner: usize },
+    Leave,
+}
+
+/// How a dialog ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DialogEnd {
     Ok,
@@ -373,6 +411,13 @@ struct SweepStats {
     drags_hit: usize,
     hovers_hit: usize,
     object_clicks: usize,
+    shapes: usize,
+    several_objects: usize,
+    outline_gestures: usize,
+    groups: usize,
+    layouts: usize,
+    captions: usize,
+    picture_looks: usize,
     review_commands: usize,
     toolbar_clicks: usize,
     page_menu_runs: usize,
@@ -756,6 +801,14 @@ fn assert_view_caches(rig: &FuzzRig, cx: &mut VisualTestContext, ctx: &dyn Fn() 
             "the cells marked as rows of a review are not those of the source\n{}",
             ctx()
         );
+        if let Some(corners) = v.outline_on_page() {
+            let object = v.object_on_page().expect("an outline is an object's");
+            assert!(
+                corners.len() > 2 && object.can_outline && object.count == 1,
+                "the edit of an outline is on for {object:?}\n{}",
+                ctx()
+            );
+        }
         if v.object_on_page().is_some() {
             let pages = v.doc().layout_pages_count();
             assert!(
@@ -869,6 +922,75 @@ fn list_end(rng: &mut Rng) -> ListEnd {
     ])
 }
 
+fn dialog_end(rng: &mut Rng) -> DialogEnd {
+    *rng.pick(&[
+        DialogEnd::Ok,
+        DialogEnd::Ok,
+        DialogEnd::Enter,
+        DialogEnd::Cancel,
+        DialogEnd::Escape,
+    ])
+}
+
+/// A step on the selected picture or shape.
+fn object_step(rng: &mut Rng) -> Step {
+    use EditorCommand as E;
+    let by = (rng.usize(60) as f32 - 30.0, rng.usize(60) as f32 - 30.0);
+    let corner = rng.usize(6);
+    match rng.usize(12) {
+        0..=3 => Step::Outline(match rng.usize(8) {
+            0..=2 => OutlineGesture::MoveCorner { corner, by },
+            3..=4 => OutlineGesture::PullLine { corner, by },
+            5 => OutlineGesture::DropCorner { corner },
+            6 => OutlineGesture::EscapeDrag { corner },
+            _ => OutlineGesture::Leave,
+        }),
+        4..=6 => {
+            const CONTROLS: &[&str] = &[
+                "layout-tab-position",
+                "layout-lock-anchor",
+                "layout-overlap",
+                "layout-in-cell",
+                "layout-with-text",
+                "layout-across-side-kind",
+                "layout-down-side-kind",
+                "layout-tab-wrapping",
+                "layout-wrap-Square",
+                "layout-wrap-Tight",
+                "layout-wrap-Through",
+                "layout-wrap-TopAndBottom",
+                "layout-wrap-InLine",
+                "layout-tab-size",
+                "layout-lock-aspect",
+                "layout-reset",
+            ];
+            let count = rng.usize(5);
+            Step::LayoutDialog {
+                clicks: (0..count).map(|_| *rng.pick(CONTROLS)).collect(),
+                width: (rng.usize(2) == 0).then(|| *rng.pick(&["1\"", "2 cm", "90 pt"])),
+                end: dialog_end(rng),
+            }
+        }
+        7..=8 => {
+            let style = (rng.usize(4) > 0).then(|| *rng.pick(&PictureStyle::ALL));
+            Step::ShellCommand(Command::Editor(picture_style_command(style)))
+        }
+        9 => {
+            let width = Length::from_points(1 + rng.usize(5) as i64).expect("a few points");
+            let border = PictureBorder::new("C00000".to_owned(), width);
+            let border = (rng.usize(4) > 0).then_some(border);
+            let change = ObjectChange::PictureBorder(border);
+            let action = ObjectAction::Change(vec![change]);
+            Step::ShellCommand(Command::Editor(E::ChangeSelectedObject(action)))
+        }
+        _ => {
+            let actions = [ObjectAction::Group, ObjectAction::Ungroup];
+            let action = rng.pick(&actions).clone();
+            Step::ShellCommand(Command::Editor(E::ChangeSelectedObject(action)))
+        }
+    }
+}
+
 fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> Step {
     // If a dialog, popover, or context menu is open, dismiss it 70% of the time so we keep
     // exercising document edits cleanly.
@@ -892,7 +1014,10 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 v.object_on_page().is_some(),
             )
         });
-    let can_redo = rig.view.read_with(cx, |v, _| v.session().can_redo());
+    let (can_redo, drawings) = rig.view.read_with(cx, |v, _| {
+        let session = v.session();
+        (session.can_redo(), session.source().drawings().len())
+    });
     let popover_open = popover_open || rig.shell.read_with(cx, |s, _| s.toolbar_popover_open());
     if (active_dialog.is_some() || popover_open || menu_open) && rng.usize(10) < 8 {
         return Step::Escape;
@@ -905,6 +1030,16 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             marks: 1 + rng.usize(5),
             end: list_end(rng),
         };
+    }
+
+    if object_chosen && rng.usize(3) == 0 {
+        let objects = object_points(&rig.view, cx).len();
+        if objects > 1 && rng.usize(3) == 0 {
+            return Step::CtrlClickObject {
+                index: rng.usize(objects),
+            };
+        }
+        return object_step(rng);
     }
 
     match rng.usize(100) {
@@ -1110,6 +1245,8 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             if object_chosen && rng.usize(2) == 0 {
                 let object_cmds = [
                     E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Square)),
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Tight)),
+                    E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Through)),
                     E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::InLine)),
                     E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Behind)),
                     E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::TopAndBottom)),
@@ -1197,6 +1334,21 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             ];
             if !in_table && table_count < 8 {
                 cmds.push(Command::Editor(E::InsertTable { rows: 2, cols: 2 }));
+            }
+            // A few shapes, so that the pages keep room for other steps.
+            if drawings < 8 && rng.usize(6) == 0 {
+                return Step::ShellCommand(Command::Editor(E::InsertShape(*rng.pick(&SHAPES))));
+            }
+            if drawings < 8 && rng.usize(12) == 0 {
+                return Step::GroupShapes {
+                    apart: rng.usize(2) == 0,
+                };
+            }
+            if rng.usize(30) == 0 {
+                return Step::CaptionDialog {
+                    text: rng.pick(&["", "A map", ": the plan", "日本"]),
+                    end: dialog_end(rng),
+                };
             }
             Step::ShellCommand(rng.pick(&cmds).clone())
         }
@@ -1335,7 +1487,75 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
         Step::InStoryGesture { story_index, kind } => {
             execute_in_story_gesture(rig, cx, *story_index, *kind, stats);
         }
+        Step::CtrlClickObject { index } => {
+            if let Some(at) = object_points(&rig.view, cx).get(*index).copied() {
+                let control = crate::support::secondary_modifiers(cx);
+                cx.simulate_click(at, control);
+                cx.run_until_parked();
+                let several = rig
+                    .view
+                    .read_with(cx, |v, _| v.object_on_page())
+                    .is_some_and(|object| object.count > 1);
+                stats.several_objects += usize::from(several);
+            }
+        }
+        // An open dialog or list lies over the pages and takes their presses and their keys.
+        Step::GroupShapes { .. } | Step::Outline(_) if pages_are_covered(rig, cx) => {}
+        Step::GroupShapes { apart } => run_group(rig, cx, *apart, stats),
+        Step::Outline(gesture) => run_outline(rig, cx, *gesture, stats),
+        Step::LayoutDialog { clicks, width, end } => {
+            if !open_dialog(
+                rig,
+                cx,
+                (EditorCommand::OpenObjectLayout, UiDialog::ObjectLayout),
+            ) {
+                return;
+            }
+            for control in clicks {
+                if let Some(bounds) = cx.debug_bounds(control) {
+                    cx.simulate_click(bounds.center(), Modifiers::none());
+                    cx.run_until_parked();
+                }
+            }
+            if let Some(width) = width
+                && let Some(tab) = cx.debug_bounds("layout-tab-size")
+            {
+                cx.simulate_click(tab.center(), Modifiers::none());
+                cx.run_until_parked();
+                let field = cx
+                    .debug_bounds("layout-width")
+                    .expect("the field of the width");
+                cx.simulate_click(field.center(), Modifiers::none());
+                cx.simulate_keystrokes(&secondary_key("secondary-a"));
+                cx.simulate_input(width);
+                cx.run_until_parked();
+            }
+            end_dialog(rig, cx, *end);
+            stats.layouts += 1;
+        }
+        Step::CaptionDialog { text, end } => {
+            if !open_dialog(
+                rig,
+                cx,
+                (EditorCommand::OpenInsertCaption, UiDialog::InsertCaption),
+            ) {
+                return;
+            }
+            cx.simulate_input(text);
+            cx.run_until_parked();
+            end_dialog(rig, cx, *end);
+            stats.captions += 1;
+        }
         Step::ShellCommand(cmd) => {
+            let drawings = |cx: &mut VisualTestContext| {
+                rig.view
+                    .read_with(cx, |v, _| v.session().source().drawings().len())
+            };
+            let drawn = drawings(cx);
+            let looks = |action: &ObjectAction| matches!(action, ObjectAction::Change(_));
+            if let Command::Editor(EditorCommand::ChangeSelectedObject(action)) = cmd {
+                stats.picture_looks += usize::from(looks(action));
+            }
             if matches!(
                 cmd,
                 Command::Editor(
@@ -1358,6 +1578,16 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                     .update(cx, |shell, cx| shell.run(cmd.clone(), window, cx));
             });
             cx.run_until_parked();
+            let changed = drawings(cx) != drawn;
+            match cmd {
+                Command::Editor(EditorCommand::InsertShape(_)) => {
+                    stats.shapes += usize::from(changed);
+                }
+                Command::Editor(EditorCommand::ChangeSelectedObject(
+                    ObjectAction::Group | ObjectAction::Ungroup,
+                )) => stats.groups += usize::from(changed),
+                _ => {}
+            }
         }
         Step::ToolbarClick(group, dx) => {
             if let Some(bounds) = cx.debug_bounds(group.selector()) {
@@ -2027,6 +2257,231 @@ fn execute_in_story_gesture(
 }
 
 /// Whether the keyboard is the document's.
+/// Opens the dialog `id` with `command`, as a menu does where its item is on; whether it is open.
+fn open_dialog(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    (command, id): (EditorCommand, UiDialog),
+) -> bool {
+    let command = Command::Editor(command);
+    let on = rig
+        .shell
+        .read_with(cx, |shell, cx| command_enabled(&command, &shell.state(cx)));
+    if !on {
+        return false;
+    }
+    cx.update(|window, cx| {
+        rig.shell
+            .update(cx, |shell, cx| shell.run(command, window, cx));
+    });
+    cx.run_until_parked();
+    let open = rig
+        .view
+        .read_with(cx, |v, _| v.session().view_state().active_dialog);
+    assert_eq!(open, Some(id), "the command opens its dialog");
+    true
+}
+
+/// Ends the open dialog, which gives the keyboard back to the document. One that the document
+/// refuses, or whose values do not read, stays open with its message until Escape.
+fn end_dialog(rig: &FuzzRig, cx: &mut VisualTestContext, end: DialogEnd) {
+    let press = |cx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = cx.debug_bounds(selector).expect("the dialog's button");
+        cx.simulate_click(bounds.center(), Modifiers::none());
+    };
+    match end {
+        DialogEnd::Ok => press(cx, "dialog-ok"),
+        DialogEnd::Enter => cx.simulate_keystrokes("enter"),
+        DialogEnd::Cancel => press(cx, "dialog-cancel"),
+        DialogEnd::Escape => cx.simulate_keystrokes("escape"),
+    }
+    cx.run_until_parked();
+    let open = |cx: &mut VisualTestContext| {
+        rig.view
+            .read_with(cx, |v, _| v.session().view_state().active_dialog)
+            .is_some()
+    };
+    if open(cx) {
+        assert!(
+            cx.debug_bounds("dialog-message").is_some(),
+            "a dialog that stays open says why after {end:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    assert!(!open(cx), "the dialog ends with {end:?}");
+    assert!(
+        document_has_focus(rig, cx),
+        "the document has the keyboard after {end:?}"
+    );
+}
+
+/// Whether a dialog, a list of the toolbar or the page menu is open over the pages.
+fn pages_are_covered(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
+    let over_view = rig.view.read_with(cx, |v, _| {
+        v.session().view_state().active_dialog.is_some() || v.page_menu_open()
+    });
+    over_view
+        || rig
+            .shell
+            .read_with(cx, |shell, _| shell.toolbar_popover_open())
+}
+
+/// Runs `command` as a menu or the toolbar does where its item is on; whether it was on.
+fn run_if_on(rig: &FuzzRig, cx: &mut VisualTestContext, command: EditorCommand) -> bool {
+    let command = Command::Editor(command);
+    let on = rig
+        .shell
+        .read_with(cx, |shell, cx| command_enabled(&command, &shell.state(cx)));
+    if on {
+        cx.update(|window, cx| {
+            rig.shell
+                .update(cx, |shell, cx| shell.run(command, window, cx));
+        });
+        cx.run_until_parked();
+    }
+    on
+}
+
+/// The window point of the middle of the selected object, when the canvas shows it.
+fn chosen_middle(rig: &FuzzRig, cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
+    rig.view.read_with(cx, |v, _| {
+        let place = v.object_on_page()?.place;
+        let canvas = v.canvas_bounds();
+        let at = point(
+            canvas.origin.x + px((place.left + place.width / 2.0) as f32),
+            canvas.origin.y + px((place.top + place.height / 2.0) as f32),
+        );
+        canvas.contains(&at).then_some(at)
+    })
+}
+
+/// Draws two shapes, selects both and groups them, and for `apart` takes the group apart.
+fn run_group(rig: &FuzzRig, cx: &mut VisualTestContext, apart: bool, stats: &mut SweepStats) {
+    if !run_if_on(rig, cx, EditorCommand::InsertShape(SHAPES[0])) {
+        return;
+    }
+    let Some(from) = chosen_middle(rig, cx) else {
+        return;
+    };
+    let to = point(from.x + px(130.0), from.y + px(20.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    run_if_on(rig, cx, EditorCommand::InsertShape(SHAPES[2]));
+    let control = crate::support::secondary_modifiers(cx);
+    cx.simulate_click(to, control);
+    cx.run_until_parked();
+    let chosen = |cx: &mut VisualTestContext| {
+        rig.view
+            .read_with(cx, |v, _| v.object_on_page())
+            .map(|object| (object.count, object.can_group, object.can_ungroup))
+    };
+    let Some((count, true, _)) = chosen(cx) else {
+        return;
+    };
+    assert!(count > 1, "one object forms no group");
+    stats.several_objects += 1;
+    let group = EditorCommand::ChangeSelectedObject(ObjectAction::Group);
+    assert!(run_if_on(rig, cx, group));
+    assert_eq!(
+        chosen(cx).map(|(count, _, ungroup)| (count, ungroup)),
+        Some((1, true)),
+        "the group is selected"
+    );
+    stats.groups += 1;
+    if apart {
+        let ungroup = EditorCommand::ChangeSelectedObject(ObjectAction::Ungroup);
+        assert!(run_if_on(rig, cx, ungroup));
+        let parts = chosen(cx).map(|(count, ..)| count);
+        assert_eq!(parts, Some(count), "the parts of the group are selected");
+    }
+}
+
+/// Makes `gesture` on the outline of the selected object, which takes a tight wrap first when
+/// its wrap has none.
+fn run_outline(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    gesture: OutlineGesture,
+    stats: &mut SweepStats,
+) {
+    let chosen = |cx: &mut VisualTestContext| rig.view.read_with(cx, |v, _| v.object_on_page());
+    if chosen(cx).is_some_and(|object| object.count == 1 && !object.can_outline) {
+        let wrap = ObjectChange::Wrap {
+            wrap: ObjectWrap::Tight,
+            at: None,
+        };
+        let action = ObjectAction::Change(vec![wrap]);
+        run_if_on(rig, cx, EditorCommand::ChangeSelectedObject(action));
+    }
+    let Some(object) = chosen(cx).filter(|object| object.can_outline) else {
+        return;
+    };
+    if !object.outlining {
+        let action = ObjectAction::EditWrapPoints;
+        let command = Command::Editor(EditorCommand::ChangeSelectedObject(action));
+        cx.update(|window, cx| {
+            rig.shell
+                .update(cx, |shell, cx| shell.run(command, window, cx));
+        });
+        cx.run_until_parked();
+    }
+    let (corners, canvas) = rig.view.read_with(cx, |v, _| {
+        (
+            v.outline_on_page().expect("the outline shows"),
+            v.canvas_bounds(),
+        )
+    });
+    let at = |(left, top): (f64, f64)| {
+        point(
+            canvas.origin.x + px(left as f32),
+            canvas.origin.y + px(top as f32),
+        )
+    };
+    let corner = |index: usize| corners[index % corners.len()];
+    let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, by: (f32, f32), keep: bool| {
+        if !canvas.contains(&from) {
+            return;
+        }
+        let to = point(from.x + px(by.0), from.y + px(by.1));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        if !keep {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    };
+    match gesture {
+        OutlineGesture::MoveCorner { corner: index, by } => drag(cx, at(corner(index)), by, true),
+        OutlineGesture::PullLine { corner: index, by } => {
+            let (one, other) = (corner(index), corner(index + 1));
+            let middle = (f64::midpoint(one.0, other.0), f64::midpoint(one.1, other.1));
+            drag(cx, at(middle), by, true);
+        }
+        OutlineGesture::DropCorner { corner: index } => {
+            let from = at(corner(index));
+            if canvas.contains(&from) {
+                let control = crate::support::secondary_modifiers(cx);
+                cx.simulate_click(from, control);
+            }
+        }
+        OutlineGesture::EscapeDrag { corner: index } => {
+            drag(cx, at(corner(index)), (20.0, 12.0), false);
+        }
+        OutlineGesture::Leave => {
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            let left = rig.view.read_with(cx, |v, _| v.outline_on_page());
+            assert_eq!(left, None, "Escape ends the edit of the outline");
+            assert!(document_has_focus(rig, cx));
+        }
+    }
+    cx.run_until_parked();
+    stats.outline_gestures += 1;
+}
+
 fn document_has_focus(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window))
 }
@@ -2311,11 +2766,11 @@ fn assert_undo_redo_roundtrip(
     let _ = selection(&rig.view, cx);
 }
 
-/// Runs `seeds` seeds of `steps_per_seed` steps each, checks the invariants after every step and
+/// Runs the seeds `seeds` of `steps_per_seed` steps each, checks the invariants after every step and
 /// the file every `checkpoint_every` steps, and gives the counts of each kind of step.
 fn run_sweep(
     cx: &mut TestAppContext,
-    seeds: u64,
+    seeds: std::ops::Range<u64>,
     steps_per_seed: usize,
     checkpoint_every: usize,
 ) -> SweepStats {
@@ -2326,7 +2781,7 @@ fn run_sweep(
     let (rig, cx) = open_fuzz_rig(cx, &docs[0].1);
     let mut stats = SweepStats::default();
 
-    for seed in 0..seeds {
+    for seed in seeds {
         let (doc_kind, docx) = &docs[(seed as usize) % docs.len()];
         load_fresh_doc(&rig, cx, docx);
         let mut rng = Rng::new(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x2026_1216);
@@ -2413,6 +2868,14 @@ fn run_sweep(
         stats.in_story_gestures > 0,
         "expected non-body story containment gestures: {stats:?}"
     );
+    assert!(
+        stats.shapes > 0 && stats.layouts > 0 && stats.captions > 0 && stats.picture_looks > 0,
+        "expected shapes, layouts, captions and picture styles: {stats:?}"
+    );
+    assert!(
+        stats.outline_gestures > 0,
+        "expected gestures on wrap points: {stats:?}"
+    );
     // The counts of each kind of step, for a person who runs a sweep.
     eprintln!("sweep counts: {stats:?}");
     stats
@@ -2422,7 +2885,7 @@ fn run_sweep(
 /// checkpoint/final DOCX `PackageCheck` + reopen + undo/redo roundtrip) run in normal CI.
 #[gpui::test]
 fn real_shell_stateful_fuzzer_default_sweep(cx: &mut TestAppContext) {
-    run_sweep(cx, 12, 30, 15);
+    run_sweep(cx, 0..12, 30, 15);
 }
 
 /// Deep configurable sweep for nightly / local bug hunting:
@@ -2438,7 +2901,12 @@ fn real_shell_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(150);
-    let stats = run_sweep(cx, seeds, steps, 30);
+    // Several runs side by side can each take a part of the seeds.
+    let first = std::env::var("SHELL_FUZZ_FIRST")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let stats = run_sweep(cx, first..first + seeds, steps, 30);
     assert!(
         stats.cell_keys > 0,
         "expected keys on selected cells: {stats:?}"
@@ -2448,6 +2916,10 @@ fn real_shell_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
         "expected drags of selected cells: {stats:?}"
     );
     assert!(stats.table_dialogs > 0, "expected table dialogs: {stats:?}");
+    assert!(
+        stats.several_objects > 0 && stats.groups > 0,
+        "expected groups: {stats:?}"
+    );
 }
 
 /// Deep container-containment UX invariant sweep (100 seeds x 150 steps = 15,000 steps):
@@ -2547,9 +3019,12 @@ enum DesktopStep {
     ToggleAutoSave,
     DocumentsPanel(DocumentsPanelAction),
     HeaderThemeToggle,
-    OpenRecentAction { clear: bool },
+    OpenRecentAction {
+        clear: bool,
+    },
     CompareDocuments,
     CheckForUpdates,
+    /// Inserts a picture from a file, selects one with a click and saves its file again.
     PickImage,
     OpenUrl,
     CloseDocumentGuard,
@@ -2752,6 +3227,37 @@ fn generate_desktop_step(
         96..=97 => DesktopStep::CheckForUpdates,
         _ => DesktopStep::PickImage,
     }
+}
+
+/// Selects a picture that the pages show with a click, and saves it: the file on the disk holds
+/// the bytes that the document holds.
+fn save_selected_picture(
+    rig: &DesktopRig,
+    cx: &mut VisualTestContext,
+    stats: &mut DesktopSweepStats,
+) {
+    let Some(at) = object_points(&rig.view, cx).first().copied() else {
+        return;
+    };
+    cx.simulate_click(at, Modifiers::none());
+    rig.drain(cx);
+    let Some(picture) = rig.view.read_with(cx, |v, _| v.selected_picture()) else {
+        return;
+    };
+    let save = Command::Host(HostAction::SavePicture);
+    cx.update(|window, cx| {
+        rig.shell
+            .update(cx, |shell, cx| shell.run(save, window, cx));
+    });
+    rig.drain(cx);
+    let paths = rig.platform.snapshot().save_paths;
+    let path = paths.last().cloned().flatten().expect("a path to save to");
+    assert_eq!(path.extension().and_then(|own| own.to_str()), Some("png"));
+    let saved = std::fs::read(&path).expect("the picture's file is on the disk");
+    assert_eq!(saved, *picture.data, "the file is the document's own");
+    stats
+        .reached_host_actions
+        .insert(HostActionKind::SavePicture);
 }
 
 fn execute_desktop_step(
@@ -2967,6 +3473,7 @@ fn execute_desktop_step(
             });
             rig.drain(cx);
             stats.insert_images += 1;
+            save_selected_picture(rig, cx, stats);
         }
         DesktopStep::OpenUrl => {
             cx.update(|window, cx| {

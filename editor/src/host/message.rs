@@ -40,6 +40,7 @@ pub const KIND_NAMES: [(HostActionKind, &str); HostActionKind::ALL.len()] = [
     (HostActionKind::CloseDocument, "closeDocument"),
     (HostActionKind::About, "about"),
     (HostActionKind::OpenUrl, "openUrl"),
+    (HostActionKind::SavePicture, "savePicture"),
 ];
 
 /// The type of the message of a page's own menu item, which also carries the item's `id`.
@@ -102,7 +103,8 @@ pub fn action_message(action: &HostAction) -> ActionMessage {
         | HostAction::Print
         | HostAction::MoveToTrash
         | HostAction::CloseDocument
-        | HostAction::About => Vec::new(),
+        | HostAction::About
+        | HostAction::SavePicture => Vec::new(),
     };
     ActionMessage {
         kind: kind_name(action.kind()),

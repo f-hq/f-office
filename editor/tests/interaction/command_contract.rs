@@ -14,7 +14,7 @@ use f_office_docx::Target;
 use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::UpdateStatus;
 use f_office_editor::chrome::browser_keys::KeyHost;
-use f_office_editor::chrome::command::Command;
+use f_office_editor::chrome::command::{Command, picture_style_command};
 use f_office_editor::chrome::command_table::{
     ClearRecentFiles, OpenRecentFile, Quit, TopMenu, key_bindings, row_with_id, rows,
 };
@@ -26,8 +26,8 @@ use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditingMode, EditorCommand,
     HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MarkupDisplay,
-    MeasurementUnit, NumberingChoice, SyncStatus, TableEdit, TablePart, ThemeMode, UiDialog,
-    ZoomLevel,
+    MeasurementUnit, NumberingChoice, ObjectAction, ObjectWrap, PictureStyle, ShapeKind,
+    SyncStatus, TableEdit, TablePart, ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
@@ -39,14 +39,15 @@ use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, ope
 use f_office_editor::view::{EditorView, INPUT_SHORTCUTS, KeyAction, PageMenuItem, editing_key};
 use f_office_fonts::FontDb;
 use gpui::{
-    ClipboardItem, Context, CursorStyle, Entity, Focusable as _, Keystroke, Modifiers,
-    OperatingSystem, SharedString, TestAppContext, VisualTestContext, Window, point, px, size,
+    ClipboardItem, Context, CursorStyle, Entity, Focusable as _, Keystroke, Modifiers, MouseButton,
+    OperatingSystem, Pixels, Point, SharedString, TestAppContext, VisualTestContext, Window, point,
+    px, size,
 };
 
 use crate::desktop_rig::open_desktop_rig;
 use crate::support::{
-    built, linked, open_shell, place_caret, plain, reset_hosted_document, secondary_key, select,
-    selection, text, typed,
+    built, character_point, dispatch, linked, open_shell, place_caret, plain,
+    reset_hosted_document, secondary_key, secondary_modifiers, select, selection, text, typed,
 };
 
 /// Recording host that claims full capabilities so every host action and file-picker command
@@ -303,8 +304,77 @@ fn prepare_for_command_on_view(
             });
             dispatch(E::SetSelection(row.expect("the caret is in a row")), cx);
         }
+        Command::Host(HostAction::SavePicture)
+        | Command::Editor(E::ChangeSelectedObject(
+            ObjectAction::Change(_) | ObjectAction::EditWrapPoints,
+        )) => {
+            choose_picture(view, cx);
+            dispatch(
+                E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::Tight)),
+                cx,
+            );
+            if *command == Command::Editor(picture_style_command(None)) {
+                let style = Some(PictureStyle::SoftEdgeOval);
+                dispatch(picture_style_command(style), cx);
+            }
+        }
+        Command::Editor(E::ChangeSelectedObject(ObjectAction::Group)) => {
+            choose_two_shapes(view, cx);
+        }
+        Command::Editor(E::ChangeSelectedObject(ObjectAction::Ungroup)) => {
+            choose_two_shapes(view, cx);
+            dispatch(E::ChangeSelectedObject(ObjectAction::Group), cx);
+        }
         _ => {}
     }
+}
+
+/// A point of the window on the selected object at its middle.
+fn on_object(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    view.read_with(cx, |view, _| {
+        let place = view.object_on_page().expect("an object is selected").place;
+        let origin = view.canvas_bounds().origin;
+        let middle = (
+            place.left + place.width / 2.0,
+            place.top + place.height / 2.0,
+        );
+        point(
+            origin.x + px(middle.0 as f32),
+            origin.y + px(middle.1 as f32),
+        )
+    })
+}
+
+/// Inserts a picture at the start of the text and selects it with a click.
+fn choose_picture(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
+    place_caret(view, cx, 0);
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(64, 48, image::Rgba([0x22, 0x66, 0xCC, 0xFF]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("the test encodes its picture");
+    let filename = Some("map.png".to_owned());
+    dispatch(view, cx, EditorCommand::InsertImage { bytes, filename });
+    let at = character_point(view, cx, 0);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Draws two shapes beside each other and selects both.
+fn choose_two_shapes(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
+    dispatch(view, cx, EditorCommand::InsertShape(ShapeKind::Rectangle));
+    let from = on_object(view, cx);
+    let to = point(from.x + px(180.0), from.y + px(60.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    dispatch(view, cx, EditorCommand::InsertShape(ShapeKind::Oval));
+    let control = secondary_modifiers(cx);
+    cx.simulate_click(to, control);
+    cx.run_until_parked();
 }
 
 fn prepare_for_command(rig: &RecordedShell, cx: &mut VisualTestContext, command: &Command) {
@@ -332,6 +402,7 @@ fn is_table_command(command: &Command) -> bool {
 
 #[derive(Clone, PartialEq, Debug)]
 struct ShellSnapshot {
+    outlining: bool,
     revision: u64,
     selection: std::ops::Range<usize>,
     view_state: f_office_editor::contract::EditorViewState,
@@ -354,6 +425,9 @@ fn snapshot(rig: &RecordedShell, cx: &mut VisualTestContext) -> ShellSnapshot {
         )
     });
     ShellSnapshot {
+        outlining: rig
+            .view
+            .read_with(cx, |view, _| view.outline_on_page().is_some()),
         revision,
         selection: selection(&rig.view, cx),
         view_state,
@@ -847,6 +921,7 @@ fn google_docs_ux_quick_wins_in_real_shell(cx: &mut TestAppContext) {
 
 #[derive(Clone, PartialEq, Debug)]
 struct DesktopShellSnapshot {
+    outlining: bool,
     revision: u64,
     sync_status: SyncStatus,
     selection: std::ops::Range<usize>,
@@ -884,6 +959,9 @@ fn desktop_snapshot(
         .read_with(cx, |shell, _| shell.about_dialog_open());
     let plat = rig.platform.snapshot();
     DesktopShellSnapshot {
+        outlining: rig
+            .view
+            .read_with(cx, |view, _| view.outline_on_page().is_some()),
         revision,
         sync_status,
         selection: selection(&rig.view, cx),

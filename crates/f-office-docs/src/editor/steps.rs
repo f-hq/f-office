@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 
 use f_office::transaction::HistoryPlace;
 
+use f_office::transaction::ShapeKind;
+
 use super::commands::{EditorCommand, EditorCommandKind, ObjectChange, TableEdit};
 
 /// The most characters of typed text that a step keeps.
@@ -23,6 +25,8 @@ pub enum EditStep {
     Table(TableEdit),
     /// Changed a picture or a shape.
     Object(ObjectStep),
+    /// Drew a shape or a text box.
+    Shape(ShapeKind),
     /// Ran the command of this kind.
     Command(EditorCommandKind),
     /// The editor formatted what the person just typed, such as a list marker (**`AutoFormat As
@@ -52,6 +56,16 @@ pub enum ObjectStep {
     AltText,
     /// Showed another picture in its place.
     ChangePicture,
+    /// Moved the outline that the text follows around it.
+    WrapPoints,
+    /// Changed its place, its text wrapping or its lock in the Layout dialog.
+    Layout,
+    /// Gave its picture a style.
+    PictureStyle,
+    /// Gave its picture a border.
+    PictureBorder,
+    /// Took the group apart.
+    Ungroup,
     /// Deleted it.
     Delete,
 }
@@ -67,8 +81,25 @@ impl ObjectStep {
             ObjectChange::Order(_) => Self::Order,
             ObjectChange::AltText(_) => Self::AltText,
             ObjectChange::Picture(_) => Self::ChangePicture,
+            ObjectChange::WrapPoints(_) => Self::WrapPoints,
+            ObjectChange::Position(_)
+            | ObjectChange::TextWrapping { .. }
+            | ObjectChange::KeepAspect(_) => Self::Layout,
+            ObjectChange::PictureStyle(_) => Self::PictureStyle,
+            ObjectChange::PictureBorder(_) => Self::PictureBorder,
+            ObjectChange::Ungroup(_) => Self::Ungroup,
             ObjectChange::Delete => Self::Delete,
         }
+    }
+
+    /// What `changes` do together: a drag of a handle gives a size and then the place that
+    /// follows, so the first names them, but one of the Layout dialog alone names them all.
+    fn of_all(changes: &[ObjectChange]) -> Self {
+        let mut steps = changes.iter().map(Self::of);
+        if steps.clone().any(|step| step == Self::Layout) {
+            return Self::Layout;
+        }
+        steps.next().unwrap_or(Self::Move)
     }
 }
 
@@ -80,8 +111,7 @@ impl EditStep {
         step
     }
 
-    /// The step that `cmd` makes when it changes the document. A change of an object is named
-    /// by its first part: a drag of a handle gives a size and then the place that follows.
+    /// The step that `cmd` makes when it changes the document.
     pub(super) fn of(cmd: &EditorCommand) -> Self {
         match cmd {
             EditorCommand::InsertText(text)
@@ -89,9 +119,12 @@ impl EditStep {
             | EditorCommand::ReplaceRange { text, .. } => Self::typing(text),
             EditorCommand::SplitParagraph => Self::Typing(String::new()),
             EditorCommand::EditTable(edit) => Self::Table(*edit),
-            EditorCommand::EditObject { changes, .. } if !changes.is_empty() => {
-                Self::Object(changes.first().map_or(ObjectStep::Move, ObjectStep::of))
+            EditorCommand::EditObject { changes, .. } => Self::Object(ObjectStep::of_all(changes)),
+            EditorCommand::EditObjects(objects) => {
+                let changes = objects.first().map_or(&[][..], |(_, changes)| changes);
+                Self::Object(ObjectStep::of_all(changes))
             }
+            EditorCommand::InsertShape(kind) => Self::Shape(*kind),
             cmd => Self::Command(cmd.kind()),
         }
     }

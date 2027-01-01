@@ -1,9 +1,10 @@
 //! Unified typed editor commands, view state, and command outcomes.
 
 use f_office::transaction::{
-    BuiltInStyle, CellBorderSides, CellDeletion, CellTextDirection, ChangeScope, EditPosition,
-    EditRange, FindQuery, Fragment, HeaderPages, NodeKey, ObjectOrder, ObjectPlace, ObjectWrap,
-    PageSetup, PasteFormat, StoryKey, TabStopKind,
+    BuiltInStyle, CaptionPlace, CellBorderSides, CellDeletion, CellTextDirection, ChangeScope,
+    EditPosition, EditRange, FindQuery, Fragment, GroupMember, HeaderPages, NodeKey, ObjectOrder,
+    ObjectPlace, ObjectPosition, ObjectWrap, PageSetup, PasteFormat, PictureBorder, PictureStyle,
+    ShapeKind, StoryKey, TabStopKind, WrapPoint, WrapSides,
 };
 use f_office::{
     Alignment, BorderLine, BorderStyle, Edges, HighlightColor, Length, LineSpacing, LineStyle,
@@ -348,6 +349,10 @@ pub enum UiDialog {
     DeleteCells,
     /// Word's Text Direction dialog of table cells: the turned direction of their text.
     TextDirection,
+    /// The Layout dialog of a picture or a shape: its position, its text wrapping and its size.
+    ObjectLayout,
+    /// The dialog of a new caption.
+    InsertCaption,
 }
 
 /// The text that an input method composes (**IME composition**): it stands in the document as
@@ -717,6 +722,35 @@ pub enum EditorCommand {
     ChangeSelectedObject(ObjectAction),
     /// Open the dialog of the text that describes the selected picture or shape.
     OpenAltText,
+    /// Draw a shape or a text box of Word's size for a click, in front of the text at the
+    /// paragraph of the caret. The caret then stands in a new text box.
+    InsertShape(ShapeKind),
+    /// Change several pictures and shapes, each by its own changes, as one undo step. The
+    /// selection stays.
+    EditObjects(Vec<(NodeKey, Vec<ObjectChange>)>),
+    /// Put two or more floating drawings into one group, as one undo step.
+    GroupObjects {
+        /// The drawings, each with the place of its frame on the page.
+        members: Vec<GroupMember>,
+        /// Where the top left corner of the group goes.
+        at: ObjectPlace,
+    },
+    /// Insert the caption of a figure or a table, whose number comes from a field.
+    InsertCaption {
+        /// The label, such as `Figure`, which also names the sequence of the numbers.
+        label: String,
+        /// The text after the number; it may be empty.
+        text: String,
+        /// Whether it goes above its figure or table, and not below.
+        above: bool,
+        /// Where it goes; none for the table of the selection, or else its paragraph. The view
+        /// that shows the selected object gives the object's place.
+        place: Option<CaptionPlace>,
+    },
+    /// Open the Layout dialog of the selected picture or shape.
+    OpenObjectLayout,
+    /// Open the dialog of a new caption.
+    OpenInsertCaption,
 
     // --- Character Formatting ---
     /// Toggle bold (`Ctrl+B`).
@@ -1089,7 +1123,7 @@ command_kinds! {
     RemoveFooter, SetOwnFirstPage, SetEvenAndOddHeaders, InsertFootnote, InsertEndnote,
     ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
     PasteMerged, SetPasteFormat, TogglePasteOptions, MoveSelection, EditObject, CopyObject, ChangeSelectedObject,
-    OpenAltText,
+    OpenAltText, InsertShape, EditObjects, GroupObjects, InsertCaption, OpenObjectLayout, OpenInsertCaption,
     ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, ToggleSuperscript,
     ToggleSubscript, SetFontFamily, SetFontSize, GrowFont, ShrinkFont, GrowFontOnePoint,
     ShrinkFontOnePoint, SetTextColor, SetHighlight, ChangeFont, ResetCharacterFormatting,
@@ -1316,6 +1350,15 @@ pub enum ObjectAction {
     ChangePicture,
     /// Describe it by this text.
     AltText(String),
+    /// Start or end the edit of the outline that the text follows around it (**Wrap point**).
+    EditWrapPoints,
+    /// Put the selected objects into one group.
+    Group,
+    /// Take the selected group apart.
+    Ungroup,
+    /// Make these changes of it in one step, such as a picture style or those of the Layout
+    /// dialog. A wrap without a place floats it where it stands.
+    Change(Vec<ObjectChange>),
 }
 
 /// One change of a picture or a shape ([`EditorCommand::EditObject`]).
@@ -1355,6 +1398,25 @@ pub enum ObjectChange {
     AltText(String),
     /// Show the picture of this image file in its place.
     Picture(Vec<u8>),
+    /// Set the corners of the outline that the text follows around it; none for its whole frame.
+    WrapPoints(Option<Vec<WrapPoint>>),
+    /// Put it at a place of an area of the page, with the choices of the Position tab.
+    Position(ObjectPosition),
+    /// Set the sides on which text runs, and its distances from the text.
+    TextWrapping {
+        /// The sides.
+        sides: WrapSides,
+        /// The distance of the text from each edge.
+        distances: Edges<Length>,
+    },
+    /// Lock the ratio of its width and its height, or free it.
+    KeepAspect(bool),
+    /// Give its picture a style of Word's gallery; none for a plain picture.
+    PictureStyle(Option<PictureStyle>),
+    /// Give its picture a border; none takes it away.
+    PictureBorder(Option<PictureBorder>),
+    /// Take the group apart, whose frame's top left corner stands here before its turn.
+    Ungroup(ObjectPlace),
     /// Delete it.
     Delete,
 }

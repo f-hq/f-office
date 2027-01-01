@@ -55,8 +55,9 @@ pub use account_popover::{
     MAX_SIGN_IN_CODE_LEN, pasted_code,
 };
 
-pub use crate::objects::ObjectOnPage;
+pub use crate::objects::{ObjectLayout, ObjectOnPage};
 pub use crate::on_page::{MiniToolbarPlace, PageControls, PasteOptionsPlace};
+pub use menus::enabled as command_enabled;
 pub(crate) use on_page::wrap_face;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -78,10 +79,10 @@ use self::layout::{CommandLayout, TopRows};
 use self::step_list::{StepList, StepsOf};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, CommentThread, EditRange, EditRefusal, EditStep, EditingAccess, EditorCommand,
-    EditorSession, EditorViewState, HostAction, HostCapabilities, PageSetup, ReviewPanelMode,
-    Selection, SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog,
-    WordCount,
+    CommandOutcome, CommentThread, EditRange, EditRefusal, EditStep, EditingAccess, EditingMode,
+    EditorCommand, EditorSession, EditorViewState, HostAction, HostCapabilities, PageSetup,
+    ReviewPanelMode, Selection, SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange,
+    UiDialog, WordCount,
 };
 use crate::photos::Photos;
 use crate::presence::{Avatar, ReplyingPerson};
@@ -519,6 +520,14 @@ pub struct ChromeState {
     pub own_edits: u64,
 }
 
+impl ChromeState {
+    /// Whether the person may draw shapes and lay drawings out: not in Viewing, and not with a
+    /// role that only comments.
+    pub(crate) fn lays_out(&self) -> bool {
+        self.view.editing_mode != EditingMode::Viewing && self.access == EditingAccess::Edit
+    }
+}
+
 /// What the review panel shows of the current version: its comment threads and its tracked
 /// changes, and the name of the person, whose own items they may change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -771,6 +780,11 @@ pub trait ChromeTarget: Render + Focusable {
     /// The host actions that the host carries out.
     fn host_capabilities(&self) -> HostCapabilities;
 
+    /// What the Layout dialog shows of the selected picture or shape first.
+    fn object_layout(&self, _cx: &App) -> Option<ObjectLayout> {
+        None
+    }
+
     /// What the person did in the steps of `of`, the nearest first, for the toolbar's list.
     fn steps(&self, of: StepsOf, cx: &App) -> Vec<EditStep> {
         let _ = (of, cx);
@@ -924,6 +938,8 @@ type RenameStarter = Rc<dyn Fn(&mut Window, &mut App)>;
 type AutoSaveSetter = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Evaluates a window close request initiated from chrome controls.
 type CloseRequester = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+/// Reads the layout of the selected picture or shape.
+type LayoutReader = Rc<dyn Fn(&App) -> Option<ObjectLayout>>;
 /// Reads the host's recent local documents list.
 type RecentReader = Rc<dyn Fn(&App) -> Vec<RecentDocument>>;
 /// Opens a recent local document by path.
@@ -967,6 +983,7 @@ struct Target {
     start_rename: RenameStarter,
     set_auto_save: AutoSaveSetter,
     request_close: CloseRequester,
+    object_layout: LayoutReader,
     recent_documents: RecentReader,
     open_recent: RecentOpener,
     remove_recent: RecentRemover,
@@ -1060,6 +1077,10 @@ impl Target {
         let steps = {
             let entity = entity.clone();
             Rc::new(move |of: StepsOf, cx: &App| entity.read(cx).steps(of, cx))
+        };
+        let object_layout = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &App| entity.read(cx).object_layout(cx))
         };
         let recent_documents = {
             let entity = entity.clone();
@@ -1162,6 +1183,7 @@ impl Target {
             set_auto_save,
             request_close,
             steps,
+            object_layout,
             recent_documents,
             open_recent,
             remove_recent,
@@ -1862,6 +1884,14 @@ fn tagged(selector: &'static str, control: impl IntoElement) -> gpui::Div {
         .flex_none()
         .debug_selector(move || selector.to_owned())
         .child(control)
+}
+
+/// The name of a part of a pane or of a dialog's tab, small and quiet.
+fn heading(name: crate::i18n::MessageKey, cx: &App) -> gpui::Div {
+    div()
+        .text_size(px(theme::size::LABEL_TEXT))
+        .text_color(ChromeTheme::palette(cx).muted.hsla())
+        .child(crate::i18n::t(cx, name))
 }
 
 /// A small ghost button with an icon and a tooltip, drawn quieter when it is off.

@@ -14,7 +14,9 @@ use gpui_base::actions::{Cancel, Confirm};
 use super::EditorShell;
 use super::command::Command;
 use super::menus::enabled;
-use crate::contract::{EditStep, EditorCommand, EditorCommandKind, ObjectStep, TableEdit};
+use crate::contract::{
+    EditStep, EditorCommand, EditorCommandKind, ObjectStep, ShapeKind, TableEdit,
+};
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
@@ -233,6 +235,8 @@ const fn step_key(step: &EditStep) -> MessageKey {
         EditStep::Typing(_) => M::EditorStepsTyping,
         EditStep::Table(edit) => table_key(*edit),
         EditStep::Object(step) => object_key(*step),
+        EditStep::Shape(ShapeKind::TextBox) => M::EditorStepsInsertTextBox,
+        EditStep::Shape(_) => M::EditorStepsInsertShape,
         EditStep::Command(kind) => command_key(*kind),
         EditStep::AutoFormat => M::EditorStepsAutoFormat,
         _ => M::EditorStepsOther,
@@ -276,6 +280,11 @@ const fn object_key(step: ObjectStep) -> MessageKey {
         ObjectStep::Crop => M::EditorStepsCropPicture,
         ObjectStep::AltText => M::EditorObjectAltText,
         ObjectStep::ChangePicture => M::EditorObjectChangePicture,
+        ObjectStep::WrapPoints => M::EditorStepsEditWrapPolygon,
+        ObjectStep::Layout => M::EditorDialogLayoutTitle,
+        ObjectStep::PictureStyle => M::EditorObjectPictureStyles,
+        ObjectStep::PictureBorder => M::EditorObjectPictureBorder,
+        ObjectStep::Ungroup => M::EditorObjectUngroup,
         ObjectStep::Delete => M::CommonDelete,
         _ => M::EditorStepsMoveObject,
     }
@@ -329,7 +338,10 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         K::PasteMerged => M::EditorPasteMerge,
         K::SetPasteFormat => M::EditorPasteOptions,
         K::MoveSelection => M::EditorStepsMoveText,
-        K::EditObject => M::EditorStepsMoveObject,
+        K::EditObject | K::EditObjects => M::EditorStepsMoveObject,
+        K::GroupObjects => M::EditorObjectGroup,
+        K::InsertShape => M::EditorStepsInsertShape,
+        K::InsertCaption => M::EditorDialogCaptionTitle,
         K::ToggleBold => M::EditorCmdBold,
         K::ToggleItalic => M::EditorCmdItalic,
         K::ToggleUnderline => M::EditorCmdUnderline,
@@ -389,6 +401,8 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         | K::TogglePasteOptions
         | K::ChangeSelectedObject
         | K::OpenAltText
+        | K::OpenObjectLayout
+        | K::OpenInsertCaption
         | K::CopyFormatting
         | K::TogglePaintFormat
         | K::LockPaintFormat

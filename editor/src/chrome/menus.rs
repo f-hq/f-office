@@ -39,7 +39,8 @@ use super::command_table::{
 use super::table_picker::TablePicker;
 use super::{ChromeConfig, ChromeState, EditorShell, RecentDocument, TableCommands};
 use crate::contract::{
-    EditingMode, EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus, UiDialog,
+    EditingMode, EditorCommand, HostAction, ListKind, ObjectAction, ObjectChange, ObjectKind,
+    SelectionFormat, SyncStatus, UiDialog,
 };
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
@@ -100,6 +101,7 @@ fn can_decrease_indent(format: &SelectionFormat) -> bool {
 /// Whether the state allows a command: Cut without a selection, a table command or a setting of
 /// the border pen outside a table, and a command that Word turns off in the story of the caret,
 /// such as Footnote in a header, show as off, as in Word.
+#[must_use]
 pub fn enabled(command: &Command, state: &ChromeState) -> bool {
     match command {
         Command::Editor(command) if state.turned_off.contains(command) => false,
@@ -113,8 +115,14 @@ pub fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(
             EditorCommand::Cut | EditorCommand::Copy | EditorCommand::DeleteSelection,
         ) => state.has_selection,
-        Command::Editor(EditorCommand::ChangeSelectedObject(_) | EditorCommand::OpenAltText) => {
-            state.controls.object.is_some()
+        Command::Editor(
+            EditorCommand::ChangeSelectedObject(_)
+            | EditorCommand::OpenAltText
+            | EditorCommand::OpenObjectLayout,
+        )
+        | Command::Host(HostAction::SavePicture) => object_enabled(command, state),
+        Command::Editor(EditorCommand::InsertShape(_) | EditorCommand::OpenInsertCaption) => {
+            state.lays_out()
         }
         Command::Editor(EditorCommand::EditTable(edit)) => {
             state.table.as_ref().is_some_and(|table| table.can(*edit))
@@ -152,6 +160,37 @@ fn opens(state: &ChromeState, dialog: UiDialog) -> bool {
         .table
         .as_ref()
         .is_some_and(|table| table.opens(dialog))
+}
+
+/// Whether the state allows a command of the selected picture or shape: none without one, in
+/// Viewing its file alone can go out, and a person who may only comment lays nothing out.
+fn object_enabled(command: &Command, state: &ChromeState) -> bool {
+    let Some((_, object)) = &state.controls.object else {
+        return false;
+    };
+    let one = object.count == 1;
+    let picture = object.properties.kind == ObjectKind::Picture;
+    let lays_out = state.lays_out() && !object.properties.deleted;
+    match command {
+        Command::Host(HostAction::SavePicture) => one && picture,
+        Command::Editor(EditorCommand::ChangeSelectedObject(action)) => match action {
+            ObjectAction::EditWrapPoints => object.can_outline,
+            ObjectAction::Group => object.can_group,
+            ObjectAction::Ungroup => object.can_ungroup,
+            ObjectAction::Change(changes) => {
+                let styles = (changes.iter()).any(|change| {
+                    matches!(
+                        change,
+                        ObjectChange::PictureStyle(_) | ObjectChange::PictureBorder(_)
+                    )
+                });
+                lays_out && one && (picture || !styles)
+            }
+            _ => true,
+        },
+        Command::Editor(EditorCommand::OpenObjectLayout) => lays_out && one,
+        _ => true,
+    }
 }
 
 /// Whether a menu item shows a check mark, for the items that can show one: a toggle shows it
@@ -200,6 +239,10 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
                 .and_then(|table| table.header_rows)
                 .unwrap_or(false),
         ),
+        EditorCommand::ChangeSelectedObject(ObjectAction::EditWrapPoints) => {
+            let object = state.controls.object.as_ref();
+            Some(object.is_some_and(|(_, object)| object.outlining))
+        }
         _ => None,
     }
 }

@@ -31,6 +31,7 @@ const FILE_ACTIONS: ReadonlySet<string> = new Set<DocsEditorFileActionType>([
   "exportText",
   "exportMarkdown",
   "print",
+  "savePicture",
 ]);
 
 const PLAIN_ACTIONS: ReadonlySet<string> = new Set<DocsEditorPlainActionType>([

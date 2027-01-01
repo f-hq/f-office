@@ -497,16 +497,24 @@ fn toolbar_collapses_by_rank_at_the_four_widths(cx: &mut TestAppContext) {
         states,
         vec![
             (1600.0, vec![]),
-            (1280.0, vec![G::Clear, G::Indent]),
+            (1280.0, vec![G::Clear, G::Indent, G::Shapes]),
             (
                 1024.0,
-                vec![G::Clear, G::Indent, G::Lists, G::Paragraph, G::Link],
+                vec![
+                    G::Clear,
+                    G::Indent,
+                    G::Shapes,
+                    G::Lists,
+                    G::Paragraph,
+                    G::Link
+                ],
             ),
             (
                 768.0,
                 vec![
                     G::Clear,
                     G::Indent,
+                    G::Shapes,
                     G::Lists,
                     G::Paragraph,
                     G::Link,
@@ -519,6 +527,7 @@ fn toolbar_collapses_by_rank_at_the_four_widths(cx: &mut TestAppContext) {
                 vec![
                     G::Clear,
                     G::Indent,
+                    G::Shapes,
                     G::Lists,
                     G::Paragraph,
                     G::Link,
@@ -943,7 +952,9 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
         UiDialog::AltText => (DIALOG, Some(UiDialog::SplitCells)),
         UiDialog::SplitCells => (DIALOG, Some(UiDialog::DeleteCells)),
         UiDialog::DeleteCells => (DIALOG, Some(UiDialog::TextDirection)),
-        UiDialog::TextDirection => (DIALOG, None),
+        UiDialog::TextDirection => (DIALOG, Some(UiDialog::ObjectLayout)),
+        UiDialog::ObjectLayout => (DIALOG, Some(UiDialog::InsertCaption)),
+        UiDialog::InsertCaption => (DIALOG, None),
     }
 }
 

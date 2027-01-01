@@ -71,14 +71,15 @@ export interface DocsEditorCapabilities {
 }
 
 /** The host actions that carry a file that the editor wrote: its name and its bytes. Print
- * carries the PDF to print. */
+ * carries the PDF to print, and `savePicture` the file of the selected picture. */
 export type DocsEditorFileActionType =
   | "downloadDocx"
   | "exportDocx"
   | "exportPdf"
   | "exportText"
   | "exportMarkdown"
-  | "print";
+  | "print"
+  | "savePicture";
 
 /** The host actions that carry no field. */
 export type DocsEditorPlainActionType =

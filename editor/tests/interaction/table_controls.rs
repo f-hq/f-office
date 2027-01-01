@@ -658,6 +658,7 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
             "Delete table",
             "Distribute rows evenly, Distribute columns evenly",
             "Borders, AutoFit",
+            "Insert caption…",
             "Text direction…, Table properties…"
         ],
         "the menu of the whole table"

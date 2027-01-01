@@ -306,6 +306,20 @@ fn each_picture_style_and_border_writes_what_the_schemas_take() {
 }
 
 #[test]
+fn the_border_of_a_picture_reads_as_an_edit_gave_it() {
+    let mut source = open(&package(&format!("<w:p><w:r>{}</w:r></w:p>", inline(1))));
+    let object = drawings(&source)[0];
+    assert_eq!(source.picture_border(object), None);
+    let border = Some(PictureBorder::new("FF8000".to_owned(), inches(5)));
+    let edit = Edit::SetPictureBorder {
+        object,
+        border: border.clone(),
+    };
+    apply(&mut source, edit).unwrap();
+    assert_eq!(source.picture_border(object), border);
+}
+
+#[test]
 fn a_shape_takes_no_picture_style_and_a_picture_saves_its_file() {
     let original = package(&format!("<w:p><w:r>{}</w:r></w:p>", inline(1)));
     let mut source = open(&original);

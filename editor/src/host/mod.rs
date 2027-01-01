@@ -45,8 +45,9 @@ use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::step_list::{STEPS_MOST, StepsOf};
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
-    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
-    RecentDocument, TableCommands, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
+    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, ObjectLayout, PageStatus,
+    PresenceAction, RecentDocument, TableCommands, UpdateMode, UpdatePillKind, WordCountStatus,
+    bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
@@ -586,7 +587,8 @@ fn opens_host_ui(action: &HostAction) -> bool {
         | HostAction::ExportMarkdown
         | HostAction::Print
         | HostAction::CloseDocument
-        | HostAction::OpenUrl { .. } => false,
+        | HostAction::OpenUrl { .. }
+        | HostAction::SavePicture => false,
     }
 }
 
@@ -1328,10 +1330,11 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::KeyboardShortcuts => Some(EditorCommand::OpenShortcuts),
         UiDialog::CommentDraft => Some(EditorCommand::OpenCommentDraft),
         // A new session has no selected object.
-        UiDialog::AltText => None,
         UiDialog::SplitCells => Some(EditorCommand::OpenSplitCells),
         UiDialog::DeleteCells => Some(EditorCommand::OpenDeleteCells),
         UiDialog::TextDirection => Some(EditorCommand::OpenTextDirection),
+        UiDialog::AltText | UiDialog::ObjectLayout => None,
+        UiDialog::InsertCaption => Some(EditorCommand::OpenInsertCaption),
     }
 }
 
@@ -1538,6 +1541,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn host_capabilities(&self) -> HostCapabilities {
         self.host.capabilities()
+    }
+
+    fn object_layout(&self, cx: &App) -> Option<ObjectLayout> {
+        self.view.read(cx).object_layout()
     }
 
     fn steps(&self, of: StepsOf, cx: &App) -> Vec<EditStep> {

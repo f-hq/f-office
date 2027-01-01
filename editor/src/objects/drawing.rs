@@ -16,6 +16,7 @@ use gpui::{
 
 use super::TURN_STEM;
 use super::geometry::{Frame, Handle, Place};
+use crate::theme::LIGHT;
 use crate::viewport::image_of_page;
 use crate::viewport::paint::{Brush, PageImage, PagePaint, paint_page_image, window_bounds};
 
@@ -57,6 +58,12 @@ const ANCHOR_HEIGHT: f64 = 14.0;
 /// The distance of the anchor's middle from the text at its right, in CSS pixels.
 const ANCHOR_GAP: f64 = 16.0;
 
+/// The width of the line of an outline that the text follows, in CSS pixels.
+const OUTLINE_LINE: f64 = 1.0;
+
+/// The side of the square at a corner of that outline, in CSS pixels.
+const OUTLINE_CORNER: f64 = 6.0;
+
 /// The object of a page at its new place while a drag lasts.
 #[derive(Clone)]
 pub(crate) struct Ghost {
@@ -86,6 +93,10 @@ pub(crate) struct ObjectDrawing {
     pub(crate) frame: Frame,
     /// The crop mode, while it is on.
     pub(crate) crop: Option<CropDrawing>,
+    /// The corners of the outline that the text follows, while its edit is on.
+    pub(crate) outline: Option<Vec<Place>>,
+    /// The frames of the other selected objects.
+    pub(crate) others: Vec<Frame>,
     /// Whether the frame has its handles.
     pub(crate) handles: bool,
     /// Whether it has the turn handle.
@@ -107,6 +118,10 @@ impl ObjectDrawing {
             self.paint_crop(crop, &brush, window);
             return;
         }
+        if let Some(corners) = &self.outline {
+            paint_outline(corners, &brush, window);
+            return;
+        }
         if let Some(ghost) = &self.ghost {
             ghost.paint(origin, window);
         }
@@ -115,6 +130,9 @@ impl ObjectDrawing {
         }
         let gray: Hsla = rgb(FRAME_GRAY).into();
         brush.outline(window, &self.frame, gray);
+        for other in &self.others {
+            brush.outline(window, other, gray);
+        }
         if self.turns {
             self.paint_turn_handle(&brush, gray, window);
         }
@@ -187,6 +205,23 @@ impl ObjectDrawing {
                 brush.area(window, &corners_of(&self.frame, bar), black());
             }
         }
+    }
+}
+
+/// Paints the closed outline of `corners` as a thin red line with a black square at each corner.
+/// The pages are white in both themes, so both colors are those of the light one.
+fn paint_outline(corners: &[Place], brush: &Brush, window: &mut Window) {
+    let closed: Vec<Place> = corners.iter().chain(corners.first()).copied().collect();
+    let line = (OUTLINE_LINE, LIGHT.negative.hsla());
+    brush.line(window, &closed, line);
+    for (left, top) in corners {
+        let square = Rect {
+            left: left - OUTLINE_CORNER / 2.0,
+            top: top - OUTLINE_CORNER / 2.0,
+            width: OUTLINE_CORNER,
+            height: OUTLINE_CORNER,
+        };
+        window.paint_quad(fill(window_bounds(brush.origin, square), LIGHT.ink.hsla()));
     }
 }
 
