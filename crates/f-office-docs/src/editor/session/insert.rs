@@ -59,6 +59,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::InsertTable { .. }
             | EditorCommand::InsertImage { .. }
             | EditorCommand::EditTable(_)
+            | EditorCommand::ToggleHeaderRows
             | EditorCommand::OpenSplitCells
             | EditorCommand::OpenDeleteCells
             | EditorCommand::OpenTextDirection
@@ -108,6 +109,10 @@ impl<H: SourceHost> EditorSession<H> {
                 self.insert_picture(bytes, filename.as_deref())
             }
             EditorCommand::EditTable(edit) => self.edit_table(edit),
+            EditorCommand::ToggleHeaderRows => {
+                let on = self.header_rows().ok_or(EditRefusal::InvalidPosition)?;
+                self.edit_table(TableEdit::RepeatHeaderRows { repeat: !on })
+            }
             EditorCommand::OpenSplitCells => self.open_table_dialog(UiDialog::SplitCells),
             EditorCommand::OpenDeleteCells => self.open_table_dialog(UiDialog::DeleteCells),
             EditorCommand::OpenTextDirection => self.open_table_dialog(UiDialog::TextDirection),
@@ -126,7 +131,8 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::SetCellSize {
                 height_twips,
                 width_twips,
-            } => self.set_cell_size(height_twips, width_twips),
+                header_rows,
+            } => self.set_cell_size(height_twips, width_twips, header_rows),
             EditorCommand::SetCellBorders { sides, line } => self.set_cell_borders(sides, line),
             EditorCommand::SetBorderPenStyle(style) => {
                 self.view_state.border_pen.style = style;
@@ -491,19 +497,36 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     /// Sets the height of the rows and the width of the cells of the first row of the
-    /// selection's table cells, as one new undo step with the selection where it was.
+    /// selection's table cells, and whether their rows repeat as header rows, as one new undo
+    /// step with the selection where it was.
     fn set_cell_size(
         &mut self,
         height: Option<u32>,
         width: Option<u32>,
+        header_rows: Option<bool>,
     ) -> Result<CommandOutcome, EditRefusal> {
         let (first, last, ..) = self.block_size(None)?;
-        self.commit_here(&[Edit::SetCellSize {
-            first,
-            last,
-            height,
-            width,
-        }])
+        let mut edits = Vec::with_capacity(2);
+        if height.is_some() || width.is_some() {
+            edits.push(Edit::SetCellSize {
+                first,
+                last,
+                height,
+                width,
+            });
+        }
+        if let Some(repeat) = header_rows {
+            self.check_table_access()?;
+            edits.push(Edit::SetHeaderRows {
+                first,
+                last,
+                repeat,
+            });
+        }
+        if edits.is_empty() {
+            return Ok(CommandOutcome::NoOp);
+        }
+        self.commit_here(&edits)
     }
 
     /// Sets the borders `sides` of the table cells of the selection to `line`, or to no line, as

@@ -275,6 +275,7 @@ fn a_table_s_column_and_row_resize_in_one_step_each_and_keep_the_selection() {
 const CELL_SIZE: EditorCommand = EditorCommand::SetCellSize {
     height_twips: Some(900),
     width_twips: Some(2_160),
+    header_rows: None,
 };
 
 /// A session of [`table_session`] with the caret in its first cell.

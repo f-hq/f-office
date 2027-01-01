@@ -227,3 +227,142 @@ fn ctrl_shift_enter_splits_the_table_and_backspace_on_cells_opens_delete_cells()
         "Backspace on a whole row deletes the row"
     );
 }
+
+#[test]
+fn the_toggle_of_repeat_header_rows_and_table_properties_set_the_header_rows_in_one_step() {
+    let mut session = three_by_three();
+    let headers = |session: &EditorSession| main_xml(session).matches("<w:tblHeader/>").count();
+    assert_eq!(
+        session.dispatch(EditorCommand::ToggleHeaderRows),
+        Err(EditRefusal::InvalidPosition),
+        "below a row that does not repeat"
+    );
+    select(&mut session, 1, 0, 0);
+    run(&mut session, EditorCommand::ToggleHeaderRows);
+    assert_eq!(headers(&session), 1);
+    assert_eq!(session.header_rows(), Some(true));
+    run(&mut session, EditorCommand::ToggleHeaderRows);
+    assert_eq!(headers(&session), 0);
+    run(
+        &mut session,
+        EditorCommand::SetCellSize {
+            height_twips: Some(900),
+            width_twips: None,
+            header_rows: Some(true),
+        },
+    );
+    assert_eq!(headers(&session), 1);
+    assert!(main_xml(&session).contains(r#"<w:trHeight w:val="900"/>"#));
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(headers(&session), 0, "one undo takes both back");
+    assert!(!main_xml(&session).contains(r#"<w:trHeight w:val="900"/>"#));
+}
+
+/// The text of each cell of the session's first table, row after row, `-` for an empty cell.
+fn cell_texts(session: &EditorSession) -> Vec<String> {
+    let source = session.source();
+    let table = (source.body_blocks().into_iter())
+        .find_map(|block| match block {
+            f_office::transaction::Block::Table(table) => Some(table),
+            _ => None,
+        })
+        .unwrap();
+    let rows = source.table_elements(table).unwrap().rows;
+    rows.iter()
+        .flat_map(|row| row.cells.iter())
+        .map(|cell| {
+            let range = source.cell_contents(cell.cell).unwrap();
+            let text = source.plain_text(Some(range));
+            if text.is_empty() {
+                "-".to_owned()
+            } else {
+                text
+            }
+        })
+        .collect()
+}
+
+/// A 3 by 3 table whose cells hold the letters A to I.
+fn lettered() -> EditorSession {
+    let mut session = three_by_three();
+    for (index, letter) in ["A", "B", "C", "D", "E", "F", "G", "H", "I"]
+        .iter()
+        .enumerate()
+    {
+        select(&mut session, index, 0, 0);
+        run(
+            &mut session,
+            EditorCommand::InsertText((*letter).to_owned()),
+        );
+    }
+    session
+}
+
+#[test]
+fn a_drag_of_selected_cells_moves_their_contents_into_the_cells_at_the_drop_in_one_step() {
+    let mut session = lettered();
+    select(&mut session, 0, 0, 0);
+    let first = session.selection().focus;
+    select(&mut session, 1, 0, 0);
+    let second = session.selection().focus;
+    let block = Selection::of_cells(
+        first,
+        EditPosition::new(second.paragraph, 1, Affinity::Before),
+        TablePart::Cells,
+    );
+    run(&mut session, EditorCommand::SetSelection(block));
+    assert_eq!(session.selected_cell_block().unwrap().cells.len(), 2);
+    let to = EditPosition::new(paragraph(&session, 7), 0, Affinity::After);
+    assert_eq!(session.cell_drop(to).map(|cells| cells.len()), Some(2));
+    run(
+        &mut session,
+        EditorCommand::MoveSelection { to, copy: false },
+    );
+    assert_eq!(
+        cell_texts(&session),
+        ["-", "-", "C", "D", "E", "F", "G", "A", "B"]
+    );
+    let block = session.selected_cell_block().unwrap();
+    assert_eq!(
+        (block.rows, block.columns, block.part),
+        ((2, 2), (1, 3), TablePart::Cells)
+    );
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(
+        cell_texts(&session),
+        ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        "one undo takes the move back"
+    );
+}
+
+#[test]
+fn a_drop_of_cells_in_them_or_away_from_the_table_is_none_and_ctrl_copies() {
+    let mut session = lettered();
+    select(&mut session, 0, 0, 0);
+    let cell = session.table_part_selection(TablePart::Cells).unwrap();
+    run(&mut session, EditorCommand::SetSelection(cell));
+    let inside = EditPosition::new(paragraph(&session, 0), 0, Affinity::After);
+    assert_eq!(
+        session.cell_drop(inside),
+        None,
+        "a drop in the block itself"
+    );
+    select(&mut session, 1, 0, 0);
+    let cell = session.table_part_selection(TablePart::Cells).unwrap();
+    run(&mut session, EditorCommand::SetSelection(cell));
+    let after = EditPosition::new(paragraph(&session, 9), 0, Affinity::After);
+    assert_eq!(session.cell_drop(after), None, "a drop after the table");
+    let corner = EditPosition::new(paragraph(&session, 8), 0, Affinity::After);
+    run(
+        &mut session,
+        EditorCommand::MoveSelection {
+            to: corner,
+            copy: true,
+        },
+    );
+    assert_eq!(
+        cell_texts(&session),
+        ["A", "B", "C", "D", "E", "F", "G", "H", "B"],
+        "a drag with Ctrl held copies"
+    );
+}

@@ -3,11 +3,13 @@
 //! dialogs and keys all ask this one rule, so that no control offers an edit that the session
 //! would refuse.
 
-use f_office::transaction::{CellDeletion, CellTextDirection, Edit, TablePart};
+use f_office::transaction::{
+    CellDeletion, CellTextDirection, Edit, EditRange, HistoryMode, NodeKey, PasteFormat, TablePart,
+};
 
 use super::EditorSession;
 use crate::editor::commands::{CommandOutcome, EditingAccess, EditorCommand, TableEdit, UiDialog};
-use crate::editor::{EditRefusal, SourceHost};
+use crate::editor::{EditRefusal, Selection, SourceHost};
 
 /// The split that stands for Split Cells when the session asks whether it can run: Word's
 /// dialog starts at two columns and one row.
@@ -129,5 +131,86 @@ impl<H: SourceHost> EditorSession<H> {
             }
             cmd => cmd,
         }
+    }
+
+    /// The cells that the selected block of whole cells goes to when it is dropped at `to`: for
+    /// each cell of the block, in its order, the cell of the same place in a block of the same
+    /// shape whose first cell holds `to`. None where `to` lies in no cell, where that block
+    /// leaves its table, where its cells lie otherwise than the block's, and where `to` lies in
+    /// the block itself.
+    #[must_use]
+    pub fn cell_drop(&self, to: f_office::transaction::EditPosition) -> Option<Vec<NodeKey>> {
+        let block = self.selected_block(None).ok()?;
+        let source = self.source();
+        let target = source.cell_of(to.paragraph)?;
+        if block.cells.contains(&target) {
+            return None;
+        }
+        let rows = source.table_elements(block.table).ok()?.rows;
+        let place = |table: &[f_office::transaction::RowElements], cell: NodeKey| {
+            table.iter().enumerate().find_map(|(row, elements)| {
+                (elements.cells.iter())
+                    .find(|placed| placed.cell == cell)
+                    .map(|placed| (row, placed.start))
+            })
+        };
+        let target_rows = source.table_elements(source.table_of(target)?).ok()?.rows;
+        let (row, column) = place(&target_rows, target)?;
+        let mut drops = Vec::with_capacity(block.cells.len());
+        for cell in &block.cells {
+            let (from_row, from_column) = place(&rows, *cell)?;
+            let at_row = row + from_row.checked_sub(block.rows.0)?;
+            let at_column = column + from_column.checked_sub(block.columns.0)?;
+            let dropped = (target_rows.get(at_row)?.cells.iter())
+                .find(|placed| placed.start == at_column)?
+                .cell;
+            drops.push(dropped);
+        }
+        Some(drops)
+    }
+
+    /// Moves the contents of the selected block of whole cells into the cells that a drop at
+    /// `to` gives ([`Self::cell_drop`]), in place of what they held, and empties the block's own
+    /// cells unless `copy`, as one undo step; the cells that took the contents become the
+    /// selection.
+    pub(super) fn move_cells(
+        &mut self,
+        to: f_office::transaction::EditPosition,
+        copy: bool,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let Some(drops) = self.cell_drop(to) else {
+            return Ok(CommandOutcome::NoOp);
+        };
+        let block = self.selected_block(None)?;
+        let source = self.source();
+        let contents = |cell: NodeKey| {
+            source
+                .cell_contents(cell)
+                .ok_or(EditRefusal::InvalidPosition)
+        };
+        let mut edits = Vec::with_capacity(block.cells.len() * 2);
+        for (from, into) in block.cells.iter().zip(&drops) {
+            edits.push(Edit::Paste {
+                range: contents(*into)?,
+                fragment: source.copy(contents(*from)?)?,
+                format: PasteFormat::KeepSource,
+            });
+        }
+        if !copy {
+            for from in block.cells.iter().filter(|cell| !drops.contains(cell)) {
+                edits.push(Edit::ReplaceText {
+                    range: contents(*from)?,
+                    text: String::new(),
+                });
+            }
+        }
+        self.commit(&edits, HistoryMode::New)?;
+        let source = self.source();
+        let first = drops.first().and_then(|cell| source.cell_contents(*cell));
+        let last = drops.last().and_then(|cell| source.cell_contents(*cell));
+        if let (Some(EditRange { start, .. }), Some(EditRange { end, .. })) = (first, last) {
+            self.document.selection = Selection::of_cells(start, end, TablePart::Cells);
+        }
+        Ok(self.changed())
     }
 }

@@ -578,16 +578,20 @@ pub enum EditorCommand {
         height_twips: u32,
     },
     /// Set the size of the table cells of the selection, from the cell of its start to the cell
-    /// of its end, as one undo step, as the boxes of Word's cell size and Table Properties do:
-    /// each row of the selection takes the height `height_twips`, its exact height when the row
-    /// has one, else its least height; each cell of the selection's first row takes the width
-    /// `width_twips`, and the table grows or shrinks by the change, the other columns keeping
-    /// their widths. `None` keeps that size. The selection stays.
+    /// of its end, and whether their rows repeat as header rows, as one undo step, as the boxes
+    /// of Word's cell size and the OK of Table Properties do: each row of the selection takes
+    /// the height `height_twips`, its exact height when the row has one, else its least height;
+    /// each cell of the selection's first row takes the width `width_twips`, and the table grows
+    /// or shrinks by the change, the other columns keeping their widths; the rows repeat at the
+    /// top of each page for `header_rows` of `Some(true)`, as Repeat as header row at the top of
+    /// each page sets them. `None` keeps that size or that choice. The selection stays.
     SetCellSize {
         /// The height of each row, in twips.
         height_twips: Option<u32>,
         /// The width of each cell of the first row, in twips.
         width_twips: Option<u32>,
+        /// Whether the rows repeat at the top of each page.
+        header_rows: Option<bool>,
     },
     /// Set the borders `sides` of the table cells of the selection, from the cell of its start
     /// to the cell of its end, to `line`, or to no line for `None`, as one undo step. The cells
@@ -683,6 +687,9 @@ pub enum EditorCommand {
     /// keeps which it is.
     TogglePasteOptions,
     /// Move the selected text to a place outside it, as a drag of it does, as one undo step.
+    /// Selected whole cells, other than whole rows, columns or the table, move their contents
+    /// into the cells of a block of the same shape whose first cell holds the place, in place of
+    /// what those cells held, and leave their own cells empty.
     MoveSelection {
         /// The place that the text goes to.
         to: EditPosition,
@@ -1004,6 +1011,9 @@ pub enum EditorCommand {
     OpenInsertTable,
     /// Open the Table Properties dialog of the table cell at the selection.
     OpenTableProperties,
+    /// Turn Word's Repeat Header Rows on for the rows of the selection, or off where they
+    /// repeat already ([`super::EditorSession::header_rows`]), as one undo step.
+    ToggleHeaderRows,
     /// Open the Split Cells dialog of the table cells at the selection, where Split Cells can
     /// run ([`super::EditorSession::can_edit_table`]).
     OpenSplitCells,
@@ -1098,9 +1108,9 @@ command_kinds! {
     ToggleWordCountPill, ToggleOvertype, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,
-    OpenTableProperties, OpenSplitCells, OpenDeleteCells, OpenTextDirection, OpenInsertImage,
-    OpenIndentation, OpenSpacing, OpenFont, OpenParagraph, OpenWordCount, OpenMenuSearch,
-    OpenShortcuts,
+    OpenTableProperties, ToggleHeaderRows, OpenSplitCells, OpenDeleteCells, OpenTextDirection,
+    OpenInsertImage, OpenIndentation, OpenSpacing, OpenFont, OpenParagraph, OpenWordCount,
+    OpenMenuSearch, OpenShortcuts,
     CloseDialog,
 }
 

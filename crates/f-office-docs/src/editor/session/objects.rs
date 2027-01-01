@@ -4,7 +4,8 @@
 
 use f_office::edit::{EditLimits, image_file};
 use f_office::transaction::{
-    Affinity, Edit, EditPosition, EditRange, Fragment, HistoryMode, NodeKey, PasteFormat, VersionId,
+    Affinity, Edit, EditPosition, EditRange, Fragment, HistoryMode, NodeKey, PasteFormat,
+    TablePart, VersionId,
 };
 
 use super::{EditorSession, inserted, is_empty};
@@ -178,6 +179,9 @@ impl<H: SourceHost> EditorSession<H> {
         to: EditPosition,
         copy: bool,
     ) -> Result<CommandOutcome, EditRefusal> {
+        if self.selection().cells == Some(TablePart::Cells) {
+            return self.move_cells(to, copy);
+        }
         let range = self.selection_range();
         if is_empty(range) || self.selection_holds(to) {
             return Ok(CommandOutcome::NoOp);
