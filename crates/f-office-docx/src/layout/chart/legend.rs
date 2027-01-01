@@ -34,7 +34,7 @@ use super::{
 use crate::chart::inversions::Inversion;
 use crate::chart::{
     BarPointFill, BarStacking, ChartGroup, Columns, LayoutBox, LegendBox, LegendEntryStyle,
-    LegendPlace, LineLook, Marker, SeriesFill, SliceFill, all_digits,
+    LegendPlace, LineLook, Marker, MarkerSize, SeriesFill, SliceFill, all_digits,
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
@@ -46,8 +46,8 @@ use crate::params::{
     CHART_LEGEND_NAME_INSET, CHART_LEGEND_ROW_CAP, CHART_LEGEND_ROW_INSET, CHART_LEGEND_ROW_LEAD,
     CHART_LEGEND_ROW_LINES, CHART_LEGEND_ROW_PAD, CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA,
     CHART_LINE_KEY_DASHED_AREA, CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE,
-    CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND,
-    CHART_STYLE_LINE_STYLES, CHART_TOP_RIGHT_LEGEND_TALLEST,
+    CHART_LINE_KEY_WIDEST, CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND,
+    CHART_TOP_RIGHT_LEGEND_TALLEST,
 };
 use crate::quirks::Quirks;
 
@@ -1054,10 +1054,7 @@ impl Layout<'_> {
         center: Point,
     ) -> Result<Option<Vec<f_office_paint::PathCommand>>, ()> {
         let theme = &self.shaper.theme().shapes;
-        let width = match look
-            .width
-            .map(|width| line_width(width, theme, CHART_STYLE_LINE_STYLES))
-        {
+        let width = match look.width.map(|width| line_width(width, theme)) {
             Some(None) => return Ok(None),
             width => width.flatten(),
         };
@@ -1080,7 +1077,9 @@ impl Layout<'_> {
                 y: center.y,
             },
         ];
-        line_commands(&ends, width, look).map(Some).ok_or(())
+        line_commands(&ends, width.min(CHART_LINE_KEY_WIDEST), look)
+            .map(Some)
+            .ok_or(())
     }
 
     /// Paints a gradient-stroked line series' legend key over its stroked path bounding box.
@@ -1153,7 +1152,7 @@ impl Layout<'_> {
         {
             let key_marker = Marker {
                 symbol: point_symbol.unwrap_or(marker.symbol),
-                size: Some(own.min(size_cap)),
+                size: MarkerSize::Set(own.min(size_cap)),
                 style_color: point_color.cloned().or_else(|| marker.style_color.clone()),
                 ..marker.clone()
             };

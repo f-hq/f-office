@@ -643,6 +643,16 @@ impl NumberFormats {
 /// The placeholder text of a chart's title without text in Word's English interface.
 const ENGLISH_CHART_TITLE: &str = "Chart Title";
 
+/// The color of the axes and the major gridlines of a chart that set none
+/// ([`PlotRules::bare_line_color`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BareLineColor {
+    /// The text color itself.
+    Text,
+    /// The chart style's tint of the text color.
+    Tint,
+}
+
 /// Which charts a target draws and the rule that places each one's plot area, made from its
 /// resolved quirks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -936,6 +946,16 @@ impl PlotRules {
                 SavingApplication::EarlyWord => CHART_EARLY_WORD_VIEW,
                 SavingApplication::Other => (0, 0),
             },
+        }
+    }
+
+    /// The color of the axes and the major gridlines without properties in a chart of the
+    /// document, which names its style in Word's form (`styled`, `<c14:style>`) or not: the
+    /// style's tint when it does, or when Word 2007 or an earlier Word saved the document.
+    pub(crate) const fn bare_line_color(self, styled: bool) -> BareLineColor {
+        match self.saving_application {
+            SavingApplication::Other if !styled => BareLineColor::Text,
+            SavingApplication::Other | SavingApplication::EarlyWord => BareLineColor::Tint,
         }
     }
 

@@ -23,9 +23,9 @@ use super::{Layout, shadow};
 use crate::chart::{
     AxisForms, AxisTitles, BarPointFill, BarStacking, CategoryCrossing, ChartGroup, Columns,
     DataLabelBox, Decimal, LabelFormat, LabelPiece, LayoutBox, LayoutCorner, LayoutMode,
-    LegendPlace, LineDash, LineExtras, LineLook, Marker, MarkerSymbol, PlotLayout, PlotPlace,
-    PlotRule, SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark,
-    ValueLabels, WrittenLabel,
+    LegendPlace, LineDash, LineExtras, LineLook, Marker, MarkerSize, MarkerSymbol, PlotLayout,
+    PlotPlace, PlotRule, SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth,
+    TickMark, ValueLabels, WrittenLabel,
 };
 use crate::grid::{Device, Rounding, TextObject};
 use crate::params::{
@@ -39,10 +39,10 @@ use crate::params::{
     CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
     CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
     CHART_ROOM_END_LABELS, CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE,
-    CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE,
-    CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT,
-    CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT,
-    MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
+    CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
+    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
+    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
+    MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -2148,12 +2148,13 @@ pub(super) fn path(commands: Vec<PathCommand>, color: Rgb) -> Item {
     })
 }
 
-/// The width that `width` gives: its own, or `styles` times the width of the theme's first line
-/// style for the chart style's. `None` when the theme has no first line style.
-fn line_width(width: StyleWidth, theme: &ShapeTheme, styles: i64) -> Option<Length> {
+/// The width that `width` gives: its own, or the chart style's as many times the width of the
+/// theme's first line style. `None` when the theme has no first line style.
+fn line_width(width: StyleWidth, theme: &ShapeTheme) -> Option<Length> {
     match width {
         StyleWidth::Set(width) => Some(width),
-        StyleWidth::Automatic => theme.line_width(1)?.checked_mul(styles),
+        StyleWidth::Automatic => theme.line_width(1),
+        StyleWidth::Series(styles) => theme.line_width(1)?.checked_mul(styles),
     }
 }
 
@@ -2352,14 +2353,14 @@ fn dash_lengths(dash: LineDash, width: Length) -> Option<Vec<Length>> {
 }
 
 /// The size of a marker: its own, or the chart style's, [`CHART_STYLE_MARKER_BASE`] points and
-/// [`CHART_STYLE_MARKER_LINES`] times the width of the theme's first line style, cut to a whole
-/// point.
+/// [`CHART_STYLE_MARKER_LINES`] times the width of the series' line, cut to a whole point.
 fn marker_size(marker: &Marker, theme: &ShapeTheme) -> Option<Length> {
-    if let Some(size) = marker.size {
-        return Some(size);
-    }
+    let line = match marker.size {
+        MarkerSize::Set(size) => return Some(size),
+        MarkerSize::Line(width) => line_width(width, theme)?,
+    };
     let size = Length::from_points(CHART_STYLE_MARKER_BASE)?
-        + theme.line_width(1)?.checked_mul(CHART_STYLE_MARKER_LINES)?;
+        + line.checked_mul(CHART_STYLE_MARKER_LINES)?;
     Length::from_points(size.units() / Length::UNITS_PER_POINT)
 }
 
@@ -2474,10 +2475,7 @@ fn marker_items(
     let resolved =
         |color: &Option<DrawColor>| marker_paint(color.as_ref(), automatic, theme, quirks);
     let outline = match &marker.outline {
-        Some(outline) => match (
-            resolved(&outline.color),
-            line_width(outline.width, theme, 1),
-        ) {
+        Some(outline) => match (resolved(&outline.color), line_width(outline.width, theme)) {
             (Some(color), Some(width)) => Some((color, width)),
             _ => return Vec::new(),
         },
@@ -4939,9 +4937,7 @@ impl Layout<'_> {
         let mut items = Vec::new();
         let mut casts = Vec::new();
         for (index, (one, look)) in chart.line_series().iter().zip(looks).enumerate() {
-            let width = look
-                .width
-                .map(|width| line_width(width, theme, CHART_STYLE_LINE_STYLES));
+            let width = look.width.map(|width| line_width(width, theme));
             if width == Some(None) {
                 continue;
             }

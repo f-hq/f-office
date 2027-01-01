@@ -1903,11 +1903,17 @@ pub const CHART_DATA_TABLE_STUB_RIGHT: Length = point_parts(257, PERCENT);
 /// - status: measured
 pub const CHART_DATA_TABLE_MID_SHIFT: Length = point_parts(25, PERCENT);
 /// How many times the width of the theme's first line style a line chart's series line is when
-/// the chart's style gives it: 3, in eight themes.
+/// the chart's style gives it, by the row of the style in Word's gallery: 3 in the first row, 7
+/// in the fourth and 5 in the others.
 ///
 /// - unit: count
 /// - status: measured
-pub const CHART_STYLE_LINE_STYLES: i64 = 3;
+pub const CHART_STYLE_LINE_STYLES: [i64; 6] = [3, 5, 5, 7, 5, 5];
+/// The widest that the stroke of a line in a legend's key is: 4 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_LINE_KEY_WIDEST: Length = points(4);
 /// The dot of a preset dash of a line (`a:prstDash` `dot`, `sysDot` and the dots of the
 /// dash-dot presets): one width of the line.
 ///
@@ -1960,18 +1966,18 @@ pub const MAX_CHART_LINE_DASHES: usize = 1 << 16;
 /// - unit: points
 /// - status: limit
 pub const MAX_CHART_POINTS: usize = 1 << 16;
-/// The part of a marker's size that does not grow with the theme's first line style, when the
-/// chart's style gives the size: 3 pt, of `3 + 6 w` cut to a whole point.
+/// The part of a marker's size that does not grow with the width of the series' line, when the
+/// chart's style gives the size: 3 pt, of `3 + 2 w` cut to a whole point.
 ///
 /// - unit: points
 /// - status: measured
 pub const CHART_STYLE_MARKER_BASE: i64 = 3;
-/// How many times the width of the theme's first line style the chart's style adds to a
-/// marker's size: 6, of `3 + 6 w` cut to a whole point.
+/// How many times the width of the series' line the chart's style adds to a marker's size: 2, of
+/// `3 + 2 w` cut to a whole point.
 ///
 /// - unit: count
 /// - status: measured
-pub const CHART_STYLE_MARKER_LINES: i64 = 6;
+pub const CHART_STYLE_MARKER_LINES: i64 = 2;
 /// The lower bound of the linear-light shade/tint ramp that chart style 2 uses across its
 /// lightness cycles (`N = count / 6 + 1`): cycle `k` takes whole percent
 /// `30 + 140 * (k + 1) / (N + 1)` (shaded below 100%, plain at 100%, tinted to `200 - step`%
@@ -2056,6 +2062,12 @@ pub const CHART_STYLE_LINE_TINT: i64 = 75_000;
 /// - unit: thousandths of a percent
 /// - status: measured
 pub const CHART_STYLE_MINOR_GRID_TINT: i64 = 50_000;
+/// What [`CHART_STYLE_MINOR_GRID_TINT`] is in the chart styles 41 to 48, whose plot area is
+/// dark: 90 % (`#595959`).
+///
+/// - unit: thousandths of a percent
+/// - status: measured
+pub const CHART_STYLE_ROW5_MINOR_GRID_TINT: i64 = 90_000;
 /// Automatic minor gridline subdivisions per major unit when `<c:minorUnit>` is omitted: 5
 /// (`minor_unit = major_unit / 5`).
 ///

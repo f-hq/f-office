@@ -21,7 +21,7 @@ use crate::layout::decisions::{self, SolidPaint};
 use crate::params::{
     CHART_RADAR_CATEGORY_GAP, CHART_RADAR_DATA_LABEL_GAP, CHART_RADAR_MIN_SPOKES,
     CHART_RADAR_SIDE_INSET_PAD, CHART_RADAR_TOP_INSET_SHARE, CHART_RADAR_TOP_INSET_TRIM,
-    CHART_RADAR_VALUE_LABEL_GAP, CHART_STYLE_LINE_STYLES,
+    CHART_RADAR_VALUE_LABEL_GAP,
 };
 use crate::props::RunProps;
 
@@ -294,9 +294,7 @@ impl Layout<'_> {
             let base_paint = base_color
                 .and_then(|c| c.resolve(scheme))
                 .map(|c| decisions::translucent_paint(&quirks, c));
-            let stroke_w = look
-                .width
-                .and_then(|w| super::line_width(w, theme_shapes, CHART_STYLE_LINE_STYLES));
+            let stroke_w = look.width.and_then(|w| super::line_width(w, theme_shapes));
             if let (Some(width), Some(base_p)) = (stroke_w, base_paint) {
                 self.push_radar_stroke(&pts, width.div_toward_zero(2), base_p, vary_colors, items);
             }

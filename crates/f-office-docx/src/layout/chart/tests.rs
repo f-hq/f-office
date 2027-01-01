@@ -835,7 +835,7 @@ fn gives_dashed_line_keys_a_wider_area_and_caps_a_keys_marker_below_the_legends_
     let marked = LineLook {
         marker: Some(Marker {
             symbol: MarkerSymbol::Square,
-            size: Some(points(17)),
+            size: crate::chart::MarkerSize::Set(points(17)),
             fill: None,
             gradient: None,
             outline: None,
@@ -867,6 +867,36 @@ fn gives_dashed_line_keys_a_wider_area_and_caps_a_keys_marker_below_the_legends_
             let off = (width - points(cap)).units().abs();
             assert!(off <= hundredths(12).units(), "{half_points} {width:?}");
         }
+    }
+}
+
+#[test]
+fn draws_the_line_of_a_legends_key_at_most_4_points_wide() {
+    use crate::chart::StyleWidth;
+    for (width, drawn) in [(3, 3), (4, 4), (7, 4)] {
+        let look = LineLook {
+            width: Some(StyleWidth::Set(points(width))),
+            ..plain_look()
+        };
+        let chart = Columns {
+            title: None,
+            legend: Some(LegendPlace::Right),
+            group: ChartGroup::Lines {
+                looks: vec![look; 2],
+                stacking: crate::chart::BarStacking::Clustered,
+                extras: None,
+                secondary: None,
+            },
+            ..named_columns()
+        };
+        let keys = path_boxes(&font_line_items(&chart).0)
+            .into_iter()
+            .filter(|b| {
+                b.right - b.left == crate::params::CHART_LINE_KEY_STROKE + points(drawn)
+                    && b.bottom - b.top == points(drawn)
+            })
+            .count();
+        assert_eq!(keys, 2, "{width}");
     }
 }
 
@@ -1419,18 +1449,21 @@ fn theme_with_first_line(emus: u32) -> f_office_drawingml::theme::ShapeTheme {
     )
 }
 
+/// A marker that leaves its size to the chart's style, beside a line `width` wide.
+fn marker_beside(width: StyleWidth) -> crate::chart::Marker {
+    crate::chart::Marker {
+        symbol: crate::chart::MarkerSymbol::Diamond,
+        size: crate::chart::MarkerSize::Line(width),
+        fill: None,
+        gradient: None,
+        outline: Some(crate::chart::MarkerOutline::STYLE),
+        style_color: None,
+    }
+}
+
 #[test]
 fn gives_the_style_lines_and_markers_their_widths_and_sizes_from_the_theme() {
     use super::{line_width, marker_size};
-    use crate::chart::{Marker, MarkerOutline, MarkerSymbol, StyleWidth};
-    let marker = Marker {
-        symbol: MarkerSymbol::Diamond,
-        size: None,
-        fill: None,
-        gradient: None,
-        outline: Some(MarkerOutline::STYLE),
-        style_color: None,
-    };
     // Word's lines and markers under themes whose first line style is 0.25 to 2 pt.
     for (emus, line_emus, points) in [
         (3_175, 9_525, 4),
@@ -1444,19 +1477,51 @@ fn gives_the_style_lines_and_markers_their_widths_and_sizes_from_the_theme() {
     ] {
         let theme = theme_with_first_line(emus);
         assert_eq!(
-            line_width(StyleWidth::Automatic, &theme, 3),
+            line_width(StyleWidth::Series(3), &theme),
             Length::from_emus(line_emus),
             "{emus}"
         );
         assert_eq!(
-            marker_size(&marker, &theme),
+            marker_size(&marker_beside(StyleWidth::Series(3)), &theme),
             Length::from_points(points),
             "{emus}"
         );
+        assert_eq!(
+            line_width(StyleWidth::Automatic, &theme),
+            Length::from_emus(emus.into())
+        );
+    }
+}
+
+#[test]
+fn sizes_an_automatic_marker_by_the_line_beside_it() {
+    use super::marker_size;
+    use crate::chart::{Marker, MarkerSize};
+    // Beside the lines of the other rows of the styles in the themes of Word 2007 and 2013, and
+    // beside lines that the chart sets.
+    for (emus, styles, points) in [
+        (9_525, 5, 10),
+        (9_525, 7, 13),
+        (6_350, 5, 8),
+        (6_350, 7, 10),
+    ] {
+        let size = marker_size(
+            &marker_beside(StyleWidth::Series(styles)),
+            &theme_with_first_line(emus),
+        );
+        assert_eq!(size, Length::from_points(points), "{emus} {styles}");
+    }
+    for (width, points) in [(38_100, 9), (57_150, 12), (88_900, 17)] {
+        let set = StyleWidth::Set(Length::from_emus(width).unwrap());
+        assert_eq!(
+            marker_size(&marker_beside(set), &theme_with_first_line(9_525)),
+            Length::from_points(points),
+            "{width}"
+        );
     }
     let set = Marker {
-        size: Length::from_points(5),
-        ..marker
+        size: MarkerSize::Set(points(5)),
+        ..marker_beside(StyleWidth::Automatic)
     };
     assert_eq!(
         marker_size(&set, &theme_with_first_line(6_350)),
@@ -5241,7 +5306,7 @@ fn skips_blank_points_in_lines_and_pies() {
         looks: vec![LineLook {
             marker: Some(crate::chart::Marker {
                 symbol: crate::chart::MarkerSymbol::Square,
-                size: Length::from_points(5),
+                size: crate::chart::MarkerSize::Set(points(5)),
                 fill: None,
                 gradient: None,
                 outline: None,
@@ -5477,7 +5542,7 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
         bar_count: 2,
         second: crate::chart::ComboSecond::Lines {
             looks: vec![LineLook {
-                width: Some(StyleWidth::Automatic),
+                width: Some(StyleWidth::Series(3)),
                 dash: None,
                 form: LineForm::Straight,
                 marker: None,
@@ -5626,7 +5691,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     };
     let mut sc = five_points(ChartGroup::Scatter {
         looks: vec![LineLook {
-            width: Some(crate::chart::StyleWidth::Automatic),
+            width: Some(crate::chart::StyleWidth::Series(3)),
             dash: None,
             form: crate::chart::LineForm::Straight,
             marker: None,
@@ -5820,7 +5885,7 @@ fn places_bar_inside_and_line_data_labels_with_marker_clearance() {
     let line_pos = |pos, marker_pt: Option<i64>| {
         let marker = marker_pt.map(|pt| Marker {
             symbol: MarkerSymbol::Circle,
-            size: Some(points(pt)),
+            size: crate::chart::MarkerSize::Set(points(pt)),
             fill: None,
             gradient: None,
             outline: None,
@@ -5879,7 +5944,7 @@ fn draws_scatter_legends_with_line_or_square_marker_keys_beside_twin_plot() {
         width: None,
         marker: Some(Marker {
             symbol: MarkerSymbol::Circle,
-            size: Some(points(7)),
+            size: crate::chart::MarkerSize::Set(points(7)),
             fill: Some(DrawColor::rgb(Rgb::BLACK)),
             gradient: None,
             outline: None,
@@ -13154,7 +13219,7 @@ fn paints_gradient_pie_slices_3d_pies_and_line_markers() {
         looks: vec![LineLook {
             marker: Some(Marker {
                 symbol: MarkerSymbol::Circle,
-                size: Some(points(10)),
+                size: crate::chart::MarkerSize::Set(points(10)),
                 fill: None,
                 gradient: Some(grad),
                 outline: None,
@@ -13845,7 +13910,7 @@ fn paints_unwritten_marker_parts_in_style_color_not_explicit_line_color() {
             dash: None,
             marker: Some(Marker {
                 symbol: MarkerSymbol::Circle,
-                size: Some(points(8)),
+                size: crate::chart::MarkerSize::Set(points(8)),
                 fill: None,
                 gradient: None,
                 outline: Some(MarkerOutline {
@@ -15365,7 +15430,7 @@ fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
             width: Some(StyleWidth::Set(points(2))),
             marker: Some(Marker {
                 symbol: MarkerSymbol::Circle,
-                size: Some(points(6)),
+                size: crate::chart::MarkerSize::Set(points(6)),
                 fill: None,
                 gradient: None,
                 outline: Some(crate::chart::MarkerOutline {
@@ -16822,7 +16887,7 @@ fn casts_explicit_line_series_shadows_before_strokes_without_markers_or_style_in
     // shadow bitmap dimensions.
     let with_marker = make_line(Some(Marker {
         symbol: MarkerSymbol::Square,
-        size: Some(points(9)),
+        size: crate::chart::MarkerSize::Set(points(9)),
         fill: None,
         gradient: None,
         outline: None,

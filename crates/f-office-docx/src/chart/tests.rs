@@ -237,7 +237,10 @@ fn reads_the_markers_that_a_series_sets() {
     let looks = line_looks(&with_circles).unwrap();
     let marker = looks[0].marker.clone().unwrap();
     assert_eq!(marker.symbol, MarkerSymbol::Circle);
-    assert_eq!(marker.size, f_office_units::Length::from_points(5));
+    assert_eq!(
+        Some(marker.size),
+        f_office_units::Length::from_points(5).map(super::MarkerSize::Set)
+    );
     let outline = marker.outline.unwrap();
     assert!(marker.fill.is_some() && outline.color.is_some());
     assert_eq!(
@@ -277,7 +280,7 @@ fn gives_the_series_without_properties_the_look_and_the_colors_of_the_style() {
     assert!(
         looks
             .iter()
-            .all(|look| look.width == Some(StyleWidth::Automatic))
+            .all(|look| look.width == Some(StyleWidth::Series(3)))
     );
     // Style 2, alone or as the alternate content of the Office 2010 extension names it, has
     // the look of a chart that names no style; another style has a look that F-Office has not
@@ -629,7 +632,12 @@ fn draws_the_elements_without_properties_in_the_style_look_where_the_target_does
     use f_office_drawingml::color::{DrawColor, SchemeSlot};
     use f_office_drawingml::theme::ShapeTheme;
     let doc = parse(&bare_chart());
-    let rules = |look| PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(look);
+    // A document of Word 2007, where a chart without a style has gray lines.
+    let rules = |look| {
+        PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_style_look(look)
+            .with_saving_application(crate::properties::SavingApplication::EarlyWord)
+    };
     let read = |look| super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules(look));
     assert_eq!(
         read(ChartStyleLook::Unknown).err(),
@@ -2551,7 +2559,7 @@ fn takes_the_style_for_the_cap_join_and_width_that_a_series_line_leaves_out() {
     let automatic = lines.replace(r#" w="28575""#, "");
     assert_eq!(
         line_strokes(&automatic),
-        Ok(vec![(Some(StyleWidth::Automatic), None); 2])
+        Ok(vec![(Some(StyleWidth::Series(3)), None); 2])
     );
     // A cap or a join that is written and not round is not drawn yet.
     for other in [
@@ -5466,8 +5474,8 @@ fn resolves_chart_style_row_outlines_and_plot_fills() {
             ),
         ),
         (
-            None,
-            None,
+            Some(DrawColor::scheme(SchemeSlot::Light1)),
+            Some(DrawColor::scheme(SchemeSlot::Light1)),
             Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(20_000)),
             Some(DrawColor::scheme(SchemeSlot::Accent1).tinted(20_000)),
             Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(95_000)),
@@ -5481,6 +5489,19 @@ fn read_style_row_column_part(
     ser0_sppr: &str,
     ser1_sppr: &str,
 ) -> (super::Part, f_office_drawingml::theme::ShapeTheme) {
+    read_saved_style_part(
+        crate::properties::SavingApplication::Other,
+        (style_xml, plot_sppr),
+        (ser0_sppr, ser1_sppr),
+    )
+}
+
+/// The chart of [`read_style_row_column_part`] in a document that `saver` saved.
+fn read_saved_style_part(
+    saver: crate::properties::SavingApplication,
+    (style_xml, plot_sppr): (&str, &str),
+    (ser0_sppr, ser1_sppr): (&str, &str),
+) -> (super::Part, f_office_drawingml::theme::ShapeTheme) {
     use crate::quirks::{ChartPies, ChartStyleLook, ChartTitleText};
     use crate::reader::settings::PlotRules;
     use f_office_drawingml::theme::ShapeTheme;
@@ -5488,7 +5509,8 @@ fn read_style_row_column_part(
     let rules = PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo)
         .with_title_text(ChartTitleText::Drawn)
-        .with_pies(ChartPies::Inscribed);
+        .with_pies(ChartPies::Inscribed)
+        .with_saving_application(saver);
     let theme_xml = format!(
         r#"<a:theme xmlns:a="{A}"><a:themeElements>
           <a:clrScheme>
@@ -5538,8 +5560,105 @@ fn read_style_row_column_part(
     (part, theme)
 }
 
+/// The colors of the axes, the plot area and the first series' outline of a bare chart whose
+/// style the markup `style` names, in a document that `saver` saved.
+fn bare_style_colors(
+    saver: crate::properties::SavingApplication,
+    style: &str,
+) -> [Option<f_office_paint::Rgb>; 3] {
+    let (part, theme) = read_saved_style_part(saver, (style, ""), ("", ""));
+    let line = |look: &f_office_drawingml::shape::ShapeLook| look.line(&theme).map(|l| l.0);
+    let columns = &part.columns;
+    assert_eq!(
+        line(&columns.axis),
+        columns.gridlines.as_ref().and_then(line)
+    );
+    let plot = columns.plot_area_look.as_ref().and_then(|l| l.fill(&theme));
+    let outline = columns.series_outlines.first().and_then(Option::as_ref);
+    [
+        line(&columns.axis),
+        plot.map(|fill| fill.0),
+        outline.and_then(line),
+    ]
+}
+
+/// The gray whose channels are all `value`.
+const fn gray(value: u8) -> f_office_paint::Rgb {
+    f_office_paint::Rgb {
+        r: value,
+        g: value,
+        b: value,
+    }
+}
+
+/// The style `style` as Word 2007 names it.
+fn old_style(style: u32) -> String {
+    format!(r#"<c:style val="{style}"/>"#)
+}
+
+#[test]
+fn leaves_out_the_tint_of_lines_unless_an_early_word_saved_the_document() {
+    use crate::properties::SavingApplication::{EarlyWord, Other};
+    let old = [2, 3, 18, 42].map(old_style);
+    for style in old.iter().chain([&String::new()]) {
+        let lines = [Other, EarlyWord].map(|saver| bare_style_colors(saver, style)[0]);
+        assert_eq!(lines, [Some(gray(0)), Some(gray(0x89))], "{style}");
+    }
+    let new = r#"<mc:AlternateContent><mc:Choice Requires="c14"><c14:style val="135"/></mc:Choice><mc:Fallback><c:style val="35"/></mc:Fallback></mc:AlternateContent>"#;
+    let early = bare_style_colors(EarlyWord, &old_style(35));
+    assert_eq!(early[0], Some(gray(0x89)));
+    assert_eq!(bare_style_colors(Other, new), early);
+    assert_eq!(bare_style_colors(EarlyWord, new), early);
+}
+
+#[test]
+fn leaves_out_the_tints_of_the_fifth_row_with_those_of_its_lines() {
+    use crate::properties::SavingApplication::{EarlyWord, Other};
+    let both = |style| [Other, EarlyWord].map(|saver| bare_style_colors(saver, &old_style(style)));
+    let [plain, tinted] = both(33);
+    assert_eq!([plain[2], tinted[2]], [Some(gray(0)), Some(gray(0x50))]);
+    let [plain, tinted] = both(34);
+    assert_eq!(plain[1], tinted[1]);
+    let [plain, tinted] = both(35);
+    let accent = f_office_paint::Rgb::from_hex("5B9BD5");
+    assert_eq!(plain[1], accent);
+    assert_ne!(tinted[1], accent);
+}
+
+#[test]
+fn gives_series_lines_and_markers_the_width_of_their_style_row() {
+    use super::MarkerSize;
+    let (rules, _) = partial_line_rules();
+    let set = StyleWidth::Set(f_office_units::Length::from_emus(28_575).unwrap());
+    let looks = |style: u32, xml: String| {
+        let xml = xml
+            .replace(r#"<c:symbol val="none"/>"#, r#"<c:symbol val="circle"/>"#)
+            .replacen(
+                "<c:chart>",
+                &format!(r#"<c:style val="{style}"/><c:chart>"#),
+                1,
+            );
+        match read_chart_with_rules(&xml, rules).unwrap().columns.group {
+            super::ChartGroup::Lines { looks, .. } => looks
+                .iter()
+                .map(|look| (look.width, look.marker.as_ref().map(|m| m.size)))
+                .collect::<Vec<_>>(),
+            _ => panic!("not a line chart"),
+        }
+    };
+    for (style, styles) in [(2, 3), (8, 3), (9, 5), (18, 5), (31, 7), (34, 5), (48, 5)] {
+        let width = StyleWidth::Series(styles);
+        let automatic = line_chart().replace(r#" w="28575""#, "");
+        let both = (Some(width), Some(MarkerSize::Line(width)));
+        assert_eq!(looks(style, automatic), [both; 2], "{style}");
+        let both = (Some(set), Some(MarkerSize::Line(set)));
+        assert_eq!(looks(style, line_chart()), [both; 2], "{style}");
+    }
+}
+
 #[test]
 fn reads_chart_style_rows_1_and_4_outlines_and_plot_fills() {
+    use f_office_drawingml::shape::ShapeLook;
     use f_office_paint::Rgb;
 
     let c14 = |n: u32| {
@@ -5554,7 +5673,13 @@ fn reads_chart_style_rows_1_and_4_outlines_and_plot_fills() {
         r#"<c:spPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></c:spPr>"#,
         r"<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>",
     );
-    assert!(r1.columns.plot_area_look.is_none());
+    let white = |look: &Option<Box<ShapeLook>>| {
+        look.as_ref()
+            .and_then(|l| l.fill(&theme))
+            .map(|(rgb, _)| rgb)
+            == Some(Rgb::WHITE)
+    };
+    assert!(white(&r1.columns.plot_area_look));
     assert_eq!(
         r1.columns.series_outlines[0]
             .as_ref()
@@ -5676,7 +5801,7 @@ fn reads_chart_style_number_and_legacy_line_flag() {
         ),
         Some(ChartStyleInfo {
             number: 2,
-            legacy_lines: false,
+            legacy_lines: true,
         })
     );
     assert_ne!(StyleLineMode::Tinted, StyleLineMode::LegacyDarkAxes);
@@ -7421,7 +7546,8 @@ fn reads_scatter_x_major_gridlines_explicit_and_bare() {
         bare_doc.root().unwrap(),
         crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
             .with_scatter(ChartScatter::Drawn)
-            .with_style_look(ChartStyleLook::StyleTwo),
+            .with_style_look(ChartStyleLook::StyleTwo)
+            .with_saving_application(crate::properties::SavingApplication::EarlyWord),
     )
     .expect("bare scatter x-axis major gridlines under style 2 should read");
     let expected_bare = f_office_drawingml::shape::ShapeLook::in_line_style(
@@ -8667,7 +8793,7 @@ fn inherits_style_colors_on_partial_line_and_marker_sppr() {
             StyleWidth::Set(f_office_units::Length::from_emus(12_700).unwrap())
         ))
     );
-    assert_eq!(looks[1].width, Some(StyleWidth::Automatic));
+    assert_eq!(looks[1].width, Some(StyleWidth::Series(3)));
     assert!(read_chart_with_rules(&partial, strict_rules).is_err());
 }
 
@@ -9126,7 +9252,8 @@ fn inherits_chart_style_on_partial_sppr_and_legacy_dark_axes() {
     };
 
     let partial_xml = partial_style_chart_xml();
-    let part = read_chart_with_rules(&partial_xml, rules).unwrap();
+    let early = rules.with_saving_application(crate::properties::SavingApplication::EarlyWord);
+    let part = read_chart_with_rules(&partial_xml, early).unwrap();
     let legacy_xml = partial_xml.replacen("<c:chart>", r#"<c:style val="3"/><c:chart>"#, 1);
     let legacy = read_chart_with_rules(&legacy_xml, rules).unwrap();
 
@@ -9149,6 +9276,19 @@ fn inherits_chart_style_on_partial_sppr_and_legacy_dark_axes() {
             Some(Rgb::WHITE),
             (Some((tinted, emu(25_400))), true),
         )
+    );
+    let dark_xml = partial_xml.replacen("<c:chart>", r#"<c:style val="42"/><c:chart>"#, 1);
+    let dark = read_chart_with_rules(&dark_xml, rules).unwrap();
+    assert_eq!(
+        line_of(dark.columns.minor_gridlines.as_ref().unwrap()).0,
+        Some((
+            Rgb {
+                r: 0x59,
+                g: 0x59,
+                b: 0x59
+            },
+            emu(6_350)
+        ))
     );
     assert_eq!(
         (
@@ -9192,7 +9332,8 @@ fn inherits_chart_style_without_ln_and_on_partial_line_extras() {
             r"<c:spPr><a:noFill/></c:spPr></c:chartSpace>",
             1,
         );
-    let nofill = read_chart_with_rules(&nofill_xml, rules).unwrap();
+    let early = rules.with_saving_application(crate::properties::SavingApplication::EarlyWord);
+    let nofill = read_chart_with_rules(&nofill_xml, early).unwrap();
 
     let drop_xml = line_chart().replacen(
         "</c:lineChart>",

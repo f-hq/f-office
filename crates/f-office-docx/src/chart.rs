@@ -23,14 +23,15 @@ use crate::params::{
     CHART_CORNER_RADIUS, CHART_DATA_LABEL_INSETS, CHART_DOWN_BAR_FILL, CHART_EXPONENT_LIMIT,
     CHART_GAP_WIDTH, CHART_LABEL_OFFSET_MOST, CHART_LARGEST_GAP, CHART_OVERLAP,
     CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS,
-    CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
-    CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS,
-    CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX,
-    CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
+    CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_STYLES, CHART_STYLE_LINE_TINT, CHART_STYLE_MAX,
+    CHART_STYLE_MINOR_GRID_TINT, CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT,
+    CHART_STYLE_ROW5_DARK_TINTS, CHART_STYLE_ROW5_MINOR_GRID_TINT, CHART_STYLE_ROW5_PLOT_TINT,
+    CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX, CHART_TEXT_SIZE, CHART_TITLE_KERN,
+    CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{EastAsianLanguage, FontRef, SmallCapsForm};
 use crate::reader::PartReader;
-use crate::reader::settings::PlotRules;
+use crate::reader::settings::{BareLineColor, PlotRules};
 use crate::smartart::Parts;
 use crate::warnings::{ChartReason, DrawingMlFeature, DrawingMlWarning};
 use inversions::Inversions;
@@ -1485,11 +1486,25 @@ pub enum LineForm {
 pub enum StyleWidth {
     /// Set in the chart part.
     Set(Length),
-    /// The chart style's: a series line [`CHART_STYLE_LINE_STYLES`] times the theme's first
-    /// line style, and a marker's outline that line style itself.
-    ///
-    /// [`CHART_STYLE_LINE_STYLES`]: crate::params::CHART_STYLE_LINE_STYLES
+    /// The chart style's for a marker's outline: the theme's first line style.
     Automatic,
+    /// The chart style's for a series line: this many times the theme's first line style
+    /// ([`CHART_STYLE_LINE_STYLES`]).
+    Series(i64),
+}
+
+/// The size of a marker across.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerSize {
+    /// Set in the chart part (`c:size`).
+    Set(Length),
+    /// The chart style's, which follows the width of the series' line, this one:
+    /// [`CHART_STYLE_MARKER_BASE`] and [`CHART_STYLE_MARKER_LINES`] times that width, cut to a
+    /// whole point.
+    ///
+    /// [`CHART_STYLE_MARKER_BASE`]: crate::params::CHART_STYLE_MARKER_BASE
+    /// [`CHART_STYLE_MARKER_LINES`]: crate::params::CHART_STYLE_MARKER_LINES
+    Line(StyleWidth),
 }
 
 /// The fill of one slice of a pie chart (`c:pieChart` or `c:pie3DChart`).
@@ -1508,13 +1523,8 @@ pub enum SliceFill {
 pub struct Marker {
     /// Its shape.
     pub symbol: MarkerSymbol,
-    /// Its size across (`c:size`, in points), or `None` for the chart style's size:
-    /// [`CHART_STYLE_MARKER_BASE`] and [`CHART_STYLE_MARKER_LINES`] times the theme's first
-    /// line style, cut to a whole point.
-    ///
-    /// [`CHART_STYLE_MARKER_BASE`]: crate::params::CHART_STYLE_MARKER_BASE
-    /// [`CHART_STYLE_MARKER_LINES`]: crate::params::CHART_STYLE_MARKER_LINES
-    pub size: Option<Length>,
+    /// Its size across.
+    pub size: MarkerSize,
     /// Its solid fill (`a:solidFill` of its `c:spPr`), or `None` for the series' color (or
     /// `gradient` when set).
     pub fill: Option<DrawColor>,
@@ -6139,8 +6149,9 @@ struct DrawnLines {
 pub(super) struct ChartStyleInfo {
     /// Normalized style number (`1..=48`; omitted defaults to `2`).
     pub(super) number: u32,
-    /// `true` when the part writes a non-2 Office 2007 `<c:style>` without a `<c14:style>`
-    /// override, which draws bare axes and gridlines in untinted `Dark1` (`#000000`).
+    /// `true` when the part names no style with `<c14:style>`, which draws bare axes and
+    /// gridlines in untinted `Dark1` (`#000000`) unless Word 2007 or an earlier Word saved the
+    /// document ([`PlotRules::bare_line_color`]).
     pub(super) legacy_lines: bool,
 }
 
@@ -6194,6 +6205,10 @@ pub(super) enum StyleRow {
     /// Row 4 (`33..=40`): flat fills with darkened (`lnStyleLst[0]`) outlines and a 20%-tinted
     /// Cartesian plot-area fill.
     DarkOutline,
+    /// Row 4 of a chart whose bare axes are untinted (`StyleLineMode::LegacyDarkAxes`): as
+    /// [`Self::DarkOutline`], but the outlines of its first style and the plot-area fill of its
+    /// styles of one accent are untinted too.
+    UntintedDarkOutline,
     /// Row 5 (`41..=48`): `Dark1` chart area (no border), 95%-tinted `Dark1` Cartesian plot area,
     /// `Light1` default text and data-table borders, `fillStyleLst[2]` fills, and
     /// `effectStyleLst[2]` shadows and 2-D bevels.
@@ -6201,6 +6216,25 @@ pub(super) enum StyleRow {
 }
 
 impl StyleRow {
+    /// How many times the theme's first line style the row's series lines are
+    /// ([`CHART_STYLE_LINE_STYLES`]).
+    const fn line_styles(self) -> i64 {
+        let [flat, light, gradient, bevel, outlined, dark] = CHART_STYLE_LINE_STYLES;
+        match self {
+            Self::Flat => flat,
+            Self::LightOutline => light,
+            Self::GradientShadow => gradient,
+            Self::Bevel => bevel,
+            Self::DarkOutline | Self::UntintedDarkOutline => outlined,
+            Self::DarkBackground => dark,
+        }
+    }
+
+    /// The width of the row's series lines.
+    const fn series_line(self) -> StyleWidth {
+        StyleWidth::Series(self.line_styles())
+    }
+
     /// Resolves the gallery row of `style` when `draws_style_look` is active, else [`Self::Flat`].
     pub(super) fn of(style: Option<ChartStyleInfo>, draws_style_look: bool) -> Self {
         if !draws_style_look {
@@ -6238,7 +6272,7 @@ impl StyleRow {
             Self::GradientShadow | Self::Bevel | Self::DarkBackground => {
                 Some(CHART_STYLE_THEME_STYLE_INDEX)
             }
-            Self::Flat | Self::LightOutline | Self::DarkOutline => None,
+            Self::Flat | Self::LightOutline | Self::DarkOutline | Self::UntintedDarkOutline => None,
         }
     }
 
@@ -6249,7 +6283,7 @@ impl StyleRow {
             Self::LightOutline => Some(1),
             Self::GradientShadow => Some(2),
             Self::Bevel | Self::DarkBackground => Some(CHART_STYLE_THEME_STYLE_INDEX),
-            Self::Flat | Self::DarkOutline => None,
+            Self::Flat | Self::DarkOutline | Self::UntintedDarkOutline => None,
         }
     }
 }
@@ -6292,6 +6326,11 @@ impl DrawnLines {
             warnings.extend(look.warnings, std::convert::identity);
             look.value
         };
+        let minor_tint = if style.is_dark() {
+            CHART_STYLE_ROW5_MINOR_GRID_TINT
+        } else {
+            CHART_STYLE_MINOR_GRID_TINT
+        };
         let mut drawn_with = |look: ElementLook, fill: Option<DrawColor>, tint: i64| {
             let geometry = if fill.is_some() {
                 Geometry::Rect
@@ -6305,15 +6344,11 @@ impl DrawnLines {
         let gridlines = value
             .0
             .map(|look| drawn_with(look, None, CHART_STYLE_LINE_TINT));
-        let minor_gridlines = value
-            .1
-            .map(|look| drawn_with(look, None, CHART_STYLE_MINOR_GRID_TINT));
+        let minor_gridlines = value.1.map(|look| drawn_with(look, None, minor_tint));
         let x_gridlines = category
             .0
             .map(|look| drawn_with(look, None, CHART_STYLE_LINE_TINT));
-        let x_minor_gridlines = category
-            .1
-            .map(|look| drawn_with(look, None, CHART_STYLE_MINOR_GRID_TINT));
+        let x_minor_gridlines = category.1.map(|look| drawn_with(look, None, minor_tint));
         let axis = drawn_with(category.2, None, CHART_STYLE_LINE_TINT);
         let value_axis = if axis_lines {
             drawn_with(value.2, None, CHART_STYLE_LINE_TINT)
@@ -7209,12 +7244,18 @@ impl SeriesLine {
 }
 
 impl SeriesLine {
+    /// The width that the line sets, or the chart style's, whose row [`give_style_lines`] gives.
+    fn written_width(&self) -> StyleWidth {
+        self.width
+            .map_or(StyleRow::Flat.series_line(), StyleWidth::Set)
+    }
+
     /// The width and the dash with which the target draws this series' line, or why it leaves the
     /// group out: a width, a cap or a join that the line leaves out is the chart style's, and a
     /// preset dash is drawn.
     fn stroke(&self) -> Result<(StyleWidth, Option<LineDash>), ChartReason> {
         // quirk: ChartLineStrokes::StyleRound (src/quirks.rs)
-        let width = self.width.map_or(StyleWidth::Automatic, StyleWidth::Set);
+        let width = self.written_width();
         let dash = match self.dash {
             SeriesDash::Solid => None,
             SeriesDash::Preset(dash) => Some(dash),
@@ -7257,14 +7298,14 @@ impl SeriesDash {
 }
 
 impl SeriesMarker {
-    /// The marker that the series at `index` in its group draws, whose line is the chart
+    /// The marker that the series at `index` in its group draws beside a line `width` wide, when the line is the chart
     /// style's and whose group shows markers as `(styled, shown)` say, with the chart style's
     /// parts for the parts that it leaves out when `fills` holds
     /// ([`PlotRules::fills_marker_looks`]), or why its group is left out: markers that F-Office
     /// does not draw, or the style's symbols of more series than [`AUTOMATIC_SYMBOLS`] holds.
     fn marker(
         &self,
-        index: usize,
+        (index, width): (usize, StyleWidth),
         (styled, shown): (bool, bool),
         fills: bool,
     ) -> Result<Option<Marker>, ChartReason> {
@@ -7278,7 +7319,7 @@ impl SeriesMarker {
             Self::None => Ok(None),
             Self::Styled if (styled && shown) || fills => Ok(Some(Marker {
                 symbol: style_symbol()?,
-                size: None,
+                size: MarkerSize::Line(width),
                 fill: None,
                 gradient: None,
                 outline: Some(MarkerOutline::STYLE),
@@ -7297,7 +7338,7 @@ impl SeriesMarker {
                 };
                 Ok(Some(Marker {
                     symbol,
-                    size: *size,
+                    size: size.map_or(MarkerSize::Line(width), MarkerSize::Set),
                     fill,
                     gradient,
                     outline,
@@ -7461,7 +7502,7 @@ impl Lines {
             }
             let bare_hidden = line.hidden && hidden == HiddenLine::MarkersAlone;
             let mut marker = line.marker.marker(
-                style_index,
+                (style_index, line.written_width()),
                 (
                     line.styled || (bare_hidden && rules.fills_marker_looks()),
                     self.shows_markers,
@@ -7528,7 +7569,7 @@ fn resolve_line_stroke(
         let color =
             style_color_for(palette, style_index, style_count).ok_or(ChartReason::StyleColors)?;
         series.fill = Warned::new(Some(color), Warnings::new());
-        return Ok((Some(StyleWidth::Automatic), None));
+        return Ok((Some(StyleRow::Flat.series_line()), None));
     }
     if line.hidden && hidden == HiddenLine::MarkersAlone {
         return Ok((None, None));
@@ -7683,7 +7724,10 @@ pub(super) fn style_outline_color(
 ) -> Option<DrawColor> {
     match row {
         StyleRow::LightOutline => Some(DrawColor::scheme(SchemeSlot::Light1)),
-        StyleRow::DarkOutline => match palette {
+        StyleRow::DarkOutline | StyleRow::UntintedDarkOutline => match palette {
+            StylePalette::DarkMono if row == StyleRow::UntintedDarkOutline => {
+                Some(DrawColor::scheme(SchemeSlot::Dark1))
+            }
             StylePalette::DarkMono | StylePalette::DarkMonoLight => Some(
                 DrawColor::scheme(SchemeSlot::Dark1)
                     .tinted(CHART_STYLE_DARK_TINTS[3] * THOUSANDTHS),
@@ -7701,12 +7745,15 @@ pub(super) fn style_outline_color(
 }
 
 /// The chart style's automatic Cartesian plot-area fill color under `row` and `palette`, or `None`
-/// for rows whose bare plot area is transparent.
+/// without a palette in the row that needs one.
 fn style_plot_fill(row: StyleRow, palette: Option<StylePalette>) -> Option<DrawColor> {
     match row {
-        StyleRow::DarkOutline => match palette? {
+        StyleRow::DarkOutline | StyleRow::UntintedDarkOutline => match palette? {
             StylePalette::DarkMono | StylePalette::DarkMonoLight | StylePalette::Colorful => {
                 Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(CHART_STYLE_ROW4_PLOT_TINT))
+            }
+            StylePalette::AccentMono(slot) if row == StyleRow::UntintedDarkOutline => {
+                Some(DrawColor::scheme(slot))
             }
             StylePalette::AccentMono(slot) => {
                 Some(DrawColor::scheme(slot).tinted(CHART_STYLE_ROW4_PLOT_TINT))
@@ -7716,7 +7763,7 @@ fn style_plot_fill(row: StyleRow, palette: Option<StylePalette>) -> Option<DrawC
             Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(CHART_STYLE_ROW5_PLOT_TINT))
         }
         StyleRow::Flat | StyleRow::LightOutline | StyleRow::GradientShadow | StyleRow::Bevel => {
-            None
+            Some(DrawColor::scheme(SchemeSlot::Light1))
         }
     }
 }
@@ -7734,11 +7781,9 @@ fn style_color(index: usize, count: usize) -> Option<DrawColor> {
 fn read_style_info(doc: &Document, space: NodeId) -> Option<ChartStyleInfo> {
     let mut found: Option<u32> = None;
     let mut has_c14 = false;
-    let mut has_plain = false;
     for node in style_nodes(doc, space) {
         let raw = doc.attribute(node, None, "val")?.parse::<u32>().ok()?;
         let normalized = if doc.is(node, C, "style") {
-            has_plain = true;
             (1..=CHART_STYLE_MAX).contains(&raw).then_some(raw)?
         } else {
             has_c14 = true;
@@ -7755,7 +7800,7 @@ fn read_style_info(doc: &Document, space: NodeId) -> Option<ChartStyleInfo> {
     let number = found.unwrap_or(2);
     Some(ChartStyleInfo {
         number,
-        legacy_lines: has_plain && !has_c14 && number != 2,
+        legacy_lines: !has_c14,
     })
 }
 
@@ -7996,6 +8041,7 @@ impl Part {
             rules,
             &mut warnings,
         )?;
+        give_style_lines(&mut resolved.group, style_row);
         settle_blank_series(&mut resolved, chart.blanks, rules)?;
         let (category_axis, value_axis, sec_pair, axis_text) = drawn_axes(
             doc,
@@ -8818,14 +8864,19 @@ pub(super) fn chart_style_modes(
     let line_palette = StylePalette::of(style.map(|s| s.number), axis_lines);
     let style_palette = axis_lines.then_some(line_palette).flatten();
     let row = StyleRow::of(style, axis_lines && style_palette.is_some());
-    let mode = match (style_palette, style, row) {
-        (Some(_), Some(info), StyleRow::DarkBackground) if info.legacy_lines => {
-            StyleLineMode::DarkLegacyAxes
-        }
-        (Some(_), _, StyleRow::DarkBackground) => StyleLineMode::DarkTinted,
-        (Some(_), Some(info), _) if info.legacy_lines => StyleLineMode::LegacyDarkAxes,
-        (Some(_), _, _) => StyleLineMode::Tinted,
-        (None, _, _) => StyleLineMode::None,
+    let black =
+        style.is_some_and(|info| rules.bare_line_color(!info.legacy_lines) == BareLineColor::Text);
+    let mode = match (style_palette, row) {
+        (Some(_), StyleRow::DarkBackground) if black => StyleLineMode::DarkLegacyAxes,
+        (Some(_), StyleRow::DarkBackground) => StyleLineMode::DarkTinted,
+        (Some(_), _) if black => StyleLineMode::LegacyDarkAxes,
+        (Some(_), _) => StyleLineMode::Tinted,
+        (None, _) => StyleLineMode::None,
+    };
+    let row = if row == StyleRow::DarkOutline && mode == StyleLineMode::LegacyDarkAxes {
+        StyleRow::UntintedDarkOutline
+    } else {
+        row
     };
     (axis_lines, line_palette, style_palette, row, mode)
 }
@@ -9729,6 +9780,32 @@ fn settle_empty_x_values(
         }
     }
     Ok(())
+}
+
+/// Gives each series line of `group`, and each of its markers, that leaves its width or its size
+/// to the chart's style those of the style's `row`.
+fn give_style_lines(group: &mut ChartGroup, row: StyleRow) {
+    let looks = match group {
+        ChartGroup::Lines { looks, .. }
+        | ChartGroup::Scatter { looks, .. }
+        | ChartGroup::Combo {
+            second: ComboSecond::Lines { looks, .. },
+            ..
+        } => looks,
+        ChartGroup::Radar(radar) => &mut radar.looks,
+        _ => return,
+    };
+    for look in looks {
+        let marker = match look.marker.as_mut().map(|marker| &mut marker.size) {
+            Some(MarkerSize::Line(width)) => Some(width),
+            _ => None,
+        };
+        for width in [look.width.as_mut(), marker].into_iter().flatten() {
+            if let StyleWidth::Series(styles) = width {
+                *styles = row.line_styles();
+            }
+        }
+    }
 }
 
 /// Drops line looks and updates `bar_count` for `group` matching the surviving series mask `keep`.
