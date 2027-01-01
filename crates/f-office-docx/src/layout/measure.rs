@@ -4290,10 +4290,12 @@ impl<'a> Layout<'a> {
 
     /// Populates [`crate::text::Glyph::ea_space_shrink`] on shrinkable spaces under
     /// `compressPunctuation`: plain/NBSP spaces in pre-mode-15 (`compresses_spaces_every_line`),
-    /// and non-Korean ideographic spaces (`U+3000`) in all modes (`compresses_punctuation`).
+    /// and non-Korean ideographic spaces (`U+3000`) in all modes when
+    /// `w:balanceSingleByteDoubleByteWidth` is absent (`FullWidthSpacing::Once`).
     fn mark_pre_mode15_space_shrink(&self, pieces: &mut [Piece]) {
         let spaces_every_line = self.compresses_spaces_every_line();
-        let compresses_idsp = self.compresses_punctuation();
+        let compresses_idsp = self.compresses_punctuation()
+            && self.settings.full_width_spacing != crate::styles::FullWidthSpacing::Twice;
         if !spaces_every_line && !compresses_idsp {
             return;
         }
