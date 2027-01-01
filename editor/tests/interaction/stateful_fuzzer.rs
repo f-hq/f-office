@@ -901,7 +901,10 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
             }
         }
         Step::CtrlWheelZoom { delta_y } => {
-            let center = rig.view.read_with(cx, |v, _| v.canvas_bounds().center());
+            let (center, dialog) = rig.view.read_with(cx, |v, _| {
+                let dialog = v.session().view_state().active_dialog;
+                (v.canvas_bounds().center(), dialog)
+            });
             rig.shell_notifies.set(0);
             cx.simulate_event(ScrollEvent {
                 position: center,
@@ -911,8 +914,9 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 ..ScrollEvent::default()
             });
             cx.run_until_parked();
+            // An open dialog lies over the middle of the window and takes the wheel there.
             assert!(
-                rig.shell_notifies.get() > 0,
+                dialog.is_some() || rig.shell_notifies.get() > 0,
                 "Ctrl+wheel zoom must notify EditorShell on the same tick"
             );
             stats.ctrl_wheel_zooms += 1;
