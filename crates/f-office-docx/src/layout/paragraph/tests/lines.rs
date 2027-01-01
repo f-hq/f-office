@@ -3514,7 +3514,7 @@ fn synthetic_bold_dots(runs: &str) -> Vec<i64> {
 /// A run of `count` ideographs, bold where `bold` holds.
 fn ideographs(count: usize, bold: bool) -> String {
     let look = if bold { "<w:rPr><w:b/></w:rPr>" } else { "" };
-    format!(r#"<w:r>{look}<w:t>{}</w:t></w:r>"#, "一".repeat(count))
+    format!("<w:r>{look}<w:t>{}</w:t></w:r>", "一".repeat(count))
 }
 
 /// The runs `before` and the box `\o\al(甲,乙)` after them, bold where `bold` holds.
@@ -3562,7 +3562,7 @@ fn an_overstrike_counts_the_bold_font_units_before_it_from_the_last_tab_only() {
     // eleven ideographs, 3.76 dots, would put the start just past half a dot, where the first
     // item counts 87 dots and the second item goes one dot right.
     let before =
-        ideographs(11, true) + r#"<w:r><w:rPr><w:b/></w:rPr><w:tab/></w:r><w:r><w:t>a</w:t></w:r>"#;
+        ideographs(11, true) + "<w:r><w:rPr><w:b/></w:rPr><w:tab/></w:r><w:r><w:t>a</w:t></w:r>";
     let dots = synthetic_bold_dots(&boxed_after(&before, true));
     assert_eq!(dots.len(), 14);
     assert_eq!(dots[13], dots[12]);

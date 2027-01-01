@@ -6946,8 +6946,14 @@ impl EdgeGlyphs {
         let room = device.count(widest - own, crate::grid::Rounding::HalfUp);
         let lead = device.dots(item.lead_dots(room));
         let place = if placed {
-            let dots = device.count(went - backs + lead, crate::grid::Rounding::HalfAway);
-            at + device.dots(dots)
+            // A half dot goes away from the box's dot.
+            let offset = went - backs + lead;
+            let rounding = if offset < Length::ZERO {
+                crate::grid::Rounding::HalfDown
+            } else {
+                crate::grid::Rounding::HalfUp
+            };
+            at + device.dots(device.count(offset, rounding))
         } else {
             at + lead
         };

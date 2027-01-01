@@ -167,8 +167,6 @@ impl Dot {
         saturated(match rounding {
             Rounding::HalfUp => div_round_i128(parts, dot),
             Rounding::HalfDown => (parts * 2 + dot - 1).div_euclid(dot * 2),
-            Rounding::HalfAway if parts < 0 => (parts * 2 + dot - 1).div_euclid(dot * 2),
-            Rounding::HalfAway => div_round_i128(parts, dot),
             Rounding::Up => up(),
             Rounding::TowardZero if parts < 0 => up(),
             Rounding::Down | Rounding::TowardZero => down(),
@@ -189,8 +187,6 @@ pub enum Rounding {
     HalfUp,
     /// To the nearest dot, a half dot down.
     HalfDown,
-    /// To the nearest dot, a half dot away from zero: down below zero and up above it.
-    HalfAway,
     /// Down to a whole dot.
     Down,
     /// Up to a whole dot.
