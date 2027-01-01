@@ -1323,9 +1323,11 @@ fn read_canvas(reader: &mut PartReader, canvas: NodeId, floating: &mut Floating)
     let has_backdrop = bg.is_some_and(|n| doc.child_elements(n).next().is_some())
         || whole.is_some_and(|n| doc.child_elements(n).next().is_some());
     if has_backdrop {
+        // The backdrop is as large as the extent of the canvas, whose parts stretch to its box.
+        let (width, height) = (floating.exact_extent).unwrap_or((floating.width, floating.height));
         let mut backdrop = Floating {
-            width: floating.width,
-            height: floating.height,
+            width,
+            height,
             look: Some(ShapeLook::read_canvas(
                 doc,
                 (bg, whole),

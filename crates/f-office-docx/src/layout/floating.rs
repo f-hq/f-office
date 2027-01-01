@@ -3952,7 +3952,8 @@ impl Size {
 }
 
 /// How the parts of a drawing group or canvas stretch with its box: on each axis, by the length
-/// that the layout gives the box over the length of the extent as the file writes it. The parts
+/// that the layout gives the box over the length of the extent as the file writes it. That is a
+/// relative size, or the whole twips of the extent itself. The parts
 /// lie at their offsets from the box's corner, a turned part or a part of a turned group by the
 /// corner of its box before the turn. So the center of each part moves along the axes of the page,
 /// and its own width and height stretch before it turns. Lines, letters and insets keep their
@@ -3963,6 +3964,8 @@ struct PartStretch {
     across: Option<(Length, Length)>,
     /// The drawn and the written height, or `None` for a height that stays.
     down: Option<(Length, Length)>,
+    /// Whether the box has another size than its extent gives it.
+    resized: bool,
 }
 
 impl PartStretch {
@@ -3973,18 +3976,19 @@ impl PartStretch {
             return Self::default();
         }
         let (width, height) = (drawing.exact_extent).unwrap_or((drawing.width, drawing.height));
-        let axis = |drawn: Length, placed: Length, written: Length| {
-            (drawn != placed && written > Length::ZERO).then_some((drawn, written))
+        let axis = |drawn: Length, written: Length| {
+            (drawn != written && written > Length::ZERO).then_some((drawn, written))
         };
         Self {
-            across: axis(size.width, drawing.width, width),
-            down: axis(size.height, drawing.height, height),
+            across: axis(size.width, width),
+            down: axis(size.height, height),
+            resized: (size.width, size.height) != (drawing.width, drawing.height),
         }
     }
 
-    /// The offset and the drawing of a part that the file puts at `offset`. A stretched part
-    /// keeps the height that the stretch gives it, also where it fits its text otherwise, and its
-    /// picture stretches with it.
+    /// The offset and the drawing of a part that the file puts at `offset`, whose picture
+    /// stretches with it. In a drawing of another size than its extent's, a part keeps the height
+    /// that the stretch gives it, also where it fits its text otherwise.
     fn part(
         self,
         offset: (Length, Length),
@@ -4005,7 +4009,7 @@ impl PartStretch {
         let part = Floating {
             width: across(part.width),
             height: down(part.height),
-            fits_text: false,
+            fits_text: part.fits_text && !self.resized,
             picture,
             ..part.clone()
         };
