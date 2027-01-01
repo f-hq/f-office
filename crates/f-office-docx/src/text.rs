@@ -2677,6 +2677,19 @@ impl<'a> Shaper<'a> {
         Some(f_office_units::div_round(units * n_des, avg))
     }
 
+    /// The extra advance in whole font units of a synthetic bold glyph whose unscaled advance is
+    /// `units` under `w:w` (`ScaledSteps::NominalSum`): `round((units + 1) * n_des / avg) -
+    /// round(units * n_des / avg)` when scaled, or `1` outside scaled runs.
+    fn design_scaled_bold_units(scale: Option<i64>, average_width: i16, units: i64) -> i64 {
+        let Some((n_des, avg)) =
+            crate::text::ShaperSettings::average_width_scale(scale, i64::from(average_width))
+        else {
+            return 1;
+        };
+        f_office_units::div_round((units + 1) * n_des, avg)
+            - f_office_units::div_round(units * n_des, avg)
+    }
+
     /// The device width in dots of a character-scaled (`w:w`) glyph under
     /// `ScaledSteps::NominalSum`, scaling its unscaled device width by the drawn-size average
     /// width ratio `floor(A * w / 100) / A`. Returns `None` outside scaled runs or when the
@@ -5712,9 +5725,12 @@ impl<'a> Shaper<'a> {
     }
 
     /// What the edge check and the segment rule count beside the advance of `glyph`, a
-    /// numerator over a denominator in half-EMUs: one font unit of the face (plus any positive
-    /// East Asian automatic space `glyph.auto_space / upm`, truncated to whole 4,096ths of a
-    /// point under `GlyphEdgeCheck::Exact`) for a glyph of a synthetic bold face under the
+    /// numerator over a denominator in half-EMUs: one font unit of the face (or, in a
+    /// character-scaled `w:w` run under `ScaledSteps::NominalSum`, the design-scaled font-unit
+    /// delta `round((u + 1) * n_des / avg) - round(u * n_des / avg)` where `u` is the glyph's
+    /// unscaled advance and `(n_des, avg) = average_width_scale(w, average_width)`) plus any
+    /// positive East Asian automatic space `glyph.auto_space / upm`, truncated to whole 4,096ths
+    /// of a point under `GlyphEdgeCheck::Exact`, for a glyph of a synthetic bold face under the
     /// variant `CountsAFontUnit`, a space too, except a later part of a ligature; half a font
     /// unit (`size / (2 * upm)`) for a half-em balanced space under
     /// `w:balanceSingleByteDoubleByteWidth` when either the space's own face or the run's East
@@ -5759,6 +5775,16 @@ impl<'a> Shaper<'a> {
             .then_some(())
             .and_then(|()| {
                 let upm = i64::from(face.metrics.layout_units_per_em().max(1));
+                let bold_units = self
+                    .fonts
+                    .advance(face.font, self.width_glyph(glyph))
+                    .map_or(1, |advance| {
+                        Self::design_scaled_bold_units(
+                            face.scale,
+                            face.metrics.average_width,
+                            i64::from(advance),
+                        )
+                    });
                 let auto = if include_auto {
                     glyph.auto_space.units().max(0)
                 } else {
@@ -5766,7 +5792,7 @@ impl<'a> Shaper<'a> {
                 };
                 let (exact, per) = self
                     .settings
-                    .counted_advance((face.size.units() + auto, upm));
+                    .counted_advance((bold_units * face.size.units() + auto, upm));
                 self.settings.bold_counted_unit(exact, per)
             })
     }
@@ -7698,9 +7724,10 @@ impl<'a> Shaper<'a> {
 
     /// Scaled character-em width of `props` for `<w:ind>` `*Chars` attributes: scales `font_size`
     /// by `w:w` through `average_width_scale` on the resolved East Asian ideograph
-    /// face (falling back when the named `w:eastAsia` font lacks CJK ideographs), then adds one
-    /// unscaled font unit (`font_size / units_per_em`) under `SyntheticBoldWidth::CountsAFontUnit`
-    /// whenever that face is synthetically bolded.
+    /// face (falling back when the named `w:eastAsia` font lacks CJK ideographs), then adds its
+    /// design-scaled synthetic bold font-unit delta (`round((upm + 1) * n_des / avg) -
+    /// round(upm * n_des / avg)` font units, or `1` unscaled) under
+    /// `SyntheticBoldWidth::CountsAFontUnit` whenever that face is synthetically bolded.
     pub(crate) fn char_indent_face_width(&self, props: &RunProps, font_size: Length) -> Length {
         const CJK_SAMPLE: char = '\u{4E00}';
         let bold = props.bold.unwrap_or(false);
@@ -7754,7 +7781,15 @@ impl<'a> Shaper<'a> {
                 .filter(|face| face.synthetic_bold.widens())
                 .map_or(Length::ZERO, |face| {
                     let upm = i64::from(face.metrics.layout_units_per_em().max(1));
-                    Length::from_units(f_office_units::div_round(font_size.units(), upm))
+                    let bold_units = Self::design_scaled_bold_units(
+                        props.scale,
+                        face.metrics.average_width,
+                        upm,
+                    );
+                    Length::from_units(f_office_units::div_round(
+                        bold_units * font_size.units(),
+                        upm,
+                    ))
                 })
         } else {
             Length::ZERO

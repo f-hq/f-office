@@ -12266,6 +12266,147 @@ fn bold_counted_extra_includes_auto_space_proportional_to_upm() {
     );
 }
 
+struct ScaledBoldFonts;
+
+impl crate::Fonts for ScaledBoldFonts {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        let mut chosen = Joining.face(family, bold, italic)?;
+        chosen.metrics.units_per_em = 256;
+        chosen.metrics.average_width = match family.as_str() {
+            "MonoEa" => 128,
+            "PropEa" => 107,
+            _ => return None,
+        };
+        chosen.metrics.east_asian = true;
+        chosen.synthetic_bold = crate::SyntheticBold::of(bold, bold);
+        Some(chosen)
+    }
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        match ch {
+            'i' => Some(10),
+            'm' => Some(11),
+            '\u{4E00}' | 'あ' => Some(12),
+            _ => Joining.glyph(font, ch),
+        }
+    }
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        match glyph {
+            10 => Some(54),
+            11 => Some(188),
+            12 => Some(256),
+            _ => Some(128),
+        }
+    }
+}
+
+#[test]
+fn bold_counted_extra_scales_bold_font_units_with_w_w() {
+    use crate::quirks::{ScaledSteps, SyntheticBoldWidth};
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::of(
+        &crate::Settings::default(),
+        &crate::profile::Profile::base()
+            .with_variant(SyntheticBoldWidth::CountsAFontUnit)
+            .with_variant(ScaledSteps::NominalSum)
+            .with_variant(crate::quirks::GlyphEdgeCheck::Exact)
+            .quirks(),
+        crate::grid::Device::per_inch(600).unwrap().dot_size(),
+    );
+    let mut shaper = super::Shaper::new(&ScaledBoldFonts, &theme, &table, &settings);
+
+    // 12 pt = 304_800 half-EMUs; 1 font unit of 256-UPM = 192 / 4,096 pt = (192 * 25_400, 4096).
+    let unit_12pt = 192 * 25_400;
+    let mono_cases = [
+        (Some(49), 0),
+        (Some(50), 1),
+        (Some(100), 1),
+        (Some(149), 1),
+        (Some(150), 2),
+        (Some(249), 2),
+        (Some(250), 3),
+        (Some(350), 4),
+    ];
+    for (scale, expected_units) in mono_cases {
+        let props = RunProps {
+            font_ascii: Some(crate::props::FontRef::Name("MonoEa".into())),
+            font_east_asia: Some(Box::new(crate::props::FontRef::Name("MonoEa".into()))),
+            bold: Some(true),
+            size: Some(24),
+            scale,
+            ..RunProps::default()
+        };
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, "あ", &mut glyphs);
+        assert_eq!(
+            shaper.bold_counted_extra(&glyphs[0]),
+            Some((expected_units * unit_12pt, 4096)),
+            "scale={scale:?}"
+        );
+    }
+
+    // Proportional avg=107 at w:w=150 (n_des=160): u=54 ('i') stays +1 unit while u=188 ('m') is +2.
+    let prop_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("PropEa".into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name("PropEa".into()))),
+        bold: Some(true),
+        size: Some(24),
+        scale: Some(150),
+        ..RunProps::default()
+    };
+    let mut prop_glyphs = Vec::new();
+    shaper.measure(&prop_props, "im", &mut prop_glyphs);
+    assert_eq!(
+        shaper.bold_counted_extra(&prop_glyphs[0]),
+        Some((unit_12pt, 4096))
+    );
+    assert_eq!(
+        shaper.bold_counted_extra(&prop_glyphs[1]),
+        Some((2 * unit_12pt, 4096))
+    );
+}
+
+#[test]
+fn char_indent_face_width_scales_bold_font_units_with_w_w() {
+    use crate::quirks::{ScaledSteps, SyntheticBoldWidth};
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::of(
+        &crate::Settings::default(),
+        &crate::profile::Profile::base()
+            .with_variant(SyntheticBoldWidth::CountsAFontUnit)
+            .with_variant(ScaledSteps::NominalSum)
+            .quirks(),
+        crate::grid::Device::per_inch(600).unwrap().dot_size(),
+    );
+    let shaper = super::Shaper::new(&ScaledBoldFonts, &theme, &table, &settings);
+
+    // char_indent_face_width adds 0, 1, 2, 3 font units at w:w=45, 95, 150, 250 for 12 pt MonoEa.
+    let font_size = Length::from_points(12).unwrap();
+    for (scale, expected_units) in [(45, 0), (95, 1), (150, 2), (250, 3)] {
+        let mut props = RunProps {
+            font_east_asia: Some(Box::new(crate::props::FontRef::Name("MonoEa".into()))),
+            size: Some(24),
+            scale: Some(scale),
+            ..RunProps::default()
+        };
+        let reg = shaper.char_indent_face_width(&props, font_size);
+        props.bold = Some(true);
+        let bold = shaper.char_indent_face_width(&props, font_size);
+        let expected_delta = Length::from_units(f_office_units::div_round(
+            expected_units * font_size.units(),
+            256,
+        ));
+        assert_eq!(bold - reg, expected_delta, "char_indent scale={scale}");
+    }
+}
+
 #[test]
 fn suppresses_gap_spread_follows_unbalanced_non_east_asian_open_type_steps() {
     let theme = crate::styles::Theme::default();
