@@ -2,7 +2,8 @@
 //! session as commits outside its history, the engine lays out only the paragraphs that they
 //! change, an undo takes back only the person's own edits, and an update of another copy's
 //! keystroke on a kitchen-sink document of 50 pages takes at most the budget of a remote update
-//! (`remote-update-apply` in `perf-budgets.tsv`) at its median.
+//! (`remote-update-apply` in `perf-budgets.tsv`) at its median. The files of one person and of two
+//! in a room go to `editor/target/tmp/word/` so they can be opened and checked in Microsoft Word.
 //!
 //! In `editor/`: `cargo test --test room_updates -- --nocapture` prints the times.
 
@@ -11,10 +12,14 @@
 use std::time::Instant;
 
 use f_office_docs_collab::CollabDoc;
-use f_office_editor::contract::{EditRange, EditorCommand};
-use f_office_editor::doc::DocSession;
+use f_office_editor::contract::{
+    ChangeScope, EditRange, EditingMode, EditorCommand, ObjectChange, ObjectPlace, ObjectWrap,
+    TableEdit,
+};
+use f_office_editor::doc::{DocSession, build_sample_docx};
 use f_office_fonts::FontDb;
-use f_office_kitchen_sink::{Anchor, kitchen_sink};
+use f_office_kitchen_sink::{Anchor, TINY_PNG, kitchen_sink};
+use f_office_units::Length;
 
 /// Carlito, the font of the synthetic documents, which stands for the Calibri that their
 /// document defaults name.
@@ -49,11 +54,16 @@ fn room_of(docx: &[u8]) -> Vec<u8> {
         .expect("the room writes its document")
 }
 
-/// A copy of the room's document `state` in an editor, laid out whole.
-fn join(state: &[u8]) -> DocSession {
+/// The fonts of a document: Carlito.
+fn fonts() -> FontDb {
     let mut fonts = FontDb::new();
     fonts.add_font(CARLITO.to_vec()).expect("Carlito reads");
-    DocSession::open_room(fonts, 1, state, None).expect("the copy joins the room")
+    fonts
+}
+
+/// A copy of the room's document `state` in an editor, laid out whole.
+fn join(state: &[u8]) -> DocSession {
+    DocSession::open_room(fonts(), 1, state, None).expect("the copy joins the room")
 }
 
 /// The body text of `doc`.
@@ -183,4 +193,123 @@ fn a_remote_keystroke_on_fifty_pages_lays_out_within_its_budget() {
         median <= limit,
         "the median remote update took {median:.3} ms, over the budget of {limit} ms"
     );
+}
+
+/// Runs `command` in `doc`, which takes it.
+fn run(doc: &mut DocSession, command: EditorCommand) {
+    let shown = format!("{command:?}");
+    doc.dispatch(command)
+        .unwrap_or_else(|refusal| panic!("{shown:.80}: {refusal:?}"));
+}
+
+/// Types `text` at the caret of `doc` one character after the other, with Enter for a line feed.
+fn press(doc: &mut DocSession, text: &str) {
+    for character in text.chars() {
+        run(
+            doc,
+            match character {
+                '\n' => EditorCommand::SplitParagraph,
+                character => EditorCommand::InsertText(character.to_string()),
+            },
+        );
+    }
+}
+
+/// Inserts a picture at the caret of `doc` that floats with the text around it.
+fn float_a_picture(doc: &mut DocSession) {
+    let before = doc.source().drawings();
+    run(
+        doc,
+        EditorCommand::InsertImage {
+            bytes: TINY_PNG.to_vec(),
+            filename: None,
+        },
+    );
+    let object = (doc.source().drawings().into_iter())
+        .find(|drawing| !before.contains(drawing))
+        .expect("the picture is in the document");
+    let paragraph = (doc.source().paragraph_around(object)).expect("a paragraph holds it");
+    let inch = Length::from_twips(1440).expect("an inch");
+    let changes = vec![
+        ObjectChange::Size {
+            width: inch,
+            height: inch,
+        },
+        ObjectChange::Wrap {
+            wrap: ObjectWrap::Square,
+            at: Some(ObjectPlace::WithText {
+                paragraph,
+                left: inch,
+                top: Length::ZERO,
+            }),
+        },
+    ];
+    run(doc, EditorCommand::EditObject { object, changes });
+}
+
+/// Types text that AutoFormat As You Type formats, adds a table and two floating pictures, and
+/// suggests a row of the table and the deletion of both pictures.
+fn write_and_suggest(doc: &mut DocSession) {
+    press(
+        doc,
+        "\"Quoted\" text -- with a dash and www.example.com \n1. first\nsecond\n\n- point\n\nend",
+    );
+    float_a_picture(doc);
+    float_a_picture(doc);
+    run(doc, EditorCommand::InsertTable { rows: 2, cols: 2 });
+    run(doc, EditorCommand::SetEditingMode(EditingMode::Suggesting));
+    run(doc, EditorCommand::EditTable(TableEdit::InsertRowBelow));
+    for object in doc.source().drawings() {
+        run(doc, EditorCommand::CopyObject { object, cut: true });
+    }
+}
+
+/// Accepts the deletion of the first deleted picture of `doc`, and leaves the other one.
+fn accept_one_picture(doc: &mut DocSession) {
+    let (range, scope) = (doc.session().tracked_changes().into_iter())
+        .map(|change| (change.shown, change.scope()))
+        .find(|(_, scope)| matches!(scope, ChangeScope::Drawing(_)))
+        .expect("the deleted picture is a change of its own");
+    run(doc, EditorCommand::AcceptChange(range, scope));
+    assert_eq!(doc.source().drawings().len(), 1);
+}
+
+/// Writes the file of `doc` as `name` for the check of Word.
+fn write_for_word(doc: &DocSession, name: &str) {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("word");
+    std::fs::create_dir_all(&folder).expect("the folder of the files for Word");
+    let docx = doc.build_docx_bytes().expect("the file is written");
+    DocSession::open_docx_bytes(fonts(), 1, &docx, None).expect("the file opens again");
+    std::fs::write(folder.join(name), docx).expect("the file is stored");
+}
+
+#[test]
+fn the_edits_of_one_person_and_of_two_in_a_room_write_files_for_word() {
+    let blank = build_sample_docx(&["Title".to_owned(), String::new()]).expect("a document");
+    let mut alone = DocSession::open_docx_bytes(fonts(), 1, &blank, None).expect("it opens");
+    alone.set_revision_author(Some("Ada Lovelace".to_owned()));
+    write_and_suggest(&mut alone);
+    accept_one_picture(&mut alone);
+    write_for_word(&alone, "one-person.docx");
+
+    let state = room_of(&blank);
+    let (mut first, mut second) = (join(&state), join(&state));
+    first.set_revision_author(Some("Ada Lovelace".to_owned()));
+    second.set_revision_author(Some("Grace Hopper".to_owned()));
+    write_and_suggest(&mut first);
+    assert!(hand_over(&mut first, &mut second));
+    accept_one_picture(&mut second);
+    run(
+        &mut second,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    press(&mut second, "Grace -- \"too\" ");
+    assert!(hand_over(&mut second, &mut first));
+    assert_eq!(text(&first), text(&second));
+    assert_eq!(
+        first.source().drawings().len(),
+        second.source().drawings().len()
+    );
+    write_for_word(&first, "two-people-first.docx");
+    write_for_word(&second, "two-people-second.docx");
 }
