@@ -1848,15 +1848,10 @@ impl Layout<'_> {
         in_group: bool,
     ) -> Vec<Item> {
         let mut items = Vec::new();
-        // The parts of a drawing group lie at their offsets from the group's corner. A group
-        // whose box has another size than its extent (a size relative to an area of the page,
-        // `wp14:sizeRelH` or `wp14:sizeRelV`) stretches its parts, their offsets and their
-        // sizes, by the same factor on each axis, as Word does.
+        let stretch = PartStretch::of(drawing, size);
         for &(left, top, ref part) in &drawing.parts {
-            let (left, width) = stretched(left, part.width, size.width, drawing.width);
-            let (top, height) = stretched(top, part.height, size.height, drawing.height);
-            let part_size = Size::new(width, height);
-            items.extend(self.draw_placed((part, part_size), (x + left, y + top), true));
+            let ((left, top), size) = stretch.place((left, top), Size::of(part));
+            items.extend(self.draw_placed((part, size), (x + left, y + top), true));
         }
         if let Some(chart) = drawing.chart.as_ref().and_then(|c| c.columns.as_deref()) {
             items.extend(self.chart_items((drawing, size), chart, (x, y)));
@@ -3953,12 +3948,67 @@ impl Size {
     }
 }
 
-/// The size of a drawing on the page: that of its extent, or for a shape or text box with a
-/// size relative to an area of the page, that size less the drawing's effect extent at both
+/// How the parts of a drawing group or canvas stretch with its box: on each axis, by the length
+/// that the layout gives the box over the length that the file writes. The parts lie at their
+/// offsets from the box's corner, a turned part or a part of a turned group by the corner of its
+/// box before the turn. So the center of each part moves along the axes of the page, and its own
+/// width and height stretch before it turns. Lines, letters and insets keep their sizes.
+#[derive(Clone, Copy, Debug)]
+struct PartStretch {
+    /// The drawn and the written width.
+    across: (Length, Length),
+    /// The drawn and the written height.
+    down: (Length, Length),
+}
+
+impl PartStretch {
+    /// The stretch of the parts of `drawing`, whose box has the size `size`. The parts of a
+    /// SmartArt graphic come from its saved drawing and stay as they are.
+    fn of(drawing: &Floating, size: Size) -> Self {
+        let written = Size::of(drawing);
+        let drawn = if drawing.diagram.is_some() {
+            written
+        } else {
+            size
+        };
+        Self {
+            across: (drawn.width, written.width),
+            down: (drawn.height, written.height),
+        }
+    }
+
+    /// The offset and the size of a part that the file puts at `offset` with the size `size`.
+    fn place(self, offset: (Length, Length), size: Size) -> ((Length, Length), Size) {
+        let across = |length| Self::stretched(length, self.across);
+        let down = |length| Self::stretched(length, self.down);
+        (
+            (across(offset.0), down(offset.1)),
+            Size::new(across(size.width), down(size.height)),
+        )
+    }
+
+    /// The length `length` of a box that is `drawn` long and written `written` long. It stays as
+    /// it is in a box of no length, and where the result is out of range.
+    fn stretched(length: Length, (drawn, written): (Length, Length)) -> Length {
+        if drawn == written || written <= Length::ZERO {
+            return length;
+        }
+        length
+            .checked_mul(drawn.units())
+            .and_then(|product| product.checked_div_round(written.units()))
+            .unwrap_or(length)
+    }
+}
+
+/// The size of a drawing on the page: that of its extent, or for a shape, text box or group with
+/// a size relative to an area of the page, that size less the drawing's effect extent at both
 /// ends, since the relative size is that of the box with the effect extent around the drawing.
-/// A picture keeps the size of its frame. The second value is how far the drawing starts inside
+/// A picture keeps the size of its frame. The share is that of the box on the page: a turn whose
+/// nearest quarter is odd swaps the sides, so the share across gives the height before the turn.
+/// The second value is how far the drawing starts inside
 /// its box across and down: the effect extent at the left and at the top where the size on that
-/// axis is relative, and zero where it is not. The target's `quirks` say what part of its area a
+/// axis is relative, and zero where it is not. Where the turn swaps the sides, the box on the page
+/// keeps its top left corner. The target's `quirks` say what part of its area a
 /// share takes and how that part becomes a size.
 fn sized(
     quirks: &Quirks,
@@ -3980,35 +4030,34 @@ fn sized(
             .checked_mul(decisions::area_share(quirks, share))
             .map(|part| decisions::share_size(quirks, part.div_toward_zero(DRAWING_WHOLE)))
     };
+    let swapped = super::text_path::swaps_sides(drawing.rotation());
+    let (across, down) = if swapped {
+        (&mut size.height, &mut size.width)
+    } else {
+        (&mut size.width, &mut size.height)
+    };
     if let Some(width) = drawing.relative_width.and_then(|w| span(w, horizontal)) {
-        size.width = width - effect.left - effect.right;
+        // A box that fits its text takes its height from the text.
+        if !(swapped && drawing.fits_text) {
+            *across = width - effect.left - effect.right;
+        }
         inset.0 = effect.left;
     }
     if let Some(height) = drawing.relative_height.and_then(|h| span(h, vertical)) {
-        if !drawing.fits_text {
-            size.height = height - effect.top - effect.bottom;
+        if swapped || !drawing.fits_text {
+            *down = height - effect.top - effect.bottom;
         }
         inset.1 = effect.top;
     }
-    (size, inset)
-}
-
-/// The offset `offset` and the length `length` of a part of a drawing group on one axis, in a
-/// group whose box is `drawn` long on that axis where its extent is `extent` long: both
-/// stretched by `drawn / extent`, rounded to the nearest unit. They stay as they are when the
-/// two are the same or the extent is not positive.
-fn stretched(offset: Length, length: Length, drawn: Length, extent: Length) -> (Length, Length) {
-    if drawn == extent || extent.units() <= 0 {
-        return (offset, length);
+    if swapped {
+        // The place is that of the box before the turn, about whose center the box turns.
+        let written = Size::of(drawing);
+        let moved =
+            ((written.width - written.height) - (size.width - size.height)).div_toward_zero(2);
+        inset.0 += moved;
+        inset.1 -= moved;
     }
-    let stretch = |value: Length| {
-        let product = i128::from(value.units()) * i128::from(drawn.units());
-        Length::from_units(f_office_units::saturated(f_office_units::div_round_i128(
-            product,
-            i128::from(extent.units()),
-        )))
-    };
-    (stretch(offset), stretch(length))
+    (size, inset)
 }
 
 /// The paints of the fill and of the line of a shape's `look` in `theme`, as the target paints a

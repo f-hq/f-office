@@ -5192,19 +5192,117 @@ fn stretches_the_parts_of_a_group_to_its_width_relative_to_the_page() {
     );
 }
 
+/// The box of the first painted path or rectangle of `color` on the first page, as its left, top,
+/// right and bottom in points.
+fn painted_box(page: &f_office_paint::Page, color: [u8; 3]) -> [f64; 4] {
+    let points: Vec<_> = (page.items().iter())
+        .find_map(|item| match item {
+            f_office_paint::Item::Rect(r) if [r.color.r, r.color.g, r.color.b] == color => {
+                Some(vec![(r.x, r.y), (r.x + r.width, r.y + r.height)])
+            }
+            f_office_paint::Item::Path(path)
+                if [path.color.r, path.color.g, path.color.b] == color =>
+            {
+                let ends = path.commands.iter().filter_map(|command| match *command {
+                    f_office_paint::PathCommand::MoveTo(pt)
+                    | f_office_paint::PathCommand::LineTo(pt) => Some((pt.x, pt.y)),
+                    _ => None,
+                });
+                Some(ends.collect())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let points: Vec<_> = (points.iter())
+        .map(|(x, y)| (x.points_f64(), y.points_f64()))
+        .collect();
+    let least = |of: fn(&(f64, f64)) -> f64| points.iter().map(of).fold(f64::MAX, f64::min);
+    let most = |of: fn(&(f64, f64)) -> f64| points.iter().map(of).fold(f64::MIN, f64::max);
+    [least(|p| p.0), least(|p| p.1), most(|p| p.0), most(|p| p.1)]
+}
+
+/// A floating drawing of 200 by 100 pt, 72 pt from the page's left edge and 144 pt from its top,
+/// that holds a pale rectangle as large as it and a blue one of 50 by 30 pt at (10, 10), with the
+/// shares `shares` and the attributes `turn` on the group's own transform. A canvas holds the
+/// parts when `canvas`.
+fn stretched_drawing(canvas: bool, turn: &str, shares: &str) -> String {
+    let rect = |(x, y): (i64, i64), (w, h): (i64, i64), color: &str| {
+        let [x, y, w, h] = [x, y, w, h].map(|points| points * 12_700);
+        format!(
+            r#"<wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp>"#
+        )
+    };
+    let parts = rect((0, 0), (200, 100), "DDE7F0") + &rect((10, 10), (50, 30), "2B6CB0");
+    let holder = if canvas {
+        format!("<wpc:wpc>{parts}</wpc:wpc>")
+    } else {
+        format!(
+            r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm{turn}><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/><a:chOff x="0" y="0"/><a:chExt cx="2540000" cy="1270000"/></a:xfrm></wpg:grpSpPr>{parts}</wpg:wgp>"#
+        )
+    };
+    let wpg = crate::ns::WPG;
+    let wpc = crate::ns::WPC;
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:anchor xmlns:wp="{WP}" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:a="{A}" xmlns:wps="{WPS}" xmlns:wpg="{wpg}" xmlns:wpc="{wpc}"><wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1828800</wp:posOffset></wp:positionV><wp:extent cx="2540000" cy="1270000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><a:graphic><a:graphicData>{holder}</a:graphicData></a:graphic>{shares}</wp:anchor></w:drawing></w:r></w:p>"#
+    )
+}
+
+/// The boxes are those that Word for Windows paints on a Letter page with margins of an inch.
 #[test]
-fn stretched_keeps_parts_of_a_group_drawn_at_its_extent() {
-    let (offset, length) = (units(30), units(70));
-    assert_eq!(
-        super::stretched(offset, length, units(100), units(100)),
-        (offset, length)
-    );
-    assert_eq!(
-        super::stretched(offset, length, units(50), units(100)),
-        (units(15), units(35))
-    );
-    assert_eq!(
-        super::stretched(offset, length, units(50), units(0)),
-        (offset, length)
-    );
+fn stretches_the_parts_of_a_drawing_to_its_relative_size() {
+    const BOTH: &str = r#"<wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>60000</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>20000</wp14:pctHeight></wp14:sizeRelV>"#;
+    let boxes = |canvas, turn, shares| {
+        let body = stretched_drawing(canvas, turn, shares);
+        let pass = crate::layout::testing::passes_mode(&body, Some(15));
+        let page = &pass.list.pages()[0];
+        (
+            painted_box(page, [0xDD, 0xE7, 0xF0]),
+            painted_box(page, [0x2B, 0x6C, 0xB0]),
+        )
+    };
+    let near = |found: [f64; 4], word: [f64; 4]| {
+        let far = (found.iter().zip(word)).map(|(a, b)| (a - b).abs());
+        assert!(far.fold(0.0, f64::max) < 0.01, "{found:?} {word:?}");
+    };
+    let quarter = r#" rot="5400000""#;
+    let written = ([72.0, 144.0, 272.0, 244.0], [82.0, 154.0, 132.0, 184.0]);
+    let both = ([72.0, 144.0, 352.8, 302.4], [86.04, 159.84, 156.24, 207.36]);
+    for (canvas, turn, shares, (back, blue)) in [
+        (false, "", "", written),
+        (false, "", BOTH, both),
+        (true, "", BOTH, both),
+        (
+            false,
+            r#" flipH="1""#,
+            BOTH,
+            (both.0, [268.56, 159.84, 338.76, 207.36]),
+        ),
+        // The shares are those of the turned box, and the parts leave their places in it.
+        (
+            false,
+            quarter,
+            "",
+            ([122.0, 94.0, 222.0, 294.0], [182.0, 104.0, 212.0, 154.0]),
+        ),
+        (
+            false,
+            quarter,
+            BOTH,
+            ([122.0, 94.0, 402.8, 252.4], [240.08, -29.12, 324.32, 10.48]),
+        ),
+        // At 30 degrees the shares are those of the box before the turn.
+        (
+            false,
+            r#" rot="1800000""#,
+            BOTH,
+            (
+                [51.21, 84.41, 373.59, 361.99],
+                [108.64, 99.30, 193.19, 175.55],
+            ),
+        ),
+    ] {
+        let found = boxes(canvas, turn, shares);
+        near(found.0, back);
+        near(found.1, blue);
+    }
 }

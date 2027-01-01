@@ -268,6 +268,9 @@ pub struct Floating {
     pub width: Length,
     /// The height of the drawing.
     pub height: Length,
+    /// The clockwise turn of a drawing group about its center, in 60,000ths of a degree, which
+    /// its parts hold already; 0 for a drawing that is no group ([`Self::rotation`]).
+    pub(crate) group_rotation: i64,
     /// The size `(width, height)` of the drawing's `wp:extent` as the file gives it, before
     /// `width` and `height` keep its whole twips, or `None` for a drawing without one, whose
     /// `width` and `height` are its size.
@@ -543,6 +546,7 @@ impl Floating {
             v: Position::default(),
             width: Length::ZERO,
             height: Length::ZERO,
+            group_rotation: 0,
             exact_extent: None,
             insets: Edges::default(),
             inset_edge: InsetEdge::default(),
@@ -586,6 +590,12 @@ impl Floating {
 }
 
 impl Floating {
+    /// The clockwise turn of the drawing about its center, in 60,000ths of a degree: a shape's
+    /// or a group's own.
+    pub(crate) fn rotation(&self) -> i64 {
+        (self.look.as_ref()).map_or(self.group_rotation, ShapeLook::rotation)
+    }
+
     /// The figure that a tagged PDF shows for the drawing: a DrawingML picture's or chart's,
     /// alone and not in a group, with the text that describes the drawing; none for another
     /// drawing.
@@ -1277,11 +1287,13 @@ fn resolve_group_fill(
         return GroupFill {
             props: Some(props),
             frame: group_box,
+            child: (group_box.width(), group_box.height()),
         };
     }
     parent.unwrap_or(GroupFill {
         props: None,
         frame: group_box,
+        child: (group_box.width(), group_box.height()),
     })
 }
 
@@ -1294,6 +1306,7 @@ fn read_group(reader: &mut PartReader, group: NodeId, floating: &mut Floating) {
         reader.drawing_skipped(Drawing::Shape, Reason::OutOfRange);
         return;
     };
+    floating.group_rotation = isometry.rotation;
     let group_box = Edges::sized(floating.width, floating.height);
     let group_fill = resolve_group_fill(reader.doc, group, group_box, None);
     group_parts(reader, group, map, Some(group_fill), &mut floating.parts);
@@ -1799,6 +1812,7 @@ fn read_group_child(
             right: gf.frame.right - left,
             bottom: gf.frame.bottom - top,
         },
+        child: (width, height),
     });
     if kind == Drawing::Shape {
         read_shape_with_isometry(reader, child, map.isometry, child_fill, &mut part);

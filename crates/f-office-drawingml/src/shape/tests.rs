@@ -1660,6 +1660,7 @@ fn inherits_solid_and_absent_group_fill() {
         super::GroupFill {
             props: Some(nodes[0]),
             frame: Edges::sized(pt(200), pt(50)),
+            child: (pt(80), pt(50)),
         },
         &mut warnings,
     );
@@ -1679,6 +1680,7 @@ fn inherits_solid_and_absent_group_fill() {
         super::GroupFill {
             props: None,
             frame: Edges::sized(pt(200), pt(50)),
+            child: (pt(80), pt(50)),
         },
         &mut warnings,
     );
@@ -1710,6 +1712,7 @@ fn inherits_group_box_gradient_from_group_fill() {
                 right: pt(80),
                 bottom: pt(50),
             },
+            child: (pt(80), pt(50)),
         },
         &mut warnings,
     );
@@ -1723,6 +1726,16 @@ fn inherits_group_box_gradient_from_group_fill() {
     };
     assert_eq!(grad.start.x, pt(60));
     assert_eq!(grad.end.x, pt(260));
+
+    // A child drawn twice as wide as written takes the group's box twice as wide too.
+    let wider = Edges::placed(pt(240), pt(100), pt(160), pt(50)).unwrap();
+    let items = look
+        .items_with_theme(&ShapeTheme::default(), wider, None, None, &[])
+        .unwrap();
+    let Some(Item::Gradient(grad)) = items.first() else {
+        panic!("expected vector gradient item, got {items:?}");
+    };
+    assert_eq!((grad.start.x, grad.end.x), (pt(0), pt(400)));
 }
 
 #[test]

@@ -411,6 +411,41 @@ pub struct GroupFill {
     /// The fill-owning group's bounding box expressed relative to the child shape's top-left
     /// corner, used as the coordinate box when inheriting an `a:gradFill`.
     pub frame: Edges<Length>,
+    /// The child's width and height that `frame` goes with. A child drawn in a box of another
+    /// size takes the frame stretched with it.
+    pub child: (Length, Length),
+}
+
+/// The box of the group whose gradient a child takes ([`GroupFill::frame`]), and the child's width
+/// and height that it goes with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GroupFrame {
+    frame: Edges<Length>,
+    child: (Length, Length),
+}
+
+impl GroupFrame {
+    /// The group's box on the page where the child is drawn in `drawn`: on an axis on which the
+    /// child is not as long as written, the box stretches with it.
+    fn around(self, drawn: Edges<Length>) -> Edges<Length> {
+        let stretched = |distance: Length, drawn: Length, written: Length| {
+            if drawn == written || written <= Length::ZERO {
+                return distance;
+            }
+            distance
+                .checked_mul(drawn.units())
+                .and_then(|product| product.checked_div_round(written.units()))
+                .unwrap_or(distance)
+        };
+        let across = |distance| stretched(distance, drawn.width(), self.child.0);
+        let down = |distance| stretched(distance, drawn.height(), self.child.1);
+        Edges {
+            left: drawn.left + across(self.frame.left),
+            top: drawn.top + down(self.frame.top),
+            right: drawn.left + across(self.frame.right),
+            bottom: drawn.top + down(self.frame.bottom),
+        }
+    }
 }
 
 /// The geometry, fill and line of a shape, with its flips and rotation.
@@ -424,8 +459,8 @@ pub struct ShapeLook {
     /// The shape's own drawable gradient fill (`a:gradFill`), if any.
     fill_gradient: Option<ShapeFillGradient>,
     /// When `fill_gradient` was inherited via `a:grpFill`, the owning group's box relative to
-    /// this shape's top-left corner.
-    fill_gradient_frame: Option<Edges<Length>>,
+    /// this shape's top-left corner, with the shape's size that it goes with.
+    fill_gradient_frame: Option<GroupFrame>,
     /// The shape's pattern fill (`a:pattFill`), its own or taken through `a:grpFill`.
     fill_pattern: Option<PatternFill>,
     line: Option<Stroke>,
@@ -1578,13 +1613,8 @@ impl ShapeLook {
     /// Returns `(grad_frame, shown, exact_quarters)` for evaluating this shape's gradient fill:
     /// uses the fill-owning group's page box when the gradient was inherited via `a:grpFill`.
     fn gradient_box(&self, frame: Edges<Length>) -> (Edges<Length>, Edges<Length>, Option<i64>) {
-        if let Some(rel) = self.fill_gradient_frame {
-            let group_box = Edges {
-                left: frame.left + rel.left,
-                top: frame.top + rel.top,
-                right: frame.left + rel.right,
-                bottom: frame.top + rel.bottom,
-            };
+        if let Some(group) = self.fill_gradient_frame {
+            let group_box = group.around(frame);
             return (group_box, group_box, Some(0));
         }
         let exact_quarters = quarter_turns(self.rotation);
@@ -2867,7 +2897,7 @@ fn other_fill(doc: &Document, node: NodeId) -> Option<(&'static str, Option<Feat
 struct ReadFill {
     color: Option<DrawColor>,
     gradient: Option<ShapeFillGradient>,
-    gradient_frame: Option<Edges<Length>>,
+    gradient_frame: Option<GroupFrame>,
     style: Option<StyleReference>,
     pattern: Option<PatternFill>,
 }
@@ -2878,7 +2908,7 @@ fn explicit_fill(
     doc: &Document,
     props: NodeId,
     area: bool,
-    gradient_frame: Option<Edges<Length>>,
+    gradient_frame: Option<GroupFrame>,
     warnings: &mut Warnings<Warning>,
 ) -> Option<ReadFill> {
     if doc.child(props, A, "noFill").is_some() {
@@ -2933,7 +2963,7 @@ fn read_grad_fill(
     doc: &Document,
     grad_node: NodeId,
     area: bool,
-    gradient_frame: Option<Edges<Length>>,
+    gradient_frame: Option<GroupFrame>,
     warnings: &mut Warnings<Warning>,
 ) -> ReadFill {
     if area {
@@ -3007,7 +3037,11 @@ fn resolve_group_fill_element(
     let Some(group_props) = group_fill.props else {
         return ReadFill::default();
     };
-    explicit_fill(doc, group_props, area, Some(group_fill.frame), warnings).unwrap_or_default()
+    let frame = GroupFrame {
+        frame: group_fill.frame,
+        child: group_fill.child,
+    };
+    explicit_fill(doc, group_props, area, Some(frame), warnings).unwrap_or_default()
 }
 
 /// The element that holds the color of a solid fill directly inside `node`, or of the first
