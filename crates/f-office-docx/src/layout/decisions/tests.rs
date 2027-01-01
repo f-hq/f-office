@@ -451,19 +451,63 @@ fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
     let axis = size.checked_mul(92).unwrap().div_toward_zero(256);
     // Half the drawn size, 44 dots, less the axis at the drawn size, 31.625 dots rounded to 32.
     assert_eq!(
-        upright_across(&drawn, &device, (size, axis, None)),
+        upright_across(&drawn, &device, (size, axis, None), Length::ZERO),
         device.dots(12)
     );
-    // The middle of the frame of Yu Mincho's ideographs, 1557/4096 of the size, is 33.45 dots.
-    let middle = size.checked_mul(1557).unwrap().div_toward_zero(4096);
+    // Synthetic bold widens the em box by floor(upm/50) design units, adding floor(upm/50)/2
+    // (2/256 for 256-UPM faces, 10/1024 for 1024-UPM, 20/2048 for 2048-UPM) to half the em box:
+    // at 10.5 pt (drawn 88 dots), R(88 * 130 / 256) = 45 dots, less 32 = 13 dots; at 36 pt
+    // (drawn 300 dots), 256-UPM gives R(300 * 130 / 256) - 108 = 44 (+2), while 2048-UPM
+    // (BIZ UDMincho, axis 778/2048) gives R(300 * 1044 / 2048) - 114 = 39 (+3).
+    let bold_half_256 = size.checked_mul(2).unwrap().div_round(256);
     assert_eq!(
-        upright_across(&drawn, &device, (size, axis, Some(middle))),
+        upright_across(&drawn, &device, (size, axis, None), bold_half_256),
+        device.dots(13)
+    );
+    let large = Length::from_half_points(72).unwrap();
+    let large_axis_256 = large.checked_mul(92).unwrap().div_round(256);
+    let large_bold_256 = large.checked_mul(2).unwrap().div_round(256);
+    assert_eq!(
+        upright_across(
+            &drawn,
+            &device,
+            (large, large_axis_256, None),
+            large_bold_256
+        ),
+        device.dots(44)
+    );
+    let large_axis_2048 = large.checked_mul(778).unwrap().div_round(2048);
+    let large_bold_2048 = large.checked_mul(20).unwrap().div_round(2048);
+    assert_eq!(
+        upright_across(
+            &drawn,
+            &device,
+            (large, large_axis_2048, None),
+            large_bold_2048
+        ),
+        device.dots(39)
+    );
+    // The middle of the frame of Yu Gothic / Yu Mincho's ideographs, (-143 + 1700) / 2 = 778
+    // integer design units of 2,048: at 9 pt (75 dots), R(75/2) - R(75 * 778 / 2048) = 38 - 28 = 10.
+    let nine = Length::from_half_points(18).unwrap();
+    let yg_middle = nine.checked_mul(778).unwrap().div_round(2048);
+    assert_eq!(
+        upright_across(&drawn, &device, (nine, axis, Some(yg_middle)), Length::ZERO),
+        device.dots(10)
+    );
+    let middle = size.checked_mul(778).unwrap().div_round(2048);
+    assert_eq!(
+        upright_across(&drawn, &device, (size, axis, Some(middle)), Length::ZERO),
         device.dots(11)
     );
     // The exact distance is 36/256 of the size, about 12.3 dots.
     assert_eq!(
-        upright_across(&exact, &device, (size, axis, Some(middle))),
+        upright_across(&exact, &device, (size, axis, Some(middle)), Length::ZERO),
         size.div_toward_zero(2) - axis
+    );
+    assert_eq!(
+        upright_across(&exact, &device, (size, axis, Some(middle)), bold_half_256),
+        size.div_toward_zero(2) + bold_half_256 - axis
     );
 }
 

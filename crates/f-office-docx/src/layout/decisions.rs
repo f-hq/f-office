@@ -5068,21 +5068,27 @@ pub(in crate::layout) fn page_dots_turn<T>(quirks: &Quirks, turn: T) -> Option<T
 
 /// How far across its line an East Asian glyph of a run of `size` that a turned frame stands
 /// upright lies from the baseline toward the descent, where the line's axis lies `axis` above
-/// the baseline: half the size less the axis, at that exact distance, or in whole dots of the
-/// drawn size (`UprightAcross::DrawnDots`), where the middle `middle` of the frame of the face's
-/// ideographs ([`crate::Fonts::ideograph_frame`]) takes the axis's place.
+/// the baseline and a synthetic bold face adds `bold_half` to half the em box: half the size plus
+/// `bold_half` less the axis, at that exact distance, or in whole dots of the drawn size
+/// (`UprightAcross::DrawnDots`), where the middle `middle` of the frame of the face's ideographs
+/// ([`crate::Fonts::ideograph_frame`]) takes the axis's place.
 pub(in crate::layout) fn upright_across(
     quirks: &Quirks,
     device: &Device,
     (size, axis, middle): (Length, Length, Option<Length>),
+    bold_half: Length,
 ) -> Length {
     match quirks.upright_across {
-        UprightAcross::Exact => size.div_toward_zero(2) - axis,
+        UprightAcross::Exact => size.div_toward_zero(2) + bold_half - axis,
         // quirk: UprightAcross::DrawnDots (src/quirks.rs)
         UprightAcross::DrawnDots => {
-            let drawn = device.snap(size);
+            let half = if bold_half > Length::ZERO {
+                drawn_axis(device, (size, size.div_toward_zero(2) + bold_half))
+            } else {
+                device.snap(size).div_toward_zero(2)
+            };
             let axis = drawn_axis(device, (size, middle.unwrap_or(axis)));
-            device.snap(drawn.div_toward_zero(2)) - device.snap(axis)
+            device.snap(half) - device.snap(axis)
         }
     }
 }

@@ -3306,19 +3306,25 @@ impl Layout<'_> {
         (axis, turn, kind): (Length, Turn, TurnedGlyphs),
         places: &[Length],
     ) -> Vec<Item> {
-        let bold_shift = if face.standing.synthetic_bold.strokes() {
+        let bold_shift = if face.standing.synthetic_bold.widens() {
             self.shaper.upright_bold_shift(face.size)
+        } else {
+            Length::ZERO
+        };
+        let bold_half = if bold_shift > Length::ZERO {
+            let em = i64::from(face.metrics.units_per_em.max(1));
+            face.scale((em / crate::params::SYNTHETIC_BOLD_PARTS) / 2)
         } else {
             Length::ZERO
         };
         let fonts = self.shaper.fonts();
         let quirks = &self.context.quirks;
         let device = &self.device;
-        let middle = fonts.ideograph_frame(face.font).map(|(bottom, top)| {
-            face.scale(i64::from(bottom) + i64::from(top))
-                .div_toward_zero(2)
-        });
-        let across = decisions::upright_across(quirks, device, (glyphs.size, axis, middle));
+        let middle = fonts
+            .ideograph_frame(face.font)
+            .map(|(bottom, top)| face.scale(i64::midpoint(i64::from(bottom), i64::from(top))));
+        let across =
+            decisions::upright_across(quirks, device, (face.size, axis, middle), bold_half);
         let shift = kind.shift();
         upright_east_asian(glyphs, across, turn, |glyph, index| {
             let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
@@ -3893,8 +3899,12 @@ impl Layout<'_> {
     ) -> (u32, Option<Length>, Length, Option<Turn>, Length) {
         use crate::text::EmphasisStyle;
         let upright = CharacterClass::EastAsianFont.contains(em.ch);
-        let across =
-            decisions::upright_across(&self.context.quirks, &self.device, (em.size, axis, None));
+        let across = decisions::upright_across(
+            &self.context.quirks,
+            &self.device,
+            (em.size, axis, None),
+            Length::ZERO,
+        );
         let ((hx_num, hx_den), _) = em.style.offsets();
         let horiz_off_x = self
             .device
@@ -3963,8 +3973,7 @@ fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
 /// The axis of `face` where a line stands its East Asian glyphs upright: half its win ascent less
 /// its win descent above the baseline, whatever other faces the line holds.
 fn upright_axis(face: &Face) -> Length {
-    let descent = face.scale(i64::from(face.metrics.descent));
-    (face.win_top() - descent).div_toward_zero(2)
+    face.scale((i64::from(face.metrics.script_top) - i64::from(face.metrics.descent)) / 2)
 }
 
 /// The runs that draw `run` in a turned frame whose lines run down the page, turned onto it by
