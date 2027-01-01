@@ -26,10 +26,10 @@ use super::bars::{combo_legend_slots, legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
-    Across, BarDirection, BarPaint, LabelLines, ValueAxis, bar_paint_item, clamp_span,
-    commands_bounds, inverted, layout_edges, legend_entry_props, line_commands, line_width,
-    marker_items, marker_size, path, pattern_item, push_box_border, push_box_fill,
-    push_rect_outline, rect_commands, resolve_layout_box,
+    Across, BarDirection, BarPaint, LabelLines, ValueAxis, bar_paint_item, clamp_span, inverted,
+    layout_edges, legend_entry_props, line_commands, line_width, marker_items, marker_size, path,
+    pattern_item, push_box_border, push_box_fill, push_rect_outline, rect_commands,
+    resolve_layout_box,
 };
 use crate::chart::inversions::Inversion;
 use crate::chart::{
@@ -1094,7 +1094,7 @@ impl Layout<'_> {
         let Some(commands) = self.line_key_commands(look, area, center).ok()? else {
             return Some(Vec::new());
         };
-        let Some(bounds) = commands_bounds(&commands) else {
+        let Some(bounds) = f_office_paint::path_bounds(&commands) else {
             return Some(Vec::new());
         };
         let corners = (

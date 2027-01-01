@@ -2363,37 +2363,18 @@ fn moved(command: PathCommand, offset: ShadowOffset) -> PathCommand {
     }
 }
 
-/// The points of a command, its control points with its end.
-fn points(command: &PathCommand) -> Vec<Point> {
-    match *command {
-        PathCommand::MoveTo(point) | PathCommand::LineTo(point) => vec![point],
-        PathCommand::QuadTo(control, point) => vec![control, point],
-        PathCommand::CubicTo(first, second, point) => vec![first, second, point],
-        PathCommand::Close => Vec::new(),
-    }
-}
-
 /// The bounds of the points of `outlines`, their control points among them, or `None` when
 /// they have none.
 fn bounds(outlines: &[Filled]) -> Option<Edges<Length>> {
-    let mut all = outlines
+    outlines
         .iter()
-        .flat_map(|(commands, _)| commands.iter().flat_map(points));
-    let first = all.next()?;
-    Some(all.fold(
-        Edges {
-            left: first.x,
-            top: first.y,
-            right: first.x,
-            bottom: first.y,
-        },
-        |edges, point| Edges {
-            left: edges.left.min(point.x),
-            top: edges.top.min(point.y),
-            right: edges.right.max(point.x),
-            bottom: edges.bottom.max(point.y),
-        },
-    ))
+        .filter_map(|(commands, _)| f_office_paint::path_bounds(commands))
+        .reduce(|acc, next| Edges {
+            left: acc.left.min(next.left),
+            top: acc.top.min(next.top),
+            right: acc.right.max(next.right),
+            bottom: acc.bottom.max(next.bottom),
+        })
 }
 
 /// The bounds of `commands`, taking the turning points of quadratic curves rather than their

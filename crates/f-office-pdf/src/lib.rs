@@ -616,50 +616,26 @@ pub(crate) fn clip_anchor(
     height: Length,
     commands: &[paint::PathCommand],
 ) -> Anchor {
-    let Some((low, high)) = path_bounds(commands) else {
+    let Some(bounds) = paint::path_bounds(commands) else {
         return Anchor::at(height, Length::ZERO, Length::ZERO);
     };
-    let (low_x, high_x) = if (high.x - low.x).units() < 2 * Anchor::REACH {
-        (low.x, high.x)
+    let (low_x, high_x) = if (bounds.right - bounds.left).units() < 2 * Anchor::REACH {
+        (bounds.left, bounds.right)
     } else {
         (
-            low.x.clamp(Length::ZERO, width),
-            high.x.clamp(Length::ZERO, width),
+            bounds.left.clamp(Length::ZERO, width),
+            bounds.right.clamp(Length::ZERO, width),
         )
     };
-    let (low_y, high_y) = if (high.y - low.y).units() < 2 * Anchor::REACH {
-        (low.y, high.y)
+    let (low_y, high_y) = if (bounds.bottom - bounds.top).units() < 2 * Anchor::REACH {
+        (bounds.top, bounds.bottom)
     } else {
         (
-            low.y.clamp(Length::ZERO, height),
-            high.y.clamp(Length::ZERO, height),
+            bounds.top.clamp(Length::ZERO, height),
+            bounds.bottom.clamp(Length::ZERO, height),
         )
     };
     Anchor::middle(height, (low_x, low_y), (high_x, high_y))
-}
-
-pub(crate) fn path_bounds(commands: &[paint::PathCommand]) -> Option<(paint::Point, paint::Point)> {
-    use paint::PathCommand::{Close, CubicTo, LineTo, MoveTo, QuadTo};
-    let points = commands.iter().flat_map(|command| match *command {
-        MoveTo(p) | LineTo(p) => vec![p],
-        QuadTo(c, p) => vec![c, p],
-        CubicTo(c0, c1, p) => vec![c0, c1, p],
-        Close => Vec::new(),
-    });
-    points.fold(None, |bounds: Option<(paint::Point, paint::Point)>, p| {
-        Some(bounds.map_or((p, p), |(low, high)| {
-            (
-                paint::Point {
-                    x: low.x.min(p.x),
-                    y: low.y.min(p.y),
-                },
-                paint::Point {
-                    x: high.x.max(p.x),
-                    y: high.y.max(p.y),
-                },
-            )
-        }))
-    })
 }
 
 pub(crate) fn points(length: Length) -> f32 {

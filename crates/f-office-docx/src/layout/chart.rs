@@ -1420,43 +1420,6 @@ pub(super) fn gradient_stroke_item(
         .flatten()
 }
 
-/// Tight axis-aligned bounding box of all control/end points in `commands`, or `None` when empty.
-pub(super) fn commands_bounds(commands: &[PathCommand]) -> Option<Edges<Length>> {
-    let mut bounds: Option<Edges<Length>> = None;
-    let mut include = |pt: Point| {
-        bounds = Some(match bounds {
-            Some(b) => Edges {
-                left: b.left.min(pt.x),
-                top: b.top.min(pt.y),
-                right: b.right.max(pt.x),
-                bottom: b.bottom.max(pt.y),
-            },
-            None => Edges {
-                left: pt.x,
-                top: pt.y,
-                right: pt.x,
-                bottom: pt.y,
-            },
-        });
-    };
-    for cmd in commands {
-        match *cmd {
-            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => include(p),
-            PathCommand::QuadTo(p1, p2) => {
-                include(p1);
-                include(p2);
-            }
-            PathCommand::CubicTo(p1, p2, p3) => {
-                include(p1);
-                include(p2);
-                include(p3);
-            }
-            PathCommand::Close => {}
-        }
-    }
-    bounds
-}
-
 /// Appends the centered perimeter stroke of `look` around `rect` when `look` carries a line, as
 /// the target paints it (`quirks`, [`decisions::translucent_paint`]).
 pub(super) fn push_box_border(
@@ -2241,7 +2204,7 @@ fn gradient_line_runs_items(
             commands.extend(line_commands(&shaped, width, look)?);
         }
     }
-    let Some(bounds) = commands_bounds(&commands) else {
+    let Some(bounds) = f_office_paint::path_bounds(&commands) else {
         return Some(Vec::new());
     };
     let corners = (

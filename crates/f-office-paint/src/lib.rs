@@ -485,20 +485,7 @@ impl GroupClip {
     /// points. For the clip of a rectangle ([`Self::rect`]) it is the rectangle.
     #[must_use]
     pub fn bounds(&self) -> Option<Edges<Length>> {
-        let mut points = self.commands.iter().flat_map(PathCommand::points);
-        let first = points.next()?;
-        let start = Edges {
-            left: first.x,
-            top: first.y,
-            right: first.x,
-            bottom: first.y,
-        };
-        Some(points.fold(start, |edges, point| Edges {
-            left: edges.left.min(point.x),
-            top: edges.top.min(point.y),
-            right: edges.right.max(point.x),
-            bottom: edges.bottom.max(point.y),
-        }))
+        path_bounds(&self.commands)
     }
 
     /// The rectangle of the clip, as its top left and bottom right corners, when its outline is
@@ -1121,28 +1108,163 @@ pub const fn fill_shows(across: Length, down: Length) -> bool {
     across.units().abs() > THINNEST_FILL.units() && down.units().abs() > THINNEST_FILL.units()
 }
 
+/// The box around the points of `commands`, with the control points of its curves, or `None`
+/// when `commands` has no points.
+#[must_use]
+pub fn path_bounds(commands: &[PathCommand]) -> Option<Edges<Length>> {
+    let mut points = commands.iter().flat_map(PathCommand::points);
+    let first = points.next()?;
+    let start = Edges {
+        left: first.x,
+        top: first.y,
+        right: first.x,
+        bottom: first.y,
+    };
+    Some(points.fold(start, |edges, point| Edges {
+        left: edges.left.min(point.x),
+        top: edges.top.min(point.y),
+        right: edges.right.max(point.x),
+        bottom: edges.bottom.max(point.y),
+    }))
+}
+
+/// The box around the painted geometry of `items`, or `None` when none has bounds.
+///
+/// Paths, gradients, and tilings use [`path_bounds`] (including curve control points). Turned
+/// images use the bounds of their four transformed corners, and images and groups with clips are
+/// intersected with their clip bounds (yielding `None` when disjoint).
+#[must_use]
+pub fn items_bounds(items: &[Item]) -> Option<Edges<Length>> {
+    items.iter().filter_map(item_bounds).reduce(|a, b| Edges {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    })
+}
+
+fn intersect_edges(a: Edges<Length>, b: Edges<Length>) -> Option<Edges<Length>> {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    let right = a.right.min(b.right);
+    let bottom = a.bottom.min(b.bottom);
+    (left < right && top < bottom).then_some(Edges {
+        left,
+        top,
+        right,
+        bottom,
+    })
+}
+
+fn item_bounds(item: &Item) -> Option<Edges<Length>> {
+    match item {
+        Item::Rect(rect) => Edges::placed(rect.x, rect.y, rect.width, rect.height),
+        Item::Path(path) => path_bounds(&path.commands),
+        Item::Gradient(gradient) => path_bounds(&gradient.commands),
+        Item::Tiling(tiling) => path_bounds(&tiling.commands),
+        Item::Image(image) => image_bounds(image),
+        Item::Glyphs(run) => glyphs_bounds(run),
+        Item::Group(group) => {
+            let content = items_bounds(&group.items)?;
+            match &group.clip {
+                Some(clip) => intersect_edges(content, clip.bounds()?),
+                None => Some(content),
+            }
+        }
+    }
+}
+
+fn image_bounds(image: &ImageItem) -> Option<Edges<Length>> {
+    if let Some(turn) = image.turn {
+        let rect = turned_image_bounds(image, turn)?;
+        return if let Some(clip) = image.clip {
+            intersect_edges(
+                rect,
+                Edges::placed(clip.x, clip.y, clip.width, clip.height)?,
+            )
+        } else {
+            Some(rect)
+        };
+    }
+    let shown = if image.clip.is_some() {
+        image.shown()?
+    } else {
+        Clip {
+            x: image.x,
+            y: image.y,
+            width: image.width,
+            height: image.height,
+        }
+    };
+    Edges::placed(shown.x, shown.y, shown.width, shown.height)
+}
+
+fn turned_image_bounds(image: &ImageItem, turn: Turn) -> Option<Edges<Length>> {
+    let w = i128::from(image.width.units());
+    let h = i128::from(image.height.units());
+    let cx2 = i128::from(image.x.units()) * 2 + w;
+    let cy2 = i128::from(image.y.units()) * 2 + h;
+    let turn_scale = i128::from(Turn::SCALE);
+    let scale = turn_scale * 2;
+    let (xx, yx, xy, yy) = (
+        i128::from(turn.xx),
+        i128::from(turn.yx),
+        i128::from(turn.xy),
+        i128::from(turn.yy),
+    );
+    let corners = [(-1_i128, -1), (1, -1), (1, 1), (-1, 1)];
+    let mut edges: Option<Edges<Length>> = None;
+    for (sx, sy) in corners {
+        let dx = sx * w;
+        let dy = sy * h;
+        let px = Length::from_units(
+            i64::try_from(div_round_i128(cx2 * turn_scale + xx * dx + xy * dy, scale)).ok()?,
+        );
+        let py = Length::from_units(
+            i64::try_from(div_round_i128(cy2 * turn_scale + yx * dx + yy * dy, scale)).ok()?,
+        );
+        edges = Some(match edges {
+            None => Edges {
+                left: px,
+                top: py,
+                right: px,
+                bottom: py,
+            },
+            Some(acc) => Edges {
+                left: acc.left.min(px),
+                top: acc.top.min(py),
+                right: acc.right.max(px),
+                bottom: acc.bottom.max(py),
+            },
+        });
+    }
+    edges
+}
+
+fn glyphs_bounds(run: &GlyphRun) -> Option<Edges<Length>> {
+    let pad = run.size;
+    run.glyphs
+        .iter()
+        .map(|glyph| Edges {
+            left: glyph.x - pad,
+            top: glyph.y - pad,
+            right: glyph.x + pad + pad,
+            bottom: glyph.y + pad,
+        })
+        .reduce(|a, b| Edges {
+            left: a.left.min(b.left),
+            top: a.top.min(b.top),
+            right: a.right.max(b.right),
+            bottom: a.bottom.max(b.bottom),
+        })
+}
+
 /// Whether the filled path `commands` paints: whether the box of the points that
 /// [`fill_commands`] gives, with the control points of its curves, passes [`fill_shows`].
 #[must_use]
 pub fn path_shows(commands: &[PathCommand]) -> bool {
-    let drawn = fill_commands(commands);
-    let mut points = drawn.iter().flat_map(PathCommand::points);
-    let Some(first) = points.next() else {
-        return false;
-    };
-    let (low, high) = points.fold((first, first), |(low, high), p| {
-        (
-            Point {
-                x: low.x.min(p.x),
-                y: low.y.min(p.y),
-            },
-            Point {
-                x: high.x.max(p.x),
-                y: high.y.max(p.y),
-            },
-        )
-    });
-    fill_shows(high.x - low.x, high.y - low.y)
+    path_bounds(&fill_commands(commands))
+        .is_some_and(|edges| fill_shows(edges.width(), edges.height()))
 }
 
 /// The commands that every output draws for the filled path `commands`, so that a PDF file
@@ -5829,5 +5951,204 @@ mod tests {
         assert_eq!(moved.commands[0], PathCommand::MoveTo(at(101, 2)));
         assert_eq!((moved.start, moved.end), (at(100, 0), at(110, 0)));
         assert_eq!(item.first_place(), Some(at(101, 2)));
+    }
+
+    #[test]
+    fn computes_path_bounds_with_curve_control_points() {
+        use super::{PathCommand, Point, path_bounds};
+        let len = Length::from_units;
+        let at = |x, y| Point {
+            x: len(x),
+            y: len(y),
+        };
+        assert_eq!(path_bounds(&[]), None);
+        assert_eq!(path_bounds(&[PathCommand::Close]), None);
+
+        let commands = [
+            PathCommand::MoveTo(at(10, 20)),
+            PathCommand::LineTo(at(30, 15)),
+            PathCommand::QuadTo(at(-5, 40), at(25, 25)),
+            PathCommand::CubicTo(at(50, -10), at(15, 60), at(20, 30)),
+            PathCommand::Close,
+        ];
+        assert_eq!(
+            path_bounds(&commands),
+            Some(super::Edges {
+                left: len(-5),
+                top: len(-10),
+                right: len(50),
+                bottom: len(60),
+            })
+        );
+    }
+
+    #[test]
+    fn computes_bounds_for_upright_cropped_and_turned_images() {
+        use super::{Clip, Image, ImageItem, Item, Turn, items_bounds};
+        let len = Length::from_units;
+        let base_image = |clip, turn| ImageItem {
+            x: len(100),
+            y: len(50),
+            width: len(200),
+            height: len(100),
+            clip,
+            turn,
+            image: Image::new(Vec::new()),
+        };
+
+        // Upright uncropped.
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(None, None))]),
+            Some(super::Edges {
+                left: len(100),
+                top: len(50),
+                right: len(300),
+                bottom: len(150),
+            })
+        );
+
+        // Upright cropped.
+        let crop = Clip {
+            x: len(120),
+            y: len(80),
+            width: len(250),
+            height: len(40),
+        };
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(Some(crop), None))]),
+            Some(super::Edges {
+                left: len(120),
+                top: len(80),
+                right: len(300),
+                bottom: len(120),
+            })
+        );
+
+        // Upright clip disjoint from image yields None.
+        let outside = Clip {
+            x: len(400),
+            y: len(400),
+            width: len(10),
+            height: len(10),
+        };
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(Some(outside), None))]),
+            None
+        );
+
+        // Quarter turn swaps width and height around the center (200, 100).
+        let quarter = Turn {
+            xx: 0,
+            yx: Turn::SCALE,
+            xy: -Turn::SCALE,
+            yy: 0,
+        };
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(None, Some(quarter)))]),
+            Some(super::Edges {
+                left: len(150),
+                top: len(0),
+                right: len(250),
+                bottom: len(200),
+            })
+        );
+
+        // Quarter turn intersected with clip.
+        let clip_turned = Clip {
+            x: len(100),
+            y: len(20),
+            width: len(100),
+            height: len(100),
+        };
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(Some(clip_turned), Some(quarter)))]),
+            Some(super::Edges {
+                left: len(150),
+                top: len(20),
+                right: len(200),
+                bottom: len(120),
+            })
+        );
+
+        // Shear transform computes exact transformed corners.
+        let shear = Turn {
+            xx: Turn::SCALE,
+            yx: 0,
+            xy: Turn::SCALE / 2,
+            yy: Turn::SCALE,
+        };
+        assert_eq!(
+            items_bounds(&[Item::Image(base_image(None, Some(shear)))]),
+            Some(super::Edges {
+                left: len(75),
+                top: len(50),
+                right: len(325),
+                bottom: len(150),
+            })
+        );
+    }
+
+    #[test]
+    fn intersects_group_bounds_with_group_clip() {
+        use super::{Group, GroupClip, GroupPlaces, Item, Opacity, Rect, items_bounds};
+        let len = Length::from_units;
+        let rect = |x, y, w, h| {
+            Item::Rect(Rect {
+                x: len(x),
+                y: len(y),
+                width: len(w),
+                height: len(h),
+                color: Rgb::BLACK,
+            })
+        };
+        let group = |items, clip| {
+            Item::Group(Group {
+                items,
+                clip,
+                places: GroupPlaces::Page,
+                opacity: Opacity::FULL,
+                mask: None,
+            })
+        };
+
+        // Unclipped group returns content bounds.
+        assert_eq!(
+            items_bounds(&[group(vec![rect(10, 20, 100, 50)], None)]),
+            Some(super::Edges {
+                left: len(10),
+                top: len(20),
+                right: len(110),
+                bottom: len(70),
+            })
+        );
+
+        // Intersecting clip trims the overhanging child bounds.
+        let clip = GroupClip::rect(len(30), len(0), len(50), len(40));
+        assert_eq!(
+            items_bounds(&[group(vec![rect(10, 20, 100, 50)], Some(clip))]),
+            Some(super::Edges {
+                left: len(30),
+                top: len(20),
+                right: len(80),
+                bottom: len(40),
+            })
+        );
+
+        // Disjoint clip yields None.
+        let disjoint = GroupClip::rect(len(200), len(200), len(50), len(50));
+        assert_eq!(
+            items_bounds(&[group(vec![rect(10, 20, 100, 50)], Some(disjoint))]),
+            None
+        );
+
+        // Empty clip yields None.
+        let empty = GroupClip {
+            commands: Vec::new(),
+            fill_rule: super::FillRule::NonZero,
+        };
+        assert_eq!(
+            items_bounds(&[group(vec![rect(10, 20, 100, 50)], Some(empty))]),
+            None
+        );
     }
 }

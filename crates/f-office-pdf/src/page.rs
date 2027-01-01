@@ -559,10 +559,15 @@ fn fill_rect(ctx: &mut PageCtx, rect: &PaintRect) {
 }
 
 fn path_fill_anchor(ctx: &mut PageCtx, commands: &[paint::PathCommand]) -> FillAnchor {
-    let bounds = crate::path_bounds(commands);
-    if let Some((low, high)) = bounds {
-        ctx.bounds
-            .include_dl_rect(ctx.height, low.x, low.y, high.x - low.x, high.y - low.y);
+    let bounds = paint::path_bounds(commands);
+    if let Some(b) = bounds {
+        ctx.bounds.include_dl_rect(
+            ctx.height,
+            b.left,
+            b.top,
+            b.right - b.left,
+            b.bottom - b.top,
+        );
     }
     bounds.map_or(
         FillAnchor::middle(
@@ -570,7 +575,7 @@ fn path_fill_anchor(ctx: &mut PageCtx, commands: &[paint::PathCommand]) -> FillA
             (Length::ZERO, Length::ZERO),
             (Length::ZERO, Length::ZERO),
         ),
-        |(low, high)| FillAnchor::middle(ctx.height, (low.x, low.y), (high.x, high.y)),
+        |b| FillAnchor::middle(ctx.height, (b.left, b.top), (b.right, b.bottom)),
     )
 }
 
