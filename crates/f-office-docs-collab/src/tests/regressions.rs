@@ -494,3 +494,79 @@ fn a_shared_position_at_the_end_of_the_text_names_the_end_of_the_last_paragraph(
     let end = client.source().text(last).unwrap().text().len();
     assert_eq!((found.paragraph, found.offset), (last, end));
 }
+
+/// A file of one paragraph, "first paragraph", with Bo's comment on "st" and Ada's reply,
+/// whose references stand in Ada's tracked deletion of " paragra".
+fn commented_in_a_deletion() -> Vec<u8> {
+    let docx = document(&["first paragraph"], None);
+    let mut source = open_source(&docx).unwrap();
+    let paragraph = body_paragraphs(&source)[0];
+    let on = |source: &SourceDocument, from, to| {
+        EditRange::new(
+            position_on(source, paragraph, from, Affinity::After),
+            position_on(source, paragraph, to, Affinity::Before),
+        )
+    };
+    source.set_revision_author(Some("Bo".to_owned()));
+    let comment = Edit::AddComment {
+        range: on(&source, 2, 4),
+        text: "Why?".to_owned(),
+        date: None,
+    };
+    source.apply(&[comment], None, HistoryMode::New).unwrap();
+    source.set_revision_author(Some("Ada".to_owned()));
+    let reply = Edit::ReplyToComment {
+        comment: source.comment_threads()[0].comment.id.clone(),
+        text: "Because".to_owned(),
+        date: None,
+    };
+    source.apply(&[reply], None, HistoryMode::New).unwrap();
+    source.set_own_tracking(true);
+    let deleted = on(&source, 4, 12);
+    replace(&mut source, deleted, "");
+    let written = source.write_package(&docx, &Limits::default()).unwrap();
+    let xml = String::from_utf8(source.main().to_bytes()).unwrap();
+    let references = concat!(
+        r#"<w:r><w:commentReference w:id="0"/></w:r>"#,
+        r#"<w:r><w:commentReference w:id="1"/></w:r>"#,
+    );
+    let at = xml.find(references).unwrap();
+    let rest = xml[at + references.len()..].to_owned();
+    let open = rest.find("<w:del ").unwrap();
+    let opened = open + rest[open..].find('>').unwrap() + 1;
+    let moved = format!(
+        "{}{}{references}{}",
+        &xml[..at],
+        &rest[..opened],
+        &rest[opened..]
+    );
+    let mut operation = f_office::edit::Operation::new(f_office::edit::Verb::Replace);
+    operation.part = Some("word/document.xml".to_owned());
+    operation.payload = Some(f_office::edit::Payload::Value(moved));
+    let options = f_office::edit::EditOptions::default();
+    let target = f_office::Target::default();
+    f_office::edit::apply(&written, &[], &[operation], target, &options)
+        .unwrap()
+        .value
+        .docx
+}
+
+#[test]
+fn an_accepted_deletion_takes_away_the_comment_whose_reference_it_holds_in_every_copy() {
+    let mut room = Room::new(&commented_in_a_deletion(), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Bo", Some(BO));
+    assert_eq!(room.clients[1].source().comment_threads().len(), 1);
+    let accept = Edit::AcceptRevisions {
+        range: range(&room.clients[0], (0, 4), (0, 12)),
+        scope: None,
+    };
+    edit(room.client(0), accept);
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        assert!(client.source().comment_threads().is_empty());
+        let file = open_source(&client.doc().export_docx().unwrap()).unwrap();
+        assert_eq!(dump(&file), dump(client.source()));
+    }
+}

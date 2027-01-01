@@ -824,9 +824,12 @@ impl Check<'_> {
             own.map(|(key, value)| (key.clone(), value.clone()))
                 .collect()
         };
+        // A commenter changes no graphic's deletion, but takes their own back: an editor's
+        // graphic that went into the commenter's suggested deletion at the same time holds it.
+        let takes_back = new.get(DELETED).is_none() && self.owns(DELETED, old.get(DELETED));
         let same = same
             && parts(old) == parts(new)
-            && (old.get(DELETED) == new.get(DELETED) || !is_graphic(old.get(OBJECT)));
+            && (old.get(DELETED) == new.get(DELETED) || !is_graphic(old.get(OBJECT)) || takes_back);
         let own = self.owns(INSERTED, old.get(INSERTED));
         let looks = [old, new].map(Look::of_character);
         same && self.deletes(old.get(DELETED), new.get(DELETED), false)

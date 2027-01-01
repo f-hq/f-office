@@ -12,9 +12,10 @@ use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, BuiltInStyle, ChangeScope, Edit, EditPosition, EditRange, HeaderPages,
-    HistoryMode, LevelDefinition, ListDefinition, NewTable, NodeKey, ParagraphProperty,
-    RunProperty, SectionProperty, SourceDocument, StoryKey, TableFit, ThreadComment,
+    Affinity, Block, BuiltInStyle, CellDeletion, CellProperty, CellTextDirection, ChangeScope,
+    Edit, EditPosition, EditRange, HeaderPages, HistoryMode, LevelDefinition, ListDefinition,
+    NewTable, NodeKey, ParagraphProperty, RunProperty, SectionProperty, SourceDocument, StoryKey,
+    TableFit, ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
@@ -338,13 +339,14 @@ fn story_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     })
 }
 
-/// A random edit of the first table of `source` by Word's table controls: its columns
-/// distributed, the table fitted, resized or moved, if it has a table.
+/// A random edit of the first table of `source` by Word's table controls and commands: its
+/// columns distributed, the table fitted, resized or moved, cells split or deleted, the table
+/// split, header rows set or a text direction, if it has a table.
 fn table_control(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     let (first, _) = table_cell(seeded, source)?;
     let (last, _) = table_cell(seeded, source)?;
     let step = |count: usize| i32::try_from(count).unwrap() - 2;
-    Some(match seeded.below(4) {
+    Some(match seeded.below(9) {
         0 => Edit::DistributeColumns { first, last },
         1 => Edit::FitTable {
             table: first,
@@ -354,10 +356,39 @@ fn table_control(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
             table: first,
             width: 4000 + 500 * u32::try_from(seeded.below(8)).unwrap(),
         },
-        _ => Edit::MoveTable {
+        3 => Edit::MoveTable {
             table: first,
             x: step(seeded.below(5)) * 360,
             y: step(seeded.below(5)) * 120,
+        },
+        4 => Edit::SplitCells {
+            first,
+            last,
+            columns: 1 + seeded.below(2),
+            rows: 1 + seeded.below(2),
+            merge: seeded.chance(50),
+        },
+        5 => Edit::DeleteCells {
+            first,
+            last,
+            deletion: [
+                CellDeletion::ShiftLeft,
+                CellDeletion::ShiftUp,
+                CellDeletion::EntireRows,
+                CellDeletion::EntireColumns,
+            ][seeded.below(4)],
+        },
+        6 => Edit::SplitTable { cell: first },
+        7 => Edit::SetHeaderRows {
+            first,
+            last,
+            repeat: seeded.chance(50),
+        },
+        _ => Edit::SetCellProperties {
+            cells: vec![first],
+            properties: vec![CellProperty::TextDirection(
+                [None, Some(CellTextDirection::BottomToTop)][seeded.below(2)],
+            )],
         },
     })
 }

@@ -194,6 +194,10 @@ pub(super) const fn changes_a_table(edit: &Edit) -> bool {
             | Edit::DeleteColumns { .. }
             | Edit::DeleteTable { .. }
             | Edit::MergeCells { .. }
+            | Edit::SplitCells { .. }
+            | Edit::DeleteCells { .. }
+            | Edit::SplitTable { .. }
+            | Edit::SetHeaderRows { .. }
             | Edit::DistributeColumns { .. }
             | Edit::FitTable { .. }
             | Edit::ResizeTable { .. }

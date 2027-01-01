@@ -736,6 +736,16 @@ impl Bridge {
             }
             tail += 1;
         }
+        // An empty paragraph that the shared document leaves out, as after a table that ends
+        // the body, stands on its own once a block before it changes, so it goes with them.
+        while tail > 0
+            && self
+                .body
+                .get(self.body.len() - tail)
+                .is_some_and(|entry| !entry.ended())
+        {
+            tail -= 1;
+        }
         if first == self.body.len() && first == keys.len() {
             return Ok(());
         }
@@ -838,8 +848,8 @@ impl Bridge {
     }
 
     /// Writes the engine's table `node` into the shared table `id`: its grid, its properties
-    /// and the story of each cell that is new or among `cells`, or of every cell without
-    /// `cells`.
+    /// and the story of each cell that is new, that moved to another key or that is among
+    /// `cells`, or of every cell without `cells`.
     fn write_table_of(
         &mut self,
         (doc, source): (&LoroDoc, &SourceDocument),
@@ -862,7 +872,9 @@ impl Bridge {
             let Some(key) = table.cells.get(&cell.node) else {
                 continue;
             };
-            let fresh = !known.cells.contains_key(&cell.node) || returned.contains(&key.key());
+            // A cell that is new, or that moved to the key of another cell, as a cell that
+            // another row gives up, brings its story.
+            let fresh = known.cells.get(&cell.node) != Some(key) || returned.contains(&key.key());
             if fresh || cells.is_none_or(|cells| cells.contains(key)) {
                 self.write_cell((doc, source), id, key, cell.node, pen)?;
             }
@@ -938,9 +950,9 @@ impl Bridge {
         {
             self.forget_node(&other, node);
         }
-        for cell in before.cells.keys() {
+        for (cell, key) in &before.cells {
             if !table.cells.contains_key(cell) {
-                self.cells.remove(cell);
+                self.forget_cell(*cell, (id, key));
             }
         }
         for (cell, key) in &table.cells {
@@ -987,15 +999,28 @@ impl Bridge {
             *all = kept;
         }
         for known in &gone {
-            self.forget_known(known);
+            self.forget_known(id, known);
         }
     }
 
-    /// Forgets the engine's table of `known` and its cells.
-    fn forget_known(&mut self, known: &Known) {
+    /// Forgets the engine's table of `known` as the shared table `id`, and its cells.
+    fn forget_known(&mut self, id: &str, known: &Known) {
         self.table_of.remove(&known.node);
-        for cell in known.ids.cells.keys() {
-            self.cells.remove(cell);
+        for (cell, key) in &known.ids.cells {
+            self.forget_cell(*cell, (id, key));
+        }
+    }
+
+    /// Forgets the engine's cell `cell` as the cell `key` of the shared table `id`, unless the
+    /// bridge knows it by now as a cell of another table or at another key, as a cell of the
+    /// rows that a split of a table moved to the new table.
+    fn forget_cell(&mut self, cell: NodeKey, (id, key): (&str, &CellKey)) {
+        if self
+            .cells
+            .get(&cell)
+            .is_some_and(|(owner, held)| owner == id && held == key)
+        {
+            self.cells.remove(&cell);
         }
     }
 

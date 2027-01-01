@@ -4,7 +4,9 @@
 //! the room would refuse.
 
 use f_office::Alignment;
-use f_office::transaction::{ParagraphProperty, TableFit, TrackedChangeKind};
+use f_office::transaction::{
+    CellDeletion, CellProperty, CellTextDirection, ParagraphProperty, TableFit, TrackedChangeKind,
+};
 use f_office_docs::editor::EditRefusal;
 use loro::{ContainerTrait as _, LoroDoc, LoroMap, LoroValue};
 use proptest::prelude::*;
@@ -1528,7 +1530,7 @@ fn a_commenter_suggests_a_format_in_a_table_cell() {
 }
 
 #[test]
-fn a_commenter_suggests_no_table_rows_or_table_within_a_cell() {
+fn a_commenter_suggests_no_table_rows_or_table_within_a_cell_and_no_row_deletion() {
     let mut shared = Shared::new(&["one"]);
     shared.refused(|client| Edit::InsertRows {
         cell: first_cell(client).1,
@@ -1542,6 +1544,18 @@ fn a_commenter_suggests_no_table_rows_or_table_within_a_cell() {
     shared.refused(|client| Edit::InsertTable {
         at: typing(client.source(), body_paragraphs(client.source())[0], 1),
         table: NewTable::new(2, 1, 2000),
+    });
+    shared.refused(|client| Edit::DeleteRows {
+        first: first_cell(client).1,
+        last: first_cell(client).1,
+    });
+    shared.refused(|client| Edit::DeleteTable {
+        table: first_cell(client).1,
+    });
+    shared.refused(|client| Edit::DeleteCells {
+        first: first_cell(client).1,
+        last: first_cell(client).1,
+        deletion: CellDeletion::EntireRows,
     });
     shared.room.check();
 }
@@ -1595,6 +1609,52 @@ fn a_change_of_a_table_by_its_controls_does_not_pass() {
         Edit::InsertTable {
             at: EditPosition::new(paragraph, 0, Affinity::After),
             table: NewTable::new(1, 1, 2000),
+        },
+        Edit::SplitCells {
+            first: cell,
+            last: cell,
+            columns: 2,
+            rows: 2,
+            merge: false,
+        },
+        Edit::SplitCells {
+            first: cell,
+            last: other,
+            columns: 1,
+            rows: 1,
+            merge: true,
+        },
+        Edit::DeleteCells {
+            first: cell,
+            last: cell,
+            deletion: CellDeletion::ShiftLeft,
+        },
+        Edit::DeleteCells {
+            first: cell,
+            last: cell,
+            deletion: CellDeletion::ShiftUp,
+        },
+        Edit::DeleteCells {
+            first: cell,
+            last: cell,
+            deletion: CellDeletion::EntireRows,
+        },
+        Edit::DeleteCells {
+            first: other,
+            last: other,
+            deletion: CellDeletion::EntireColumns,
+        },
+        Edit::SplitTable { cell },
+        Edit::SetHeaderRows {
+            first: cell,
+            last: other,
+            repeat: true,
+        },
+        Edit::SetCellProperties {
+            cells: vec![cell],
+            properties: vec![CellProperty::TextDirection(Some(
+                CellTextDirection::TopToBottom,
+            ))],
         },
     ];
     for change in structural {
@@ -1988,6 +2048,39 @@ fn a_commenter_suggests_around_a_picture() {
         range: range(client, (0, 0), (0, 9)),
         text: String::new(),
     });
+}
+
+#[test]
+fn a_commenter_takes_back_a_deletion_that_a_picture_went_into_at_the_same_time() {
+    let mut shared = Shared::new(&["first paragraph"]);
+    // Ada puts a picture into "rst parag" while Bo suggests its deletion, neither seeing the
+    // other: the picture joins the deletion.
+    let at = {
+        let source = shared.room.clients[0].source();
+        typing(source, body_paragraphs(source)[0], 6)
+    };
+    edit(shared.room.client(0), super::objects::picture(at, 3));
+    let deletion = replacing(&shared.room.clients[1], (2, 11), "");
+    attempt(shared.room.client(1), &deletion).unwrap();
+    assert_eq!(shared.send(1), Some(true));
+    shared.send(0);
+    shared.room.check();
+    let changes = shared.room.clients[1].source().tracked_changes();
+    assert_eq!(changes.len(), 1);
+    // Bo takes the suggestion back, the picture with it, and changes no picture.
+    let whole = range(&shared.room.clients[1], (0, 0), (0, 16));
+    shared.passes(Edit::RejectRevisions {
+        range: whole,
+        scope: None,
+    });
+    shared.room.check();
+    for client in &shared.room.clients {
+        let source = client.source();
+        assert!(source.tracked_changes().is_empty());
+        let paragraph = body_paragraphs(source)[0];
+        let text = source.text(paragraph).unwrap().text().to_owned();
+        assert_eq!(text, "first \u{FFFC}paragraph");
+    }
 }
 
 #[test]

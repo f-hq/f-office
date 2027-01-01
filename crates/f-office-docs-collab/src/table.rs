@@ -652,10 +652,11 @@ pub(crate) struct TableIds {
 }
 
 /// The IDs of the rows and the columns of the engine's table `table`: each row and column by
-/// the key that the copy knows in `known` for a cell there, a column without such a cell by the
-/// copy's columns around it ([`keep_known_between`]), and else, when the copy knows no
-/// cell and the shared table `shared` has as many as the engine's table, by their place in it;
-/// any other row or column takes a new ID from `new_id`.
+/// the keys that the copy knows in `known` for its cells, in the order of the copy's rows and
+/// columns ([`ordered_ids`]), a column without such a cell by the copy's columns around it
+/// ([`keep_known_between`]), and else, when the copy knows no cell and the shared table
+/// `shared` has as many as the engine's table, by their place in it; any other row or column
+/// takes a new ID from `new_id`.
 pub(crate) fn table_ids(
     table: &EngineTable,
     known: &TableIds,
@@ -669,28 +670,24 @@ pub(crate) fn table_ids(
         table.rows.len(),
         shared.map(|shared| shared.rows.iter().map(|row| row.id.clone()).collect()),
     );
+    let known_key = |cell: &EngineCell| known.cells.get(&cell.node);
+    let row_votes: Vec<(usize, &String)> = (table.rows.iter().enumerate())
+        .flat_map(|(index, row)| row.cells.iter().map(move |cell| (index, cell)))
+        .filter_map(|(index, cell)| Some((index, &known_key(cell)?.row)))
+        .collect();
+    let voted = ordered_ids(table.rows.len(), &known.rows, &row_votes);
     let mut rows: Vec<String> = Vec::with_capacity(table.rows.len());
-    for (index, row) in table.rows.iter().enumerate() {
-        let id = row
-            .cells
-            .iter()
-            .find_map(|cell| known.cells.get(&cell.node))
-            .map(|key| key.row.clone())
+    for (index, id) in voted.into_iter().enumerate() {
+        let id = id
             .or_else(|| shared_rows.as_ref().and_then(|ids| ids.get(index).cloned()))
             .filter(|id| !rows.contains(id))
             .unwrap_or_else(&mut *new_id);
         rows.push(id);
     }
-    let mut columns: Vec<Option<String>> = vec![None; table.columns.len()];
-    for cell in table.rows.iter().flat_map(|row| &row.cells) {
-        if let Some(key) = known.cells.get(&cell.node)
-            && let Some(slot) = columns.get_mut(cell.start)
-            && slot.is_none()
-            && known.columns.contains(&key.column)
-        {
-            *slot = Some(key.column.clone());
-        }
-    }
+    let column_votes: Vec<(usize, &String)> = (table.rows.iter().flat_map(|row| &row.cells))
+        .filter_map(|cell| Some((cell.start, &known_key(cell)?.column)))
+        .collect();
+    let mut columns = ordered_ids(table.columns.len(), &known.columns, &column_votes);
     keep_known_between(&mut columns, &known.columns);
     if columns.iter().all(Option::is_none)
         && let Some(ids) = by_place(
@@ -729,6 +726,96 @@ pub(crate) fn table_ids(
         rows,
         columns,
         cells,
+    }
+}
+
+/// The IDs of `count` places, rows or columns, from the votes `votes` of their cells for the
+/// IDs of `known`: the IDs that the most votes give the places while they keep the order of
+/// `known`, with one place for each ID and none for a place that none takes. A cell that moved
+/// to another row or column, as Shift Cells moves it, votes against the cells that stayed
+/// there, and the shared lists, which keep each ID where it stands, need no new order.
+fn ordered_ids(count: usize, known: &[String], votes: &[(usize, &String)]) -> Vec<Option<String>> {
+    let rank: HashMap<&String, usize> = (known.iter().enumerate())
+        .map(|(at, id)| (id, at))
+        .collect();
+    let mut weights: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for (place, id) in votes {
+        if let Some(rank) = rank.get(id).filter(|_| *place < count) {
+            *weights.entry((*place, *rank)).or_default() += 1;
+        }
+    }
+    let pairs: Vec<((usize, usize), usize)> = weights.into_iter().collect();
+    let mut ids = vec![None; count];
+    for (place, rank) in best_chain(&pairs, known.len()) {
+        if let (Some(slot), Some(id)) = (ids.get_mut(place), known.get(rank)) {
+            *slot = Some(id.clone());
+        }
+    }
+    ids
+}
+
+/// The chain of `pairs` of a place and a rank, each with its weight and in the order of their
+/// places, whose places and ranks both rise and whose weights add up to the most, with ranks
+/// below `ranks`.
+fn best_chain(pairs: &[((usize, usize), usize)], ranks: usize) -> Vec<(usize, usize)> {
+    // The best total of a chain that ends with each pair, and the pair before it in the chain.
+    let mut ends: Vec<(usize, Option<usize>)> = Vec::with_capacity(pairs.len());
+    let mut below = PrefixBest(vec![(0, None); ranks + 1]);
+    let mut start = 0;
+    while let Some(((place, _), _)) = pairs.get(start) {
+        let group = (pairs.get(start..).unwrap_or_default().iter())
+            .take_while(|((other, _), _)| other == place)
+            .count();
+        for ((_, rank), weight) in pairs.get(start..start + group).unwrap_or_default() {
+            let (total, before) = below.best_below(*rank);
+            ends.push((total + weight, before));
+        }
+        for (index, ((_, rank), _)) in
+            (start..start + group).zip(pairs.get(start..start + group).unwrap_or_default())
+        {
+            let total = ends.get(index).map_or(0, |end| end.0);
+            below.raise(*rank, (total, Some(index)));
+        }
+        start += group;
+    }
+    let mut last = (ends.iter().enumerate())
+        .max_by_key(|(index, end)| (end.0, Reverse(*index)))
+        .map(|(index, _)| index);
+    let mut chain = Vec::new();
+    while let Some(index) = last {
+        chain.extend(pairs.get(index).map(|(pair, _)| *pair));
+        last = ends.get(index).and_then(|end| end.1);
+    }
+    chain
+}
+
+/// The best total of a chain of pairs that ends below each rank, with the pair that ends it, as
+/// a tree of prefix maxima over the ranks (a Fenwick tree), whose entry 0 stays unused.
+struct PrefixBest(Vec<(usize, Option<usize>)>);
+
+impl PrefixBest {
+    /// The best chain that ends with a rank below `rank`.
+    fn best_below(&self, rank: usize) -> (usize, Option<usize>) {
+        let mut best = (0, None);
+        let mut at = rank;
+        while at > 0 {
+            if let Some(found) = self.0.get(at).filter(|found| found.0 > best.0) {
+                best = *found;
+            }
+            at &= at - 1;
+        }
+        best
+    }
+
+    /// Takes `chain`, which ends with the rank `rank`, among the chains that end at or above it.
+    fn raise(&mut self, rank: usize, chain: (usize, Option<usize>)) {
+        let mut at = rank + 1;
+        while let Some(slot) = self.0.get_mut(at) {
+            if chain.0 > slot.0 {
+                *slot = chain;
+            }
+            at += at & at.wrapping_neg();
+        }
     }
 }
 
