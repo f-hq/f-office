@@ -569,8 +569,9 @@ impl Bridge {
     /// The keys of the margins that the sections of `source` name as the first version did. A
     /// section has one header and one footer for a kind of pages, so one of the first version
     /// stands before one that a copy gave the section there, as when a copy gives a section a
-    /// new header while the undo of another brings its first one back: the entry of the new one
-    /// stays, and the section takes it once the first one goes.
+    /// new header while the undo of another brings its first one back. The entry of the new one
+    /// stays, and the section takes it when a redo takes the first one away again; a person who
+    /// removes the header of the section removes both.
     fn standing_margins(&self, source: &SourceDocument) -> BTreeSet<String> {
         let mut standing = BTreeSet::new();
         for margin in source.section_margins() {

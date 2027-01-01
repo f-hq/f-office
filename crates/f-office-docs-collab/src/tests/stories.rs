@@ -341,8 +341,8 @@ fn written(at: EditPosition, text: &str) -> Edit {
 }
 
 /// A section keeps one header when a copy gives it a new one while another brings the file's
-/// header back: every copy shows the file's, whatever came to it first, and the new one once the
-/// file's goes again.
+/// header back: every copy shows the file's, whatever came to it first. A redo that takes the
+/// file's away again shows the new one, and a person who removes the header removes both.
 #[test]
 fn the_header_of_the_file_stands_before_a_new_one_when_it_comes_back() {
     let mut room = Room::new(&file(), &[1, 2, 3]);
@@ -369,23 +369,35 @@ fn the_header_of_the_file_stands_before_a_new_one_when_it_comes_back() {
         assert_eq!(stories_of(client.source()), whole);
     }
     // An edit of the body leaves the new header's entry as it is.
-    for copy in 0..3 {
+    for copy in 1..3 {
         let client = room.client(copy);
         let at = client.source().start().unwrap();
         edit(client, written(at, "x"));
         room.sync();
         room.check();
     }
-    SourceHost::redo(room.client(0)).unwrap();
-    let client = room.client(2);
-    let at = last(client);
-    edit(client, Edit::RemoveHeader { at, pages });
+    SourceHost::redo(room.client(0)).unwrap().unwrap();
     room.sync();
     room.check();
     for client in &room.clients {
         let start = client.source().shown_margin(last(client), pages, true);
         let start = start.unwrap().paragraph;
         assert_eq!(client.source().text(start).unwrap().text(), "new");
+    }
+    SourceHost::undo(room.client(0)).unwrap().unwrap();
+    room.sync();
+    room.check();
+    assert_eq!(stories_of(room.clients[2].source()), whole);
+    let client = room.client(2);
+    let at = last(client);
+    edit(client, Edit::RemoveHeader { at, pages });
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        assert_eq!(
+            client.source().shown_margin(last(client), pages, true),
+            None
+        );
     }
 }
 
