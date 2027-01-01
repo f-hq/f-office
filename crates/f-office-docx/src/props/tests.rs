@@ -1,7 +1,8 @@
 use super::color::{Highlight, HighlightColor, parse_color};
 use super::{
     Alignment, Borders, Color, FontRef, HtmlAutoSpacing, LineSpacing, ListLevel, ListRef,
-    OutlineColor, ParaProps, RunProps, TabKind, TabStop, TextOutline, TextShadow, VerticalAlign,
+    OutlineColor, ParaProps, RunProps, TabKind, TabMark, TabStop, TextOutline, TextShadow,
+    VerticalAlign,
 };
 use crate::enumerations::assert_names;
 use crate::ns::{W, W14};
@@ -2097,7 +2098,7 @@ fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
     assert_eq!(stops[0].leader, Some('.'));
     assert_eq!(stops[2].leader, Some('-'));
     let doc = parse(
-        r#"<w:tabs><w:tab w:val="clear" w:pos="720"/><w:tab w:val="left" w:leader="middleDot" w:pos="3000"/><w:tab w:val="left" w:pos="1000"/></w:tabs>"#,
+        r#"<w:tabs><w:tab w:val="clear" w:pos="720"/><w:tab w:val="left" w:leader="middleDot" w:pos="3000"/><w:tab w:val="left" w:pos="4306"/></w:tabs>"#,
     );
     let level = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
     // A tab clear is no stop of its own level.
@@ -2108,13 +2109,49 @@ fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
         .iter()
         .map(|t| t.position.units() / Length::UNITS_PER_TWIP)
         .collect();
-    // The level's own stops come first in their order, also the one that replaces an inherited
-    // stop at its place, and the inherited stops that stay follow in theirs.
-    assert_eq!(positions, vec![3000, 1000, 4306, 2000]);
+    // The level's stops merge with the inherited ones that stay as if both were in the order of
+    // their positions: 3000 comes before the inherited 4306, the level's left stop at 4306
+    // replaces the inherited right stop there, and the rest of the inherited stops follow.
+    assert_eq!(positions, vec![3000, 4306, 1000, 2000]);
     assert_eq!(base.tabs.len(), 4);
     assert_eq!(stops[0].leader, Some('\u{b7}'));
     assert_eq!(stops[1].kind, TabKind::Left);
-    assert_eq!(stops[2].leader, Some('.'));
+    let sorted = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+    };
+    let mut base = sorted(
+        r#"<w:tabs><w:tab w:val="left" w:pos="1000"/><w:tab w:val="bar" w:pos="6000"/><w:tab w:val="left" w:pos="6000"/></w:tabs>"#,
+    );
+    base.apply(&sorted(
+        r#"<w:tabs><w:tab w:val="left" w:pos="2000"/><w:tab w:val="center" w:pos="6000"/><w:tab w:val="left" w:pos="7000"/></w:tabs>"#,
+    ));
+    // Lists in the order of their positions merge into one such list, and a bar tab stays
+    // beside the stop that replaces the one at its position.
+    let marks: Vec<(i64, bool)> = base
+        .tabs
+        .iter()
+        .map(|t| {
+            (
+                t.position().units() / Length::UNITS_PER_TWIP,
+                matches!(t, TabMark::Bar(_)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        vec![
+            (1000, false),
+            (2000, false),
+            (6000, true),
+            (6000, false),
+            (7000, false)
+        ]
+    );
+    assert_eq!(
+        base.tab_stops().nth(2).map(|t| t.kind),
+        Some(TabKind::Center)
+    );
 }
 
 #[test]

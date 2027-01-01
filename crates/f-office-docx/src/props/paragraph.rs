@@ -1096,28 +1096,22 @@ impl ParaProps {
         overlay(&mut self.tight_wrap, other.tight_wrap.as_ref());
     }
 
-    /// Overlays the tab settings `tabs` on the tab settings: each stop replaces any stop at its
-    /// position without disturbing a bar tab there, each bar tab keeps any inherited stop at its
-    /// position, and a clear removes every mark at its position. The overlaid stops and bar tabs
-    /// come first, in the order that `tabs` writes them, and the inherited marks that stay
-    /// follow in their order, so a tab looks for its stop among the nearest level's own stops
-    /// before those of the levels under it.
+    /// Overlays the tab settings `tabs` on the tab settings. A clear removes every mark at its
+    /// position. The other marks, in the order that `tabs` writes them, merge with the inherited
+    /// marks that stay by [`merge_tab_marks`], so that each stop replaces the stop at its position
+    /// without disturbing a bar tab there, and each bar tab keeps the stop at its position.
     fn apply_tabs(&mut self, tabs: &[TabMark]) {
         let mut own: Vec<TabMark> = Vec::new();
         for mark in tabs {
-            let stays = |t: &TabMark| match mark {
-                TabMark::Stop(_) => t.position() != mark.position() || matches!(t, TabMark::Bar(_)),
-                TabMark::Bar(_) => t.position() != mark.position() || !matches!(t, TabMark::Bar(_)),
-                TabMark::Clear(_) => t.position() != mark.position(),
-            };
-            self.tabs.retain(stays);
-            own.retain(stays);
-            if !matches!(mark, TabMark::Clear(_)) {
+            if let TabMark::Clear(position) = mark {
+                self.tabs.retain(|t| t.position() != *position);
+                own.retain(|t| t.position() != *position);
+            } else {
+                own.retain(|t| t.position() != mark.position() || !same_tab_family(*t, *mark));
                 own.push(*mark);
             }
         }
-        own.append(&mut self.tabs);
-        self.tabs = own;
+        self.tabs = merge_tab_marks(std::mem::take(&mut self.tabs), own);
     }
 
     /// The custom tab stops in the order of the settings, without their bar tabs or tab clears.
@@ -1579,6 +1573,39 @@ fn read_tabs(reader: &mut PartReader, node: NodeId) -> Vec<TabMark> {
             }
         })
         .collect()
+}
+
+/// Whether two tab marks at one position are of one family, in which the later replaces the
+/// earlier: two bar tabs, or two marks that are not bar tabs.
+const fn same_tab_family(a: TabMark, b: TabMark) -> bool {
+    matches!(a, TabMark::Bar(_)) == matches!(b, TabMark::Bar(_))
+}
+
+/// Merges the `inherited` tab marks and a level's `own` marks as if each list were in the order
+/// of the marks' positions: of the next mark of each list, it takes the one at the smaller
+/// position, and where both lie at one position, the inherited one first when their families
+/// differ, and else the own one, which replaces the inherited one. A list that is out of order
+/// stays out of order in the result, where a tab takes the first stop past it.
+fn merge_tab_marks(inherited: Vec<TabMark>, own: Vec<TabMark>) -> Vec<TabMark> {
+    let mut merged = Vec::with_capacity(inherited.len() + own.len());
+    let mut inherited = inherited.into_iter().peekable();
+    let mut own = own.into_iter().peekable();
+    while let (Some(&old), Some(&new)) = (inherited.peek(), own.peek()) {
+        if new.position() < old.position() {
+            merged.push(new);
+            own.next();
+        } else if old.position() < new.position() || !same_tab_family(old, new) {
+            merged.push(old);
+            inherited.next();
+        } else {
+            merged.push(new);
+            own.next();
+            inherited.next();
+        }
+    }
+    merged.extend(inherited);
+    merged.extend(own);
+    merged
 }
 
 /// The `automatic` space where automatic spacing is on, whatever the given value says.
