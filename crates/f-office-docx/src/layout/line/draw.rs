@@ -940,7 +940,9 @@ impl Layout<'_> {
                 Length::ZERO,
             )
         };
-        let extra = crate::grid::GlyphExtra::of(share, spacing).with_doubled_cell(doubled_cell);
+        let extra = crate::grid::GlyphExtra::of(share, spacing)
+            .with_step_bias(self.shaper.balanced_bold_step_extra(glyph))
+            .with_doubled_cell(doubled_cell);
         let doubled_pitch = glyph.grid_pitch != Length::ZERO
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
             && !glyph.punctuation_half.is_shortened()

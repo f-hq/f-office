@@ -5748,24 +5748,53 @@ impl<'a> Shaper<'a> {
         self.bold_counted_extra_with_auto(glyph, false)
     }
 
+    /// Whether `glyph` (drawn in `face`) is a half-em balanced space under
+    /// `w:balanceSingleByteDoubleByteWidth`.
+    fn is_balanced_half_em_space(&self, glyph: &Glyph, face: &Face) -> bool {
+        glyph.ch == ' '
+            && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
+            && face.balance_width == face::BalanceWidth::HalfEm
+            && (glyph.auto_space > Length::ZERO
+                || matches!(
+                    glyph.space,
+                    SpaceKind::Balanced
+                        | SpaceKind::BalancedLatin
+                        | SpaceKind::BalancedWord
+                        | SpaceKind::BalancedStretch
+                        | SpaceKind::BalancedShrink
+                ))
+    }
+
+    /// Rounded half-font-unit bias (`size / (2 * upm)`) added to the device-step rounding of a
+    /// widened half-em balanced space (`glyph.auto_space > Length::ZERO`) under
+    /// `SyntheticBoldWidth::CountsAFontUnit`, or `Length::ZERO` otherwise.
+    pub(crate) fn balanced_bold_step_extra(&self, glyph: &Glyph) -> Length {
+        if glyph.auto_space <= Length::ZERO {
+            return Length::ZERO;
+        }
+        let Some(face) = self.faces().get(glyph.face).filter(|_| !glyph.part) else {
+            return Length::ZERO;
+        };
+        if !self.is_balanced_half_em_space(glyph, face) {
+            return Length::ZERO;
+        }
+        let Some(upm) = face.balance_bold_upm else {
+            return Length::ZERO;
+        };
+        self.settings
+            .bold_counted_unit(face.size.units(), 2 * i64::from(upm))
+            .map_or(Length::ZERO, |(size, per)| {
+                Length::from_units(f_office_units::div_round(size, per))
+            })
+    }
+
     fn bold_counted_extra_with_auto(
         &self,
         glyph: &Glyph,
         include_auto: bool,
     ) -> Option<(i64, i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
-        let balanced_half_em = glyph.ch == ' '
-            && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
-            && face.balance_width == face::BalanceWidth::HalfEm
-            && matches!(
-                glyph.space,
-                SpaceKind::Balanced
-                    | SpaceKind::BalancedLatin
-                    | SpaceKind::BalancedWord
-                    | SpaceKind::BalancedStretch
-                    | SpaceKind::BalancedShrink
-            );
-        if balanced_half_em {
+        if self.is_balanced_half_em_space(glyph, face) {
             let upm = i64::from(face.balance_bold_upm?);
             return self.settings.bold_counted_unit(face.size.units(), 2 * upm);
         }
@@ -7704,8 +7733,9 @@ impl<'a> Shaper<'a> {
     }
 
     /// Layout units per em of the synthetic bold face governing half-em balanced spaces in this
-    /// run: the face's own units per em if it is synthetic bold, else the run's resolved East
-    /// Asian face's units per em if that face is synthetic bold, else `None`.
+    /// run: the face's own units per em when it is a synthetic bold East Asian face, else the
+    /// run's resolved East Asian face's units per em when that face is synthetic bold, else the
+    /// face's own units per em if it is synthetic bold.
     fn face_balance_bold_upm(
         &self,
         chosen: &ChosenFace,
@@ -7715,11 +7745,15 @@ impl<'a> Shaper<'a> {
         if balance_width != face::BalanceWidth::HalfEm || props.bold != Some(true) {
             return None;
         }
-        if chosen.synthetic_bold.widens() {
+        if chosen.metrics.east_asian && chosen.synthetic_bold.widens() {
             return Some(chosen.metrics.layout_units_per_em().max(1));
         }
-        let (ea, _) = self.find(props.font_east_asia.as_deref(), props, Script::EastAsian)?;
-        (ea.synthetic_bold.widens()).then(|| ea.metrics.layout_units_per_em().max(1))
+        if let Some((ea, _)) = self.find(props.font_east_asia.as_deref(), props, Script::EastAsian)
+            && ea.synthetic_bold.widens()
+        {
+            return Some(ea.metrics.layout_units_per_em().max(1));
+        }
+        (chosen.synthetic_bold.widens()).then(|| chosen.metrics.layout_units_per_em().max(1))
     }
 
     /// Scaled character-em width of `props` for `<w:ind>` `*Chars` attributes: scales `font_size`

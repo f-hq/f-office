@@ -1609,15 +1609,18 @@ fn exact_restart_place(
 fn extra_dots(device: &Device, extra: GlyphExtra, share_excess: Exact) -> Length {
     let base = match (extra.share != Length::ZERO, extra.spacing != Length::ZERO) {
         (false, false) => Length::ZERO,
-        (true, false) => share_dots(device, extra.share, share_excess),
-        (false, true) => spacing_dots(device, extra.spacing),
+        (true, false) => share_dots(device, extra.share + extra.step_bias, share_excess),
+        (false, true) => spacing_dots(device, extra.spacing + extra.step_bias),
         // quirk: DeviceAdvance (src/quirks.rs)
         (true, true) => match device.quirks.device_advance {
-            crate::quirks::DeviceAdvance::ExactAdvances => {
-                share_dots(device, extra.share + extra.spacing, share_excess)
-            }
+            crate::quirks::DeviceAdvance::ExactAdvances => share_dots(
+                device,
+                extra.share + extra.spacing + extra.step_bias,
+                share_excess,
+            ),
             crate::quirks::DeviceAdvance::ExtrasOnTheirOwn => {
-                share_dots(device, extra.share, share_excess) + spacing_dots(device, extra.spacing)
+                share_dots(device, extra.share + extra.step_bias, share_excess)
+                    + spacing_dots(device, extra.spacing)
             }
         },
     };
@@ -1691,6 +1694,10 @@ pub struct GlyphExtra {
     /// full-width cells, on a grid that snaps characters to cells, each stepped in whole dots on
     /// its own, as a character spacing alone.
     cell_sides: (Length, Length),
+    /// Device-step rounding bias added to `spacing` (or `share` when justified) without altering
+    /// [`Self::length`]: used for the half font unit (`size / (2 * upm)`) on a widened half-em
+    /// balanced space so `advance - extra.length()` stays the native space width.
+    step_bias: Length,
 }
 
 impl GlyphExtra {
@@ -1702,6 +1709,7 @@ impl GlyphExtra {
         grid_pitch: Length::ZERO,
         grid_pitch_doubled: false,
         cell_sides: (Length::ZERO, Length::ZERO),
+        step_bias: Length::ZERO,
     };
 
     /// A run's character spacing alone, which steps on its own.
@@ -1734,7 +1742,16 @@ impl GlyphExtra {
             grid_pitch: Length::ZERO,
             grid_pitch_doubled: false,
             cell_sides: (Length::ZERO, Length::ZERO),
+            step_bias: Length::ZERO,
         }
+    }
+
+    /// Attaches a device-step rounding bias (`step_bias`) that enters the whole-dot rounding of
+    /// `spacing` (or `share` when justified) without changing [`Self::length`].
+    #[must_use]
+    pub const fn with_step_bias(mut self, step_bias: Length) -> Self {
+        self.step_bias = step_bias;
+        self
     }
 
     /// Attaches one cell of a doubled full-width character spacing (`FullWidthSpacing::Twice`)
@@ -3437,5 +3454,45 @@ pub(in crate::grid) mod tests {
         assert_eq!(step_dots(3), 2);
         assert_eq!(step_dots(-3), -2);
         assert_eq!(step_dots(15), 12);
+    }
+
+    #[test]
+    fn glyph_extra_step_bias_shifts_rounding_without_changing_length() {
+        let device =
+            Device::per_inch_with(600, |p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn));
+        let dot = device.dots(1);
+        let numbers = (Length::ZERO, Length::from_units(4_572), dot * 1_024);
+        // 16 pt Times New Roman Bold + SimSun (256 UPM):
+        // unspaced = 4 pt = 33.333 dots (33 dots), auto = 4 pt = 33.333 dots (33 dots),
+        // bold_half = 16 / 512 pt = 0.2604 dots -> auto + bold_half = 33.594 dots -> 34 dots.
+        let unspaced = Length::from_points(4).unwrap();
+        let auto = Length::from_points(4).unwrap();
+        let bold_half = Length::from_units(f_office_units::div_round(
+            Length::from_points(16).unwrap().units(),
+            512,
+        ));
+        let plain = GlyphExtra::spacing(auto);
+        let biased = plain.with_step_bias(bold_half);
+        // step_bias does not alter GlyphExtra::length(), so advance - extra.length() stays unspaced.
+        assert_eq!(biased.length(), plain.length());
+
+        let step_of = |extra: GlyphExtra| -> i64 {
+            let advance = unspaced + extra.length();
+            let mut edge = EdgeSteps::default();
+            edge.with_extra(extra);
+            edge.place(&device, numbers, Length::ZERO, advance);
+            edge.after_extra(extra);
+            let next = edge.place(&device, numbers, advance, unspaced);
+            next.units() / dot.units()
+        };
+        assert_eq!(step_of(plain), 66);
+        assert_eq!(step_of(biased), 67);
+
+        // When justified (share != 0), step_bias shifts share rounding without shifting length().
+        let share_plain = GlyphExtra::justified(auto);
+        let share_biased = share_plain.with_step_bias(bold_half);
+        assert_eq!(share_biased.length(), share_plain.length());
+        assert_eq!(step_of(share_plain), 66);
+        assert_eq!(step_of(share_biased), 67);
     }
 }

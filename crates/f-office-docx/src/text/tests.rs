@@ -12874,3 +12874,136 @@ fn embedded_non_east_asian_charset_falls_back_on_east_asian_slot_only() {
         vec![FontId::from_index(2), FontId::from_index(2)]
     );
 }
+
+struct BalancedBoldFonts;
+
+impl crate::Fonts for BalancedBoldFonts {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        _italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let (idx, upm, east_asian, synth) = match family.as_str() {
+            "LatinReal" => (1, 2048, false, crate::SyntheticBold::NotMade),
+            "LatinSynth" => (2, 2048, false, crate::SyntheticBold::of(bold, bold)),
+            "EaSynth256" => (3, 256, true, crate::SyntheticBold::of(bold, bold)),
+            "EaSynth1024" => (4, 1024, true, crate::SyntheticBold::of(bold, bold)),
+            "EaReal" => (5, 2048, true, crate::SyntheticBold::NotMade),
+            _ => return None,
+        };
+        Some(crate::ChosenFace {
+            font: crate::FontId::from_index(idx),
+            metrics: crate::FaceMetrics {
+                units_per_em: upm,
+                east_asian,
+                ..crate::FaceMetrics::default()
+            },
+            stands_in: false,
+            synthetic_bold: synth,
+            synthetic_italic: false,
+        })
+    }
+
+    fn glyph(&self, _font: crate::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, font: crate::FontId, glyph: u32) -> Option<u16> {
+        let idx = font.index();
+        let upm: u16 = match idx {
+            3 => 256,
+            4 => 1024,
+            _ => 2048,
+        };
+        if glyph == u32::from(' ') {
+            Some(if idx <= 2 { upm / 4 } else { upm / 2 })
+        } else {
+            Some(upm)
+        }
+    }
+}
+
+#[test]
+fn balanced_bold_step_extra_prefers_ea_synth_bold_and_keeps_plain_widened_spaces() {
+    use crate::Shaper;
+    use crate::props::FontRef;
+    use crate::quirks::SyntheticBoldWidth;
+    use crate::styles::{FontTable, Settings, Theme};
+
+    let theme = Theme::default();
+    let table = FontTable::default();
+    let settings = Settings {
+        full_width_spacing: crate::styles::FullWidthSpacing::Twice,
+        ..Settings::default()
+    };
+    let quirks = crate::profile::Profile::base()
+        .with_variant(SyntheticBoldWidth::CountsAFontUnit)
+        .with_variant(crate::quirks::DeviceAdvance::ExtrasOnTheirOwn)
+        .quirks();
+    let shaper_settings = super::ShaperSettings::of(
+        &settings,
+        &quirks,
+        crate::grid::Device::per_inch(600).unwrap().dot_size(),
+    );
+    let mut shaper = Shaper::new(&BalancedBoldFonts, &theme, &table, &shaper_settings);
+    let size_26 = Length::from_points(26).unwrap();
+    let half = |den| Length::from_units(f_office_units::div_round(size_26.units(), den));
+
+    let cases = [
+        ("LatinReal", "EaSynth256", false, true, Some(512), half(512)),
+        (
+            "LatinReal",
+            "EaSynth1024",
+            true,
+            true,
+            Some(2048),
+            half(2048),
+        ),
+        (
+            "LatinSynth",
+            "EaSynth256",
+            false,
+            true,
+            Some(512),
+            half(512),
+        ),
+        ("LatinSynth", "EaReal", false, true, Some(4096), half(4096)),
+        ("LatinReal", "EaReal", false, true, None, Length::ZERO),
+        (
+            "EaSynth256",
+            "EaSynth256",
+            false,
+            false,
+            Some(512),
+            Length::ZERO,
+        ),
+    ];
+    for (ascii, ea, reset_free, widened, expected_den, expected_bias) in cases {
+        let props = RunProps {
+            font_ascii: Some(FontRef::Name(ascii.into())),
+            font_hansi: Some(FontRef::Name(ascii.into())),
+            font_east_asia: Some(Box::new(FontRef::Name(ea.into()))),
+            bold: Some(true),
+            size: Some(52),
+            ..RunProps::default()
+        };
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, " ", &mut glyphs);
+        shaper.balance_space_width(
+            &mut glyphs[0],
+            super::BalancedAs::OfFace {
+                mark_unwidened: true,
+            },
+        );
+        if reset_free {
+            glyphs[0].space = super::SpaceKind::Free;
+        }
+        assert_eq!(glyphs[0].auto_space > Length::ZERO, widened);
+        assert_eq!(
+            shaper.bold_counted_extra(&glyphs[0]),
+            expected_den.map(|den| (size_26.units(), den))
+        );
+        assert_eq!(shaper.balanced_bold_step_extra(&glyphs[0]), expected_bias);
+    }
+}
