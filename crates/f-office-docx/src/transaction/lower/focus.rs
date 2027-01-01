@@ -52,6 +52,24 @@ fn owner(owner: &PropertyOwner) -> Option<Places> {
     })
 }
 
+/// The place of the text that holds a new drawing at `place`.
+const fn drawn_at(place: &ObjectPlace) -> At {
+    match place {
+        ObjectPlace::InText(at) => At::Text(*at),
+        ObjectPlace::WithText { paragraph, .. } | ObjectPlace::OnPage { paragraph, .. } => {
+            At::Element(*paragraph)
+        }
+    }
+}
+
+/// The element that a caption at `place` goes with.
+const fn captioned(place: CaptionPlace) -> NodeKey {
+    match place {
+        CaptionPlace::Above(block) | CaptionPlace::Below(block) => block,
+        CaptionPlace::Beside { object, .. } => object,
+    }
+}
+
 /// The places of `edit`; none for an edit of the whole document, of its
 /// definitions or its settings, or of a comment, whose marks the main part holds.
 fn places(edit: &Edit) -> Option<Places> {
@@ -136,16 +154,8 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::SetObjectPart { object, .. } => one(*object),
 
         Edit::GroupObjects { members, .. } => one(members.first()?.object),
-        Edit::InsertShape { at, .. } => match at {
-            ObjectPlace::InText(at) => (At::Text(*at), None),
-            ObjectPlace::WithText { paragraph, .. } | ObjectPlace::OnPage { paragraph, .. } => {
-                one(*paragraph)
-            }
-        },
-        Edit::InsertCaption { caption } => match caption.place {
-            CaptionPlace::Above(block) | CaptionPlace::Below(block) => one(block),
-            CaptionPlace::Beside { object, .. } => one(object),
-        },
+        Edit::InsertShape { at, .. } => (drawn_at(at), None),
+        Edit::InsertCaption { caption } => one(captioned(caption.place)),
         Edit::SetCellProperties { cells, .. } => two(*cells.first()?, *cells.last()?),
         Edit::SetPropertyElement { owner: of, .. }
         | Edit::SetPropertyRevision { owner: of, .. } => return owner(of),
