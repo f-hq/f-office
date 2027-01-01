@@ -289,6 +289,18 @@ impl PageMenuItem {
         })
     }
 
+    /// The paste that the item makes, for the three items that the menu shows as the icons of
+    /// its row Paste options; none for any other item.
+    #[must_use]
+    pub const fn paste_kind(&self) -> Option<PasteKind> {
+        match self {
+            Self::Paste => Some(PasteKind::Formatted),
+            Self::MergeFormatting => Some(PasteKind::Merged),
+            Self::PasteWithoutFormatting => Some(PasteKind::TextOnly),
+            _ => None,
+        }
+    }
+
     /// The primary shortcut shown beside the item in the context menu, in GPUI notation.
     #[must_use]
     pub const fn shortcut(&self) -> Option<&'static str> {
@@ -904,22 +916,22 @@ impl EditorView {
             Some(url) => vec![
                 (PageMenuItem::OpenLink(url), true),
                 (PageMenuItem::CopyLink, true),
-                (PageMenuItem::EditLink, true),
-                (PageMenuItem::RemoveLink, true),
+                (PageMenuItem::EditLink, edits),
+                (PageMenuItem::RemoveLink, edits),
             ],
-            None => vec![(PageMenuItem::InsertLink, true)],
+            None => vec![(PageMenuItem::InsertLink, edits)],
         };
         let mut clipboard_group = vec![
-            (PageMenuItem::Cut, selected),
+            (PageMenuItem::Cut, selected && edits),
             (PageMenuItem::Copy, selected),
-            (PageMenuItem::Paste, true),
-            (PageMenuItem::MergeFormatting, true),
-            (PageMenuItem::PasteWithoutFormatting, true),
+            (PageMenuItem::Paste, edits),
+            (PageMenuItem::MergeFormatting, edits),
+            (PageMenuItem::PasteWithoutFormatting, edits),
         ];
         // Word's menus of selected cells, rows, columns or a table have their own deletes, and
         // no Delete of the selected text.
         if selected && session.selection().cells.is_none() {
-            clipboard_group.push((PageMenuItem::Delete, true));
+            clipboard_group.push((PageMenuItem::Delete, edits));
         }
         let mut groups = vec![clipboard_group];
         groups.extend(self.review_menu(edits));
@@ -937,7 +949,7 @@ impl EditorView {
             StoryKey::Endnote(_) => groups.push(vec![(PageMenuItem::GoToEndnote, true)]),
             _ => {}
         }
-        groups.push(vec![(PageMenuItem::ClearFormatting, true)]);
+        groups.push(vec![(PageMenuItem::ClearFormatting, edits)]);
         groups
     }
 
@@ -975,7 +987,7 @@ impl EditorView {
                 PageMenuItem::DeleteTable,
             ],
         };
-        groups.push(deletes.into_iter().map(|item| (item, true)).collect());
+        groups.push(deletes.into_iter().map(|item| (item, edits)).collect());
         if many && part != Some(TablePart::Table) {
             groups.push(vec![(PageMenuItem::MergeCells, edits)]);
         }

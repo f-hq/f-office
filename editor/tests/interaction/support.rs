@@ -21,7 +21,7 @@ use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
     AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
 };
-use f_office_editor::view::EditorView;
+use f_office_editor::view::{EditorView, PageMenuItem};
 use f_office_fonts::FontDb;
 use f_office_opc::{Limits, write_new_package};
 use gpui::{
@@ -368,6 +368,42 @@ pub fn selection(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Range
 pub fn select(view: &Entity<EditorView>, cx: &mut VisualTestContext, anchor: usize, focus: usize) {
     view.update(cx, |view, cx| view.set_selection(anchor, focus, cx));
     cx.run_until_parked();
+}
+
+/// The enabled items of the open page menu in the order in which Down reaches them: the
+/// three items that paste are one row of icons, for which Paste stands, as Enter on the row
+/// pastes.
+pub fn page_menu_reached(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<PageMenuItem> {
+    view.read_with(cx, |view, _| {
+        let mut reached = Vec::new();
+        for group in view.page_menu() {
+            let pastes = group
+                .iter()
+                .any(|(item, enabled)| *enabled && item.paste_kind().is_some());
+            let mut row = false;
+            for (item, enabled) in group {
+                if item.paste_kind().is_some() {
+                    if pastes && !row {
+                        reached.push(PageMenuItem::Paste);
+                    }
+                    row = true;
+                } else if enabled {
+                    reached.push(item);
+                }
+            }
+        }
+        reached
+    })
+}
+
+/// How many presses of Down choose the item named `label` of the open page menu.
+pub fn page_menu_downs(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) -> usize {
+    let reached = page_menu_reached(view, cx);
+    let names: Vec<&str> = reached.iter().map(PageMenuItem::label).collect();
+    1 + names
+        .iter()
+        .position(|&name| name == label)
+        .unwrap_or_else(|| panic!("Down reaches {label} in {names:?}"))
 }
 
 /// Places the caret at `at` of the body text.

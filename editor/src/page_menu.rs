@@ -11,8 +11,8 @@
 
 use gpui::{
     Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_component::{
@@ -24,8 +24,11 @@ use gpui_component::{
 
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::dialogs::matches_words;
+use crate::chrome::icons::Icon;
+use crate::clipboard::PasteKind;
 use crate::i18n::{MessageKey, t};
 use crate::input::PageMenuItem;
+use crate::theme::{ChromeTheme, size};
 use crate::view::EditorView;
 
 /// The least space between the editor page menu and the window's sides, in logical pixels.
@@ -297,7 +300,7 @@ fn fill_page_menu(
     let mut menu = menu.item(search_row(field, &focus, cx)).separator();
     match content {
         PageMenuContent::Groups(groups) => {
-            menu = fill_groups(menu, view, groups, host, window, cx);
+            menu = fill_groups(menu, view, groups, &focus, host, window, cx);
         }
         PageMenuContent::Found(rows) if rows.is_empty() => {
             menu = menu.label(t(cx, MessageKey::EditorDialogMenuSearchNoMatch));
@@ -369,11 +372,13 @@ fn pass_to_menu(menu: &FocusHandle, action: Box<dyn Action>, window: &mut Window
     });
 }
 
-/// Adds the groups `groups` of the editor page menu to `menu`, with separators between them.
+/// Adds the groups `groups` of the editor page menu whose focus is `focus` to `menu`, with
+/// separators between them; the items that paste show as the icons of one row.
 fn fill_groups(
     mut menu: PopupMenu,
     view: &WeakEntity<EditorView>,
     groups: Vec<Vec<PageMenuRow>>,
+    focus: &FocusHandle,
     host: KeyHost,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -382,12 +387,26 @@ fn fill_groups(
         if group > 0 {
             menu = menu.separator();
         }
+        let mut pastes: Vec<PageMenuRow> = rows
+            .iter()
+            .filter(|row| row.item.paste_kind().is_some())
+            .cloned()
+            .collect();
         for PageMenuRow {
             item,
             enabled,
             submenu,
         } in rows
         {
+            if item.paste_kind().is_some() {
+                if !pastes.is_empty() {
+                    menu = menu
+                        .label(t(cx, MessageKey::EditorPasteOptions))
+                        .item(paste_row(view, &pastes, focus, cx));
+                    pastes.clear();
+                }
+                continue;
+            }
             let label = item.localized_label(cx);
             let Some(rows) = submenu else {
                 menu = menu.item(run_entry(view, item, label, enabled, host));
@@ -404,6 +423,94 @@ fn fill_groups(
         }
     }
     menu
+}
+
+/// The icon, the name and the test name of the icon of the row Paste options that pastes
+/// `kind`: the names of the Paste Options button's list.
+const fn paste_face(kind: PasteKind) -> (Icon, MessageKey, &'static str) {
+    match kind {
+        PasteKind::Formatted => (
+            Icon::PasteSource,
+            MessageKey::EditorPasteKeepSource,
+            "page-menu-paste-source",
+        ),
+        PasteKind::Merged => (
+            Icon::PasteMerge,
+            MessageKey::EditorPasteMerge,
+            "page-menu-paste-merge",
+        ),
+        PasteKind::TextOnly => (
+            Icon::PasteText,
+            MessageKey::EditorPasteTextOnly,
+            "page-menu-paste-text",
+        ),
+    }
+}
+
+/// The row Paste options of the page menu whose focus is `menu`, as Word's menu shows it: an
+/// icon for each of the items `pastes`, which pastes the clipboard that way and closes the menu.
+/// Enter on the row pastes with the source formatting, as Paste does.
+fn paste_row(
+    view: &WeakEntity<EditorView>,
+    pastes: &[PageMenuRow],
+    menu: &FocusHandle,
+    cx: &App,
+) -> PopupMenuItem {
+    let icons: Vec<(PageMenuItem, Icon, SharedString, &'static str, bool)> = pastes
+        .iter()
+        .filter_map(|row| {
+            let (icon, name, id) = paste_face(row.item.paste_kind()?);
+            Some((row.item.clone(), icon, t(cx, name), id, row.enabled))
+        })
+        .collect();
+    let enabled = pastes.iter().any(|row| row.enabled);
+    let (icon_view, icon_menu) = (view.clone(), menu.clone());
+    let row = PopupMenuItem::element(move |_, cx| {
+        let palette = ChromeTheme::palette(cx);
+        let mut row = div().flex().flex_row().items_center().gap_1();
+        for (item, icon, name, id, enabled) in icons.iter().cloned() {
+            let (view, menu, tip) = (icon_view.clone(), icon_menu.clone(), name.clone());
+            let ink = if enabled {
+                palette.ink.hsla()
+            } else {
+                palette.muted.hsla()
+            };
+            let button = div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .p_1()
+                .rounded(px(size::RADIUS_CONTROL))
+                .child(icon.element(size::ICON, ink))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                });
+            row = row.child(if enabled {
+                button
+                    .cursor_pointer()
+                    .hover(|button| button.bg(palette.hover.hsla()))
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        view.update(cx, |view, cx| {
+                            view.run_page_menu_item(item.clone(), window, cx);
+                        })
+                        .ok();
+                        pass_to_menu(&menu, Box::new(Cancel), window, cx);
+                    })
+            } else {
+                button
+            });
+        }
+        row
+    })
+    .accessibility_label(t(cx, MessageKey::EditorPasteOptions))
+    .disabled(!enabled);
+    let view = view.clone();
+    row.on_click(move |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.run_page_menu_item(PageMenuItem::Paste, window, cx);
+        })
+        .ok();
+    })
 }
 
 /// The entry named `label` that runs `item`, with the item's key beside it.

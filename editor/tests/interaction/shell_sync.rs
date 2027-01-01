@@ -17,8 +17,8 @@ use gpui::{
 };
 
 use crate::support::{
-    caret_point, character_point, open_shell, paste_payload, place_caret, plain, select, text,
-    with_body,
+    caret_point, character_point, open_shell, page_menu_downs, paste_payload, place_caret, plain,
+    select, text, with_body,
 };
 
 /// A right click at `at`, which opens `EditorView`'s page context menu.
@@ -30,18 +30,7 @@ fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// Chooses the enabled item named `label` from `EditorView`'s open page context menu.
 fn choose_page_menu_item(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) {
-    let enabled: Vec<&'static str> = view.read_with(cx, |view, _| {
-        view.page_menu()
-            .into_iter()
-            .flatten()
-            .filter(|&(_, enabled)| enabled)
-            .map(|(item, _)| item.label())
-            .collect()
-    });
-    let downs = 1 + enabled
-        .iter()
-        .position(|&item| item == label)
-        .unwrap_or_else(|| panic!("{label} is enabled in {enabled:?}"));
+    let downs = page_menu_downs(view, cx, label);
     cx.simulate_keystrokes(&vec!["down"; downs].join(" "));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();

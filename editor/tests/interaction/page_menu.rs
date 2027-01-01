@@ -5,13 +5,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use f_office_editor::contract::{EditorCommand, HostAction, UiDialog};
+use f_office_editor::contract::{EditingMode, EditorCommand, HostAction, UiDialog};
 use f_office_editor::view::{EditorView, PageMenuItem};
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 
 use crate::support::{
-    bold_runs, caret_point, character_point, dispatch, linked, open, place_caret, plain, select,
-    selection, text,
+    bold_runs, caret_point, character_point, dispatch, linked, open, page_menu_downs,
+    page_menu_reached, place_caret, plain, select, selection, text,
 };
 
 /// A right click at `at`, a press and a release of the secondary button, which opens the menu.
@@ -24,18 +24,7 @@ fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 /// Chooses the item named `label` of the open menu with its keys: Down to each enabled item up
 /// to it, which skips the disabled ones, and Enter.
 fn choose(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) {
-    let enabled: Vec<&'static str> = view.read_with(cx, |view, _| {
-        view.page_menu()
-            .into_iter()
-            .flatten()
-            .filter(|&(_, enabled)| enabled)
-            .map(|(item, _)| item.label())
-            .collect()
-    });
-    let downs = 1 + enabled
-        .iter()
-        .position(|&item| item == label)
-        .unwrap_or_else(|| panic!("{label} is enabled in {enabled:?}"));
+    let downs = page_menu_downs(view, cx, label);
     cx.simulate_keystrokes(&vec!["down"; downs].join(" "));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -45,27 +34,14 @@ fn choose(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) {
 /// to the menu as [`choose`] does, Right into it, which takes its first item, Down to the item
 /// and Enter.
 fn choose_in(view: &Entity<EditorView>, cx: &mut VisualTestContext, menu: &str, label: &str) {
-    let (downs, items) = view.read_with(cx, |view, _| {
-        let enabled: Vec<PageMenuItem> = view
-            .page_menu()
-            .into_iter()
-            .flatten()
-            .filter(|(_, enabled)| *enabled)
-            .map(|(item, _)| item)
-            .collect();
-        let index = enabled
-            .iter()
-            .position(|item| item.label() == menu)
-            .unwrap_or_else(|| panic!("{menu} is enabled"));
-        let items: Vec<&'static str> = enabled[index]
-            .submenu()
-            .expect("the item opens a menu")
-            .into_iter()
-            .flatten()
-            .map(|item| item.label())
-            .collect();
-        (index + 1, items)
-    });
+    let downs = page_menu_downs(view, cx, menu);
+    let items: Vec<&'static str> = page_menu_reached(view, cx)[downs - 1]
+        .submenu()
+        .expect("the item opens a menu")
+        .into_iter()
+        .flatten()
+        .map(|item| item.label())
+        .collect();
     let within = items
         .iter()
         .position(|&item| item == label)
@@ -104,6 +80,80 @@ fn labels(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<String> 
 /// The clipboard's plain text.
 fn clipboard_text(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// A click on the element that the test name `selector` marks, such as an icon of the menu's
+/// row Paste options.
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} shows"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The menu's row Paste options shows Word's three icons: each pastes the clipboard its way,
+/// closes the menu and gives the page the keys again, and Enter on the row pastes with the
+/// source formatting.
+#[gpui::test]
+fn the_icons_of_the_page_menu_s_paste_options_paste_each_their_way(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &plain(&["one two", "end"]));
+    select(&view, cx, 4, 7);
+    dispatch(&view, cx, EditorCommand::ToggleBold);
+    dispatch(&view, cx, EditorCommand::Copy);
+    let after_end = caret_point(&view, cx, 11);
+    right_click(cx, after_end);
+    for icon in [
+        "page-menu-paste-source",
+        "page-menu-paste-merge",
+        "page-menu-paste-text",
+    ] {
+        assert!(cx.debug_bounds(icon).is_some(), "{icon} shows");
+    }
+    click(cx, "page-menu-paste-source");
+    assert_eq!(text(&view, cx), "one two\nend two");
+    assert_eq!(bold_runs(&view, cx), ["two", "two"], "with its bold");
+    assert!(!view.read_with(cx, |view, _| view.page_menu_open()));
+    cx.simulate_input("!");
+    assert_eq!(text(&view, cx), "one two\nend two!", "the caret has the keys");
+
+    let after_all = caret_point(&view, cx, 16);
+    right_click(cx, after_all);
+    choose(&view, cx, "Paste");
+    assert_eq!(
+        text(&view, cx).matches("two").count(),
+        3,
+        "Enter on the row pastes as Paste does"
+    );
+    assert_eq!(bold_runs(&view, cx).len(), 3, "with its bold");
+}
+
+/// While the document is only shown, the items that change it are disabled: the icons of the
+/// row Paste options paste nothing, and the menu keeps Copy.
+#[gpui::test]
+fn the_page_menu_of_a_shown_document_disables_the_items_that_edit(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &plain(&["one two three"]));
+    dispatch(&view, cx, EditorCommand::Copy);
+    dispatch(
+        &view,
+        cx,
+        EditorCommand::SetEditingMode(EditingMode::Viewing),
+    );
+    let on_two = character_point(&view, cx, 5);
+    select(&view, cx, 4, 7);
+    right_click(cx, on_two);
+    assert_eq!(
+        labels(&view, cx),
+        [
+            "[Cut], Copy, [Paste], [Merge formatting], [Paste without formatting], [Delete]",
+            "[Insert link], [New comment]",
+            "[Clear formatting]"
+        ]
+    );
+    click(cx, "page-menu-paste-text");
+    assert_eq!(text(&view, cx), "one two three", "nothing pasted");
+    choose(&view, cx, "Copy");
+    assert_eq!(clipboard_text(cx).as_deref(), Some("two"));
 }
 
 #[gpui::test]
@@ -183,7 +233,7 @@ fn paste_without_formatting_and_clear_formatting_from_the_page_menu(cx: &mut Tes
     assert_eq!(bold_runs(&view, cx), ["two"]);
 
     right_click(cx, after_end);
-    choose(&view, cx, "Paste without formatting");
+    click(cx, "page-menu-paste-text");
     assert_eq!(text(&view, cx), "one two\nend two");
     assert_eq!(bold_runs(&view, cx), ["two"], "the pasted text is plain");
 
