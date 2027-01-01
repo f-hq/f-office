@@ -13697,6 +13697,7 @@ fn paints_data_label_box_fill_border_shadow_and_excludes_legend_key() {
         &mut Warnings::new(),
     );
     let box_look = DataLabelBox {
+        tail: None,
         look: ShapeLook::plain(Geometry::Rect, Some(fill_rgb), Some((line_rgb, points(1)))),
         gradient: None,
         shadow,
@@ -13777,6 +13778,264 @@ fn paints_data_label_box_fill_border_shadow_and_excludes_legend_key() {
     assert!(key_boxes[0].x > plain_boxes[0].x);
 }
 
+/// The fill of the callouts that [`callout_labels`] gives.
+const CALLOUT_FILL: Rgb = Rgb {
+    r: 0xFF,
+    g: 0xFF,
+    b: 0xCC,
+};
+
+/// `labels` in callouts with a tail to their points, each moved by `moves` in shares of the
+/// chart's width and height.
+fn callout_labels(mut labels: DataLabelText, moves: &[(&str, &str)]) -> SeriesLabels {
+    use crate::chart::{
+        DataLabelBox, LabelTail, PointLabelLayout, PointLabelOverride, PointLabelSpec,
+    };
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+
+    labels.box_look = Some(Box::new(DataLabelBox {
+        look: ShapeLook::plain(
+            Geometry::Rect,
+            Some(CALLOUT_FILL),
+            Some((Rgb::BLACK, points(1))),
+        ),
+        gradient: None,
+        shadow: None,
+        tail: Some(LabelTail::Point),
+    }));
+    let shifted = |&(dx, dy): &(&str, &str)| {
+        PointLabelOverride::Custom(Box::new(PointLabelSpec {
+            label: labels.clone(),
+            rich_lines: None,
+            layout: PointLabelLayout::Offset {
+                dx: decimal(dx),
+                dy: decimal(dy),
+            },
+        }))
+    };
+    let overrides = moves.iter().map(shifted).enumerate().collect();
+    labels.point_overrides = overrides;
+    SeriesLabels::Values(Box::new(labels))
+}
+
+/// The items of `chart` in a frame of 432 by 252 pt.
+fn callout_chart_items(chart: &Columns) -> Vec<Item> {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut out = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartPies::Inscribed)
+                .with_variant(ChartDataLabels::OuterEnd)
+        },
+        |layout| out = layout.columns(chart, frame).map(|(items, _)| items),
+    );
+    out.unwrap()
+}
+
+/// The points of each path of `items` and of its groups in `color`.
+fn path_points(items: &[Item], color: Rgb) -> Vec<Vec<Point>> {
+    let points_of = |item: &Item| match item {
+        Item::Path(path) if path.color == color => Some(
+            (path.commands.iter())
+                .filter_map(|command| match *command {
+                    PathCommand::MoveTo(point) | PathCommand::LineTo(point) => Some(point),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => None,
+    };
+    (items.iter())
+        .flat_map(|item| match item {
+            Item::Group(group) => group.items.as_slice(),
+            other => std::slice::from_ref(other),
+        })
+        .filter_map(points_of)
+        .collect()
+}
+
+/// Whether one of `points` lies within a twentieth of a point of `tip`.
+fn holds_tip(points: &[Point], tip: Point) -> bool {
+    let near = Length::from_units(Length::UNITS_PER_POINT / 20);
+    let apart = |a: Length, b: Length| (a - b).max(b - a);
+    (points.iter()).any(|point| apart(point.x, tip.x) < near && apart(point.y, tip.y) < near)
+}
+
+#[test]
+fn draws_the_tails_of_callouts_to_bars_segments_lines_and_areas() {
+    let stack = |stacking| ChartGroup::Columns {
+        gap: 150,
+        overlap: if stacking == BarStacking::Clustered {
+            0
+        } else {
+            100
+        },
+        stacking,
+    };
+    let tails = |group, series: usize, labels: DataLabelText, moves: &[(&str, &str)]| {
+        let mut chart = three_reds(group);
+        chart.legend = None;
+        chart.series[series].labels = callout_labels(labels, moves);
+        let items = callout_chart_items(&chart);
+        let bars: Vec<_> = (items.iter())
+            .filter_map(|item| match item {
+                Item::Rect(rect) if usize::from(rect.color.r) == series + 1 => Some(rect.clone()),
+                _ => None,
+            })
+            .collect();
+        (path_points(&items, CALLOUT_FILL), bars)
+    };
+    let values = outside_end_values_text;
+    let far = [("0.1", "-0.2"), ("-0.15", "-0.3")];
+
+    // In a clustered column, 14.4 pt below the middle of its top.
+    let (callouts, bars) = tails(stack(BarStacking::Clustered), 2, values(), &far);
+    assert_eq!((callouts.len(), bars.len()), (2, 2));
+    let middle = |rect: &f_office_paint::Rect| rect.x + rect.width.div_toward_zero(2);
+    // The bars stand on dots of the device, which move them by up to 0.12 pt.
+    let near = |points: &[Point], x: Length, y: Length| {
+        let dot = Length::from_units(Length::UNITS_PER_POINT * 13 / 100);
+        points.iter().any(|point| {
+            (point.x - x).max(x - point.x) < dot && (point.y - y).max(y - point.y) < dot
+        })
+    };
+    for (callout, bar) in callouts.iter().zip(&bars) {
+        assert!(near(
+            callout,
+            middle(bar),
+            bar.y + crate::params::CHART_CALLOUT_BAR_DEPTH
+        ));
+    }
+
+    // In the middle segment of a stack, a side; at the top of the stack, its free end.
+    let mut centered = values();
+    centered.position = crate::chart::DataLabelPosition::Center;
+    let up = [("0.1", "-0.9"), ("-0.15", "-0.9")];
+    let (callouts, bars) = tails(stack(BarStacking::Stacked), 1, centered.clone(), &up);
+    let half = |rect: &f_office_paint::Rect| rect.y + rect.height.div_toward_zero(2);
+    assert!(near(
+        &callouts[0],
+        bars[0].x + bars[0].width,
+        half(&bars[0])
+    ));
+    assert!(near(&callouts[1], bars[1].x, half(&bars[1])));
+    let (callouts, bars) = tails(stack(BarStacking::Stacked), 2, centered, &up);
+    for (callout, bar) in callouts.iter().zip(&bars) {
+        assert!(near(callout, middle(bar), bar.y));
+    }
+}
+
+#[test]
+fn draws_the_tails_of_callouts_to_the_points_of_areas_and_the_rims_of_pies() {
+    use crate::chart::{DataLabelPosition, PieLabelPlace};
+
+    // The first area's point, and the middle of the same band in a stack, where the label
+    // would stand.
+    let area = |stacking| {
+        let mut chart = three_reds(ChartGroup::Areas {
+            stacking,
+            mid_cat: true,
+            outlines: Vec::new(),
+            drop_lines: None,
+        });
+        chart.legend = None;
+        chart.series.truncate(1);
+        let mut labels = outside_end_values_text();
+        labels.position = DataLabelPosition::Default;
+        chart.series[0].labels = callout_labels(labels, &[("0.2", "-0.3"), ("-0.2", "-0.2")]);
+        let items = callout_chart_items(&chart);
+        let outline = path_points(&items, Rgb { r: 1, g: 0, b: 0 }).concat();
+        let callouts = path_points(&items, CALLOUT_FILL);
+        let left = outline.iter().map(|point| point.x).min().unwrap();
+        let ends = || {
+            (outline.iter())
+                .filter(|point| point.x == left)
+                .map(|point| point.y)
+        };
+        (
+            callouts[0].clone(),
+            left,
+            (ends().min().unwrap(), ends().max().unwrap()),
+        )
+    };
+    let (callout, x, (top, _)) = area(BarStacking::Clustered);
+    assert!(holds_tip(&callout, Point { x, y: top }));
+    let (callout, x, (top, bottom)) = area(BarStacking::Stacked);
+    let y = top + (bottom - top).div_toward_zero(2);
+    assert!(holds_tip(&callout, Point { x, y }));
+
+    // The first of two halves of a pie has its bisector to the right, where its rim is the
+    // right end of the circle. Each tail ends there or opposite, on the circle's middle line.
+    let SeriesLabels::Values(labels) = callout_labels(
+        pie_value_label(DataLabelPosition::Center),
+        &[("0.3", "-0.3"), ("-0.3", "-0.3")],
+    ) else {
+        panic!("callouts show values");
+    };
+    let (_, items) = lay_out_pie(&[50, 50], *labels, PieLabelPlace::Center, None);
+    let circle = (items.iter())
+        .filter_map(|item| match item {
+            Item::Path(path) if path.color != CALLOUT_FILL => Some(path),
+            _ => None,
+        })
+        .flat_map(|path| path.commands.iter())
+        .filter_map(|command| match *command {
+            PathCommand::CubicTo(_, _, end) => Some(end),
+            _ => None,
+        });
+    let right = circle.max_by_key(|point| point.x).unwrap();
+    let callouts = path_points(&items, CALLOUT_FILL);
+    assert!(holds_tip(&callouts[0], right));
+}
+
+#[test]
+fn turns_a_move_of_a_negative_values_label_around() {
+    let place = |group, value: &str, direction: (&str, &str)| {
+        let mut chart = three_reds(group);
+        chart.series.truncate(1);
+        chart.series[0].values = vec![Some(decimal(value)), Some(decimal("9"))];
+        let run = |moves: &[(&str, &str)]| {
+            let mut chart = chart.clone();
+            chart.series[0].labels = callout_labels(outside_end_values_text(), moves);
+            let items = callout_chart_items(&chart);
+            let found = items.into_iter().find_map(|item| match item {
+                Item::Glyphs(run)
+                    if run.text == value.replace('-', "\u{2212}") || run.text == value =>
+                {
+                    run.glyphs.first().map(|glyph| (glyph.x, glyph.y))
+                }
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let (still, moved) = (run(&[]), run(&[direction]));
+        (moved.0 - still.0, moved.1 - still.1)
+    };
+    let columns = |stacking| ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking,
+    };
+    let move_up = ("0", "-0.1");
+    for stacking in [BarStacking::Clustered, BarStacking::Stacked] {
+        assert!(place(columns(stacking), "5", move_up).1 < points(-20));
+        assert!(place(columns(stacking), "-5", move_up).1 > points(20));
+    }
+    let bars = || ChartGroup::Bars {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    };
+    assert!(place(bars(), "5", ("-0.1", "0")).0 < points(-20));
+    assert!(place(bars(), "-5", ("-0.1", "0")).0 > points(20));
+}
+
 #[test]
 fn boxed_pie_best_fit_places_full_box_inward_relative_to_plain_label() {
     use crate::chart::{
@@ -13794,6 +14053,7 @@ fn boxed_pie_best_fit_places_full_box_inward_relative_to_plain_label() {
         };
         if with_box {
             labels.box_look = Some(Box::new(DataLabelBox {
+                tail: None,
                 look: ShapeLook::plain(
                     Geometry::Rect,
                     Some(Rgb::from_hex("404040").unwrap()),

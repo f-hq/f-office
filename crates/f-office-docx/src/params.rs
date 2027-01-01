@@ -1099,6 +1099,27 @@ pub const CHART_LEADER_SIDE_GAP: Length = emus(19_050);
 /// - status: measured
 pub const CHART_LEADER_BEND: Length = emus(57_150);
 
+/// How far inside the outer end of a clustered bar or column the tail of its data label in the
+/// shape of a callout ends, when the bar is longer than this.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_CALLOUT_BAR_DEPTH: Length = emus(182_880);
+
+/// Where the tail of a rectangular callout leaves a side of its box: the parts of the side, and
+/// the two parts between which it leaves in the left or upper half, and in the right or lower one.
+///
+/// - unit: parts of the side
+/// - status: measured
+pub const CHART_CALLOUT_TAIL_PARTS: (i64, [[i64; 2]; 2]) = (12, [[2, 5], [7, 10]]);
+
+/// Where the tail of a rectangular callout ends that writes one of the two places only: from the
+/// middle of its box, in shares of the width and of the height.
+///
+/// - unit: 1/100,000 of the side
+/// - status: specified
+pub const CHART_CALLOUT_ADJUSTS: [i64; 2] = [-20_833, 62_500];
+
 /// How far the start of a pie's leader line on its slice's arc must lie from the label's text
 /// for the label to get a line: beside the text (from its left or right side), or above or below
 /// its lines (from the top of the first line or the bottom of the last). A label whose line

@@ -29,6 +29,7 @@ use super::best_fit::{
     BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, best_fit_classified,
     on_frame_pixels,
 };
+use super::callouts::LabelTip;
 use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
@@ -467,7 +468,7 @@ impl Layout<'_> {
             self.push_resolved_label(
                 &mut items,
                 (labels, &point, key_fill),
-                (layout, frame, leader),
+                (layout, frame, leader, Some(LabelTip::At(anchor))),
                 |extent, lines| {
                     let (room, auto_height) = label_box_size(
                         (extent.width, extent.line_count),
@@ -682,7 +683,8 @@ impl Layout<'_> {
             if let Some(box_look) = labels.box_look.as_deref()
                 && let Some(rect) = label.label_box_rect(place, insets)
             {
-                self.push_label_box(box_look, rect, frame, &mut items);
+                let tip = surface.and_then(|surface| surface.rim(slice.0, pull));
+                self.push_label_box(box_look, (rect, tip), frame, &mut items);
             }
             label.push(&mut items, place, self.label_looks())?;
         }
@@ -860,6 +862,23 @@ enum PieSurface<'a> {
 }
 
 impl PieSurface<'_> {
+    /// The point of the rim at `bisector` of the slice pulled out by `pull` percent: on the
+    /// circle, or on the edge of the top face of a 3-D pie, where its labels count from
+    /// ([`PiePicture::label_point`]).
+    fn rim(self, bisector: i64, pull: u32) -> Option<Point> {
+        match self {
+            Self::Circle(center, radius) => {
+                let apex = slice_center(center, radius, bisector, pull)?;
+                Some(circle_arc(apex, radius, [bisector, 0])?.0)
+            }
+            Self::Picture(picture) => {
+                let (rim, _) =
+                    picture.label_point(bisector, (CHART_PIE_3D_LABEL_UNITS, pull), false)?;
+                Some(rim)
+            }
+        }
+    }
+
     /// Classifies whether `text` fits inside the slice `(bisector, swing)` pulled out by `pull`
     /// percent or falls back outside the pie.
     fn classify(
@@ -2648,6 +2667,41 @@ mod tests {
                 y: points(4_350 + 750),
             })
         );
+    }
+
+    #[test]
+    fn puts_the_tip_of_a_callout_on_the_edge_of_a_3d_pies_top_face() {
+        let plot = Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: points(30_000),
+            bottom: points(20_000),
+        };
+        let view = crate::chart::PieView {
+            tilt: 30,
+            field_of_view: 0,
+            height_percent: 100,
+        };
+        let red = super::SolidPaint::opaque(f_office_paint::Rgb { r: 255, g: 0, b: 0 });
+        let picture = super::PiePicture::of(
+            plot,
+            view,
+            &[(0, super::FULL_TURN)],
+            (
+                &[super::SlicePaint::Solid(red)],
+                &[crate::layout::decisions::SliceStroke::None],
+            ),
+            &[0],
+            &f_office_drawingml::color::SchemeColors::default(),
+        )
+        .unwrap();
+        let front = super::QUARTER_TURN;
+        let rim = super::PieSurface::Picture(&picture).rim(front, 0).unwrap();
+        let (center, _) = picture.label_point(front, (0, 0), false).unwrap();
+        assert!(rim.x == center.x && rim.y > center.y);
+        // A leader line starts lower there, on the wall.
+        let wall = picture.leader_start(front, 0).unwrap();
+        assert!(wall.y > rim.y + points(500));
     }
 
     #[test]

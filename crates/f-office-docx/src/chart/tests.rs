@@ -8493,6 +8493,68 @@ fn reads_data_label_box_fill_border_and_shadow_under_style_two() {
 }
 
 #[test]
+fn reads_the_tail_of_a_label_in_the_shape_of_a_rectangular_callout() {
+    use super::LabelTail;
+    use crate::quirks::ChartStyleLook;
+
+    let shape = |preset: &str, adjusts: &str| {
+        format!(
+            r#"<c:extLst><c:ext uri="{{CE6537A1-D6FC-4f65-9D91-7224C49458BB}}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:spPr><a:prstGeom prst="{preset}"><a:avLst>{adjusts}</a:avLst></a:prstGeom></c15:spPr></c:ext></c:extLst>"#
+        )
+    };
+    let point = |idx: usize, content: &str| {
+        format!(
+            r#"<c:dLbl><c:idx val="{idx}"/>{content}<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbl>"#
+        )
+    };
+    // The extension stands where `read_series_label_box` writes the labels' flags after it, which
+    // the reader takes in any order.
+    let labels = read_series_label_box(
+        &[
+            point(0, &shape("wedgeRectCallout", "")),
+            point(1, SAMPLE_LABEL_BOX_SPPR),
+            point(
+                2,
+                &format!(
+                    "{SAMPLE_LABEL_BOX_SPPR}{}",
+                    shape(
+                        "wedgeRectCallout",
+                        r#"<a:gd name="adj2" fmla="val -90000"/>"#
+                    )
+                ),
+            ),
+            point(
+                3,
+                &format!("{SAMPLE_LABEL_BOX_SPPR}{}", shape("ellipse", "")),
+            ),
+            SAMPLE_LABEL_BOX_SPPR.to_owned(),
+            shape("wedgeRectCallout", ""),
+        ]
+        .concat(),
+        ChartStyleLook::StyleTwo,
+    );
+    let tail = |label: &super::DataLabelText| label.box_look.as_deref().unwrap().tail;
+    assert_eq!(tail(&labels), Some(LabelTail::Point));
+    let tails: Vec<_> = (labels.point_overrides.iter())
+        .map(|(idx, over)| match over {
+            super::PointLabelOverride::Custom(spec) => (*idx, tail(&spec.label)),
+            super::PointLabelOverride::Deleted => panic!("no label is deleted"),
+        })
+        .collect();
+    // A label without a look of its own takes that of the series with its tail. One with its
+    // own look has the tail of its own shape only.
+    assert_eq!(
+        tails,
+        [
+            (0, Some(LabelTail::Point)),
+            (1, None),
+            (2, Some(LabelTail::Written([None, Some(-90_000)]))),
+            (3, None),
+        ]
+    );
+}
+
+#[test]
 fn point_label_sppr_replaces_series_box_wholesale() {
     use crate::quirks::ChartStyleLook;
 

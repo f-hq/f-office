@@ -38,6 +38,7 @@ use f_office_units::{Edges, Length};
 use super::bars::{
     BarSpans, bar_unit_room, horizontal_category_max_lines, horizontal_category_skip,
 };
+use super::callouts::LabelTip;
 use super::categories::CategoryForm;
 use super::labels::{
     LabelExtent, LabelPoint, category_name_at, centered_data_label_place, data_label_place,
@@ -760,19 +761,17 @@ impl Layout<'_> {
                 (clusters, spans, axis, value_span, depth_anchor),
                 picture,
             )?;
-            let leader = series_labels
-                .leader_lines
-                .as_ref()
+            let front = column_3d_front_box(
+                (horizontal, category, (index, slot_index), value),
+                (clusters, spans, axis, value_span, depth_anchor),
+                picture,
+            );
+            let (x, y) = orient_pair(horizontal, (band_anchor, val_anchor_pt));
+            let leader = (series_labels.leader_lines.as_ref())
                 .filter(|_| !stacked)
-                .and_then(|lines| {
-                    let bar = column_3d_front_box(
-                        (horizontal, category, (index, slot_index), value),
-                        (clusters, spans, axis, value_span, depth_anchor),
-                        picture,
-                    )?;
-                    let (x, y) = orient_pair(horizontal, (band_anchor, val_anchor_pt));
-                    Some(LabelLeader::bar(lines, Point { x, y }, bar))
-                });
+                .and_then(|lines| Some(LabelLeader::bar(lines, Point { x, y }, front?)));
+            let tip =
+                front.map(|front| LabelTip::of_front((Point { x, y }, front), bar_dir, stacked));
             let key_fill = KeyFill::of_point(&series.fill, cat_idx);
             let point = LabelPoint {
                 series_name: series.name.as_deref(),
@@ -786,7 +785,7 @@ impl Layout<'_> {
             self.push_resolved_label(
                 items,
                 (labels, &point, key_fill),
-                (layout, frame, leader),
+                (layout, frame, leader, tip),
                 |extent, lines| {
                     place_3d_data_label(
                         (bar_dir, stacked),

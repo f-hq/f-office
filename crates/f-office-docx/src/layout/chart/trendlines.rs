@@ -597,7 +597,7 @@ impl Layout<'_> {
         let box_h = Length::from_units(base_metrics.line.units() * line_count) + inset_y + inset_y;
         let rect = place_trendline_label_box(lbl, (box_w, box_h), end_pt, (plot, frame));
         if let Some(box_look) = &lbl.box_look {
-            self.push_label_box(box_look, rect, frame, items);
+            self.push_label_box(box_look, (rect, None), frame, items);
         }
         paint_trendline_lines(
             shaped,

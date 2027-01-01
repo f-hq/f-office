@@ -8,6 +8,7 @@ use f_office_paint::{FillRule, Group, Item, PathCommand, PathItem, Point, stroke
 use f_office_units::{Edges, Length};
 
 use super::bars::stacked_line_values;
+use super::callouts::LabelTip;
 use super::labels::{LabelPoint, category_name_at, centered_label_place, resolve_point_label};
 use super::legend::KeyFill;
 use super::{BarDirection, BarPaint, ValueAxis, bar_paint_styled, pattern_item};
@@ -528,6 +529,8 @@ impl Layout<'_> {
                     cross,
                     chart.axis_forms.is_reversed(),
                 )?;
+                let point_y = axis.along(y_span, value).filter(|_| !is_stacked);
+                let tip = Some(LabelTip::in_area(x, (mid_y, point_y)));
                 let point = LabelPoint {
                     series_name: series.name.as_deref(),
                     category_name: category_name_at(chart, cat),
@@ -540,7 +543,7 @@ impl Layout<'_> {
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, key_fill),
-                    (layout, frame, None),
+                    (layout, frame, None, tip),
                     |extent, lines| {
                         centered_label_place(
                             (x, mid_y),

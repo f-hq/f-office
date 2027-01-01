@@ -15,6 +15,7 @@ use f_office_paint::{Glyph, GlyphRun, Item, Point, Rgb};
 use f_office_units::{Edges, Length};
 
 use super::bars::{BarSpans, stacked_line_values};
+use super::callouts::LabelTip;
 use super::categories;
 use super::leaders::{LabelLeader, label_text_box};
 use super::legend::{KeyFill, filled_key_item};
@@ -22,7 +23,7 @@ use super::order::{self, LetterScript};
 use super::pie::SlicePercents;
 use super::wrap::{WrapOutcome, WrapRules, wrap_text};
 use super::{
-    Across, BarDirection, Clusters, LabelLines, ONE, ValueAxis, category_props, chart_props,
+    Across, BarDirection, Clusters, LabelLines, ONE, ValueAxis, ZERO, category_props, chart_props,
     marker_size, share, styled_props,
 };
 use crate::character_class::CharacterClass;
@@ -223,12 +224,18 @@ impl Layout<'_> {
     /// leader line of `leader` when the manual layout moves an upright label and the target
     /// draws one ([`Self::label_leader_items`]), the legend key in `key_fill` where the label
     /// shows it ([`LabelKey`]), and its text. An upright label keeps its text box ([`label_text_box`]) inside the chart frame `frame`
-    /// ([`kept_in_frame`]). `None` when the label shows a key and `key_fill` is `None`.
+    /// ([`kept_in_frame`]). The tail of a box in the shape of a callout ends at `tip`. `None`
+    /// when the label shows a key and `key_fill` is `None`.
     pub(super) fn push_resolved_label(
         &mut self,
         items: &mut Vec<Item>,
         (labels, point, key_fill): (&DataLabelText, &LabelPoint<'_>, Option<KeyFill<'_>>),
-        (layout, frame, leader): (PointLabelLayout, Edges<Length>, Option<LabelLeader<'_>>),
+        (layout, frame, leader, tip): (
+            PointLabelLayout,
+            Edges<Length>,
+            Option<LabelLeader<'_>>,
+            Option<LabelTip>,
+        ),
         auto_place: impl FnOnce(LabelExtent, LabelLines) -> Option<(Length, Length)>,
     ) -> Option<()> {
         let label = self.shaped_label((labels, point), (frame, key_fill))?;
@@ -253,7 +260,12 @@ impl Layout<'_> {
         if let Some(box_look) = labels.box_look.as_deref()
             && let Some(rect) = label.label_box_rect(place, labels.insets)
         {
-            self.push_label_box(box_look, rect, frame, items);
+            let moved = Point {
+                x: place.0 - placed.0,
+                y: place.1 - placed.1,
+            };
+            let tip = tip.map(|tip| tip.point(rect, moved));
+            self.push_label_box(box_look, (rect, tip), frame, items);
         }
         label.push(items, place, self.label_looks())
     }
@@ -364,6 +376,7 @@ impl Layout<'_> {
                 else {
                     continue;
                 };
+                let layout = mirrored_move(layout, value, (&spans, direction));
                 let (first, last) = direction.part_in(
                     plot,
                     clusters.start((category, index))?,
@@ -382,6 +395,11 @@ impl Layout<'_> {
                     )
                     .map(|(start, bar)| LabelLeader::bar(lines, start, bar))
                 });
+                let tip = LabelTip::of_bar(
+                    (axis, direction, plot),
+                    (&spans, (index, category), value),
+                    (first, last),
+                );
                 let key_fill = KeyFill::of_point(&one.fill, cat_idx);
                 let point = LabelPoint {
                     series_name: one.name.as_deref(),
@@ -395,7 +413,7 @@ impl Layout<'_> {
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, key_fill),
-                    (layout, frame, leader),
+                    (layout, frame, leader, tip),
                     |extent, lines| {
                         bar_data_label_place(
                             (axis, direction, plot, frame),
@@ -465,7 +483,7 @@ impl Layout<'_> {
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
-                    (layout, frame, leader),
+                    (layout, frame, leader, Some(LabelTip::At(Point { x, y }))),
                     |extent, lines| {
                         line_data_label_place(
                             (x, y),
@@ -526,7 +544,7 @@ impl Layout<'_> {
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
-                    (layout, frame, leader),
+                    (layout, frame, leader, Some(LabelTip::At(Point { x, y }))),
                     |extent, lines| {
                         line_data_label_place(
                             (x, y),
@@ -1130,6 +1148,32 @@ pub(super) fn resolve_point_label(
     labels
         .show_default
         .then_some((labels, None, PointLabelLayout::Automatic))
+}
+
+/// The manual layout `layout` of the label of a flat bar with the value `value`. The target turns
+/// a move of a negative value's label around: along a clustered bar, away from its end for one
+/// toward it, and up for down in a stack of either direction.
+fn mirrored_move(
+    layout: PointLabelLayout,
+    value: Decimal,
+    (spans, direction): (&BarSpans, BarDirection),
+) -> PointLabelLayout {
+    let PointLabelLayout::Offset { dx, dy } = layout else {
+        return layout;
+    };
+    if value >= ZERO {
+        return layout;
+    }
+    let turned = |share: Decimal| Decimal {
+        digits: -share.digits,
+        ..share
+    };
+    match (spans, direction) {
+        (BarSpans::Clustered, BarDirection::Right) => {
+            PointLabelLayout::Offset { dx: turned(dx), dy }
+        }
+        _ => PointLabelLayout::Offset { dx, dy: turned(dy) },
+    }
 }
 
 /// Applies a per-point manual layout (`Offset` or `Edge`) in chart-frame fractions to the

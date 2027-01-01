@@ -369,7 +369,7 @@ fn read_label_markup(reader: &mut PartReader, lbl: NodeId) -> TrendlineLabelMark
         });
     let box_look = doc
         .child(lbl, C, "spPr")
-        .and_then(|sp| read_label_box(doc, sp));
+        .and_then(|sp| read_label_box(doc, sp, None));
     let tx_pr = doc.child(lbl, C, "txPr");
     let def_rpr = tx_pr
         .and_then(|t| doc.child(t, A, "p"))

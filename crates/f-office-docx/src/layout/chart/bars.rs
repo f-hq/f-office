@@ -60,6 +60,21 @@ impl BarSegments {
         *self.0.get(s)?.get(c)?
     }
 
+    /// Whether the base and the outer end of the segment of `(series, category)` touch no other
+    /// segment of its category that has a length. `None` when the segment is blank.
+    pub(super) fn free_ends(&self, (series, category): (i64, i64)) -> Option<[bool; 2]> {
+        let (from, to) = self.get(series, category)?;
+        let own = usize::try_from(series).ok()?;
+        let at = usize::try_from(category).ok()?;
+        let others = self.0.iter().enumerate().filter(|&(index, _)| index != own);
+        let ends: Vec<Decimal> = others
+            .filter_map(|(_, row)| *row.get(at)?)
+            .filter(|(from, to)| from != to)
+            .flat_map(|(from, to)| [from, to])
+            .collect();
+        Some([!ends.contains(&from), !ends.contains(&to)])
+    }
+
     /// Every segment's outer cumulative endpoint `to`, for value-axis scaling.
     pub(super) fn outer_ends(&self) -> impl Iterator<Item = Decimal> + Clone + '_ {
         self.0.iter().flatten().flatten().map(|&(_, to)| to)

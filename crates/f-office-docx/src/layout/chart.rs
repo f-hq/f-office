@@ -1056,7 +1056,7 @@ fn value_axis_line_at_right(chart: &Columns) -> bool {
 
 /// The direction in which a drawn chart's bars run from the category axis to their values.
 /// The categories' bands share the plot area's other side, their **run**, from its start.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarDirection {
     /// Up, as a column chart's bars stand: the value axis from the plot area's bottom up to
     /// its top, and the run from its left edge across to its right edge.
@@ -4684,11 +4684,12 @@ impl Layout<'_> {
     /// Appends the painted shape box of a data label (`box_look`) at `rect` inside chart `frame`:
     /// optional outer shadow clipped to [`Self::frame_shadow_clip`] when the target draws chart
     /// shadows, followed by its fill (linear gradient, preset pattern, or solid color) and its
-    /// perimeter border.
-    pub(super) fn push_label_box(
+    /// perimeter border. A box in the shape of a callout has its tail to `tip`
+    /// ([`callouts::callout_items`]).
+    fn push_label_box(
         &self,
         box_look: &DataLabelBox,
-        rect: Edges<Length>,
+        (rect, tip): (Edges<Length>, Option<Point>),
         frame: Edges<Length>,
         items: &mut Vec<Item>,
     ) {
@@ -4697,7 +4698,12 @@ impl Layout<'_> {
         }
         let looks = (&self.shaper.theme().shapes, &self.context.quirks);
         let mut box_items = Vec::new();
-        if let Some(gradient) = &box_look.gradient {
+        let callout = (box_look.tail)
+            .and_then(|tail| callouts::callout_items((&box_look.look, tail), (rect, tip), looks));
+        let plain = callout.is_none();
+        if let Some(callout) = callout {
+            box_items.extend(callout);
+        } else if let Some(gradient) = &box_look.gradient {
             let corners = (
                 Point {
                     x: rect.left,
@@ -4712,7 +4718,9 @@ impl Layout<'_> {
         } else {
             push_box_fill(&box_look.look, rect, looks, &mut box_items);
         }
-        push_box_border(&box_look.look, rect, looks, &mut box_items);
+        if plain {
+            push_box_border(&box_look.look, rect, looks, &mut box_items);
+        }
         if box_items.is_empty() {
             return;
         }
@@ -6698,6 +6706,7 @@ mod bar_box;
 mod bars;
 mod best_fit;
 mod bubble;
+mod callouts;
 mod categories;
 mod columns_3d;
 mod data_table;

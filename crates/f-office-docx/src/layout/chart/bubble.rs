@@ -7,6 +7,7 @@ use f_office_paint::{Group, Item, Point, Rgb};
 use f_office_units::scale::PERCENT;
 use f_office_units::{Edges, Length};
 
+use super::callouts::LabelTip;
 use super::labels::{LabelPoint, kept_in_frame, line_data_label_place, resolve_point_label};
 use super::leaders::{LabelLeader, label_text_box};
 use super::trendline_math::Fixed;
@@ -309,7 +310,12 @@ impl Layout<'_> {
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
-                    (layout, frame, leader),
+                    (
+                        layout,
+                        frame,
+                        leader,
+                        Some(LabelTip::At(Point { x: cx, y: cy })),
+                    ),
                     |extent, lines| {
                         let place = line_data_label_place(
                             (cx, cy),

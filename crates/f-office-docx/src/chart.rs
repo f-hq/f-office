@@ -2947,7 +2947,7 @@ fn point_box_look(
     fallback: Option<&DataLabelBox>,
 ) -> Option<DataLabelBox> {
     match doc.child(point, C, "spPr") {
-        Some(sp_pr) => read_label_box(doc, sp_pr),
+        Some(sp_pr) => read_label_box(doc, sp_pr, label_tail(doc, point)),
         None => fallback.cloned(),
     }
 }
@@ -3157,7 +3157,7 @@ fn label_markup(
     let emphasis = Emphasis::read(doc, labels);
     let box_look = doc
         .child(labels, C, "spPr")
-        .and_then(|s| read_label_box(doc, s));
+        .and_then(|s| read_label_box(doc, s, label_tail(doc, labels)));
     let text_align = DataLabelTextAlign::of_container(
         doc,
         doc.child(labels, C, "txPr"),
@@ -3214,7 +3214,8 @@ fn label_markup(
 /// Reads the visible shape box (`c:spPr`) of a `<c:dLbls>` or `<c:dLbl>` element: solid or pattern
 /// fill, linear gradient fill, perimeter outline, and optional outer shadow. Returns `None` when
 /// `<c:spPr>` paints neither a fill nor a border (such as `<a:noFill/><a:ln><a:noFill/></a:ln>`).
-fn read_label_box(doc: &Document, sp_pr: NodeId) -> Option<DataLabelBox> {
+/// The box has the tail `tail`.
+fn read_label_box(doc: &Document, sp_pr: NodeId, tail: Option<LabelTail>) -> Option<DataLabelBox> {
     let look = columns_area(ShapeLook::read(
         doc,
         (Some(sp_pr), None),
@@ -3239,6 +3240,33 @@ fn read_label_box(doc: &Document, sp_pr: NodeId) -> Option<DataLabelBox> {
         look,
         gradient,
         shadow,
+        tail,
+    })
+}
+
+/// The tail of the data labels `labels` (`c:dLbls` or `c:dLbl`) whose extension gives them the
+/// shape of a rectangular callout (`c15:spPr`), or `None` for another shape or none.
+fn label_tail(doc: &Document, labels: NodeId) -> Option<LabelTail> {
+    let extensions = doc.child(labels, C, "extLst")?;
+    let shape = doc
+        .child_elements(extensions)
+        .filter(|&extension| doc.is(extension, C, "ext"))
+        .find_map(|extension| doc.child(extension, C15, "spPr"))?;
+    let preset = doc.child(shape, A, "prstGeom")?;
+    if doc.attribute(preset, None, "prst") != Some("wedgeRectCallout") {
+        return None;
+    }
+    let written = |name: &str| {
+        let list = doc.child(preset, A, "avLst")?;
+        let value = doc
+            .child_elements(list)
+            .find(|&guide| doc.attribute(guide, None, "name") == Some(name))?;
+        let formula = doc.attribute(value, None, "fmla")?;
+        formula.strip_prefix("val ")?.trim().parse::<i64>().ok()
+    };
+    Some(match [written("adj1"), written("adj2")] {
+        [None, None] => LabelTail::Point,
+        shares => LabelTail::Written(shares),
     })
 }
 
@@ -4302,6 +4330,19 @@ pub struct DataLabelBox {
     pub gradient: Option<LinearGradient>,
     /// Optional outer shadow (`<a:effectLst><a:outerShdw>`) cast by the label's box.
     pub shadow: Option<OuterShadow>,
+    /// The tail of a box in the shape of a callout, or `None` for a plain rectangle.
+    pub tail: Option<LabelTail>,
+}
+
+/// Where the tail of a data label ends whose box is a rectangular callout (`c15:spPr` with
+/// `<a:prstGeom prst="wedgeRectCallout">`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelTail {
+    /// At the point that the label belongs to, for a callout without adjust values.
+    Point,
+    /// Where the adjust values say: from the middle of the box, in 100,000ths of its width and
+    /// its height, `None` for one that the file leaves to the preset.
+    Written([Option<i64>; 2]),
 }
 
 /// What the data labels that show a series' values set of their text: their own `a:defRPr`, else
