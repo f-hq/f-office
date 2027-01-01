@@ -121,9 +121,7 @@ impl Work<'_> {
         check_unlocked(&self.part, table)?;
         let (from, to) = (one.min(other), one.max(other));
         let grid = self.grid(table);
-        let headers = (grid.iter())
-            .take_while(|row| self.is_header_row(row.node))
-            .count();
+        let headers = self.header_row_count(table);
         if from > headers {
             return Err(Refusal::InvalidValue);
         }
@@ -143,6 +141,13 @@ impl Work<'_> {
         (grid.get(from))
             .and_then(|row| self.row_paragraph(row))
             .ok_or(Refusal::NoSuchElement)
+    }
+
+    /// The number of rows at the top of the table `table` that repeat at the top of each page.
+    pub(in crate::transaction) fn header_row_count(&self, table: NodeKey) -> usize {
+        (self.grid(table).iter())
+            .take_while(|row| self.is_header_row(row.node))
+            .count()
     }
 
     /// Whether the row `row` repeats at the top of each page (`w:tblHeader` that is on).

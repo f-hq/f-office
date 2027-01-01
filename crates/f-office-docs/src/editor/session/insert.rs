@@ -4,9 +4,9 @@
 
 use f_office::edit::{EditLimits, Inline, image_file};
 use f_office::transaction::{
-    Affinity, BuiltInStyle, CellBlock, CellBorderSides, Edit, EditPosition, EditRange, HistoryMode,
-    NewTable, NodeKey, PageSetup, ParagraphProperty, SectionProperty, TableFit, TablePart,
-    VerticalMerge,
+    Affinity, BuiltInStyle, CellBlock, CellBorderSides, CellProperty, Edit, EditPosition,
+    EditRange, HistoryMode, NewTable, NodeKey, PageSetup, ParagraphProperty, SectionProperty,
+    TableFit, TablePart, VerticalMerge,
 };
 use f_office::{BorderLine, BorderSide, BorderStyle, Length, LineStyle, LinkTarget};
 
@@ -291,6 +291,33 @@ impl<H: SourceHost> EditorSession<H> {
             TableEdit::DeleteColumn => Edit::DeleteColumns { first, last },
             TableEdit::DeleteTable => Edit::DeleteTable { table: first },
             TableEdit::MergeCells => Edit::MergeCells { first, last },
+            TableEdit::SplitCells {
+                columns,
+                rows,
+                merge,
+            } => Edit::SplitCells {
+                first,
+                last,
+                columns,
+                rows,
+                merge,
+            },
+            TableEdit::DeleteCells { deletion } => Edit::DeleteCells {
+                first,
+                last,
+                deletion,
+            },
+            TableEdit::SplitTable => Edit::SplitTable { cell: first },
+            TableEdit::RepeatHeaderRows { repeat } => Edit::SetHeaderRows {
+                first,
+                last,
+                repeat,
+            },
+            TableEdit::TextDirection { direction } => {
+                let cells = self.selected_block(None)?.cells;
+                let properties = vec![CellProperty::TextDirection(direction)];
+                return self.commit_here(&[Edit::SetCellProperties { cells, properties }]);
+            }
             TableEdit::DistributeColumns => {
                 return self.commit_here(&[Edit::DistributeColumns { first, last }]);
             }
@@ -322,6 +349,16 @@ impl<H: SourceHost> EditorSession<H> {
             }
         };
         self.commit_to_caret(&[edit])
+    }
+
+    /// Whether Word's Repeat Header Rows is on at the selection, or none where it cannot run:
+    /// away from the tables and below a row of the selection's table that does not repeat. It
+    /// is on when every row of the selection's rows repeats at the top of each page.
+    #[must_use]
+    pub fn header_rows(&self) -> Option<bool> {
+        let block = self.selected_block(Some(TablePart::Rows)).ok()?;
+        let headers = self.source().header_row_count(block.table).ok()?;
+        (block.rows.0 <= headers).then_some(block.rows.1 < headers)
     }
 
     /// The block of table cells that the selection takes (**Cell block**): the cells from the

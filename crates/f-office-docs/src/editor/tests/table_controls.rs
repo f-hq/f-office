@@ -10,7 +10,7 @@ use super::*;
 
 /// A session of a blank document with a table of three rows and three columns, the caret in
 /// the middle cell.
-fn three_by_three() -> EditorSession {
+pub(super) fn three_by_three() -> EditorSession {
     let mut session = EditorSession::blank().unwrap();
     run(
         &mut session,

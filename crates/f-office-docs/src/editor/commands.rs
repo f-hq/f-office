@@ -1,9 +1,9 @@
 //! Unified typed editor commands, view state, and command outcomes.
 
 use f_office::transaction::{
-    BuiltInStyle, CellBorderSides, ChangeScope, EditPosition, EditRange, FindQuery, Fragment,
-    HeaderPages, NodeKey, ObjectOrder, ObjectPlace, ObjectWrap, PageSetup, PasteFormat, StoryKey,
-    TabStopKind,
+    BuiltInStyle, CellBorderSides, CellDeletion, CellTextDirection, ChangeScope, EditPosition,
+    EditRange, FindQuery, Fragment, HeaderPages, NodeKey, ObjectOrder, ObjectPlace, ObjectWrap,
+    PageSetup, PasteFormat, StoryKey, TabStopKind,
 };
 use f_office::{
     Alignment, BorderLine, BorderStyle, Edges, HighlightColor, Length, LineSpacing, LineStyle,
@@ -1126,6 +1126,40 @@ pub enum TableEdit {
     /// first cell holds the texts of the others on lines of their own. Refused for a block of
     /// one cell.
     MergeCells,
+    /// Split each cell of the selection's block, or the one cell that its cells merge into
+    /// first when `merge`, into `columns` cells across and `rows` down, as Word's Split Cells
+    /// does (**Cell split**).
+    SplitCells {
+        /// The cells across that each cell becomes.
+        columns: usize,
+        /// The cells down that each cell becomes.
+        rows: usize,
+        /// Whether the block's cells merge into one cell first, as the dialog's Merge cells
+        /// before split.
+        merge: bool,
+    },
+    /// Delete the cells of the selection's block as Word's Delete Cells does with the choice
+    /// `deletion` (**Cell deletion**).
+    DeleteCells {
+        /// What goes and what moves.
+        deletion: CellDeletion,
+    },
+    /// Split the table above the row of the selection's first cell, as Word's Split Table
+    /// (Ctrl+Shift+Enter) does (**Table split**).
+    SplitTable,
+    /// Make the rows of the selection repeat at the top of each page when `repeat`, or stop
+    /// them, as Word's Repeat Header Rows does: [`crate::EditorSession::header_rows`] says
+    /// whether the command is on and whether it can run.
+    RepeatHeaderRows {
+        /// Whether the rows repeat.
+        repeat: bool,
+    },
+    /// Turn the text of the cells of the selection's block, or make it upright for none, as
+    /// Word's Text Direction does (**Cell text direction**).
+    TextDirection {
+        /// The direction, or none for upright text.
+        direction: Option<CellTextDirection>,
+    },
     /// Give the columns of the selection's block, or of the whole table at a caret, equal
     /// shares of their width, as Word's Distribute Columns does.
     DistributeColumns,

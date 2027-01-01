@@ -670,4 +670,18 @@ impl SourceDocument {
         }
         Ok(self.reading_work(table).table_elements(table))
     }
+
+    /// The number of rows at the top of the table `table` (`w:tbl`) of the current version that
+    /// repeat at the top of each page that it goes on to (**Header row**): the rows from the
+    /// first whose `w:tblHeader` is on, up to the first that does not repeat.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::NoSuchElement`] when `table` is no table.
+    pub fn header_row_count(&self, table: NodeKey) -> Result<usize, Refusal> {
+        if !self.part_of(table).is(table, W, "tbl") {
+            return Err(Refusal::NoSuchElement);
+        }
+        Ok(self.reading_work(table).header_row_count(table))
+    }
 }

@@ -21,6 +21,7 @@ mod review;
 mod selection_boundaries;
 mod steps;
 mod stories;
+mod table_commands;
 mod table_controls;
 mod text;
 mod tracked_ranges;
