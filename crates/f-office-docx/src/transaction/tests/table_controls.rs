@@ -363,6 +363,55 @@ fn autofit_sets_the_widths_of_the_table_and_its_cells() {
     assert!(fixed.contains(r#"<w:tcW w:w="6000" w:type="dxa"/>"#));
 }
 
+/// The package of a table of the cells `A` and `B` whose grid columns have the widths
+/// `widths`, as the file writes them.
+fn table_of_grid(widths: [&str; 2]) -> Vec<u8> {
+    let markup = table(&[1111, 2222], "", &[row(&["A", "B"])])
+        .replace(r#"w:w="1111""#, &format!(r#"w:w="{}""#, widths[0]))
+        .replace(r#"w:w="2222""#, &format!(r#"w:w="{}""#, widths[1]));
+    package(&markup)
+}
+
+/// The body of `original` after the one edit that `edit` makes of its paragraph `A`.
+fn body_after(
+    original: &[u8],
+    edit: &dyn Fn(f_office_xml::NodeKey) -> Edit,
+) -> Result<String, Refusal> {
+    let mut source = open(original);
+    let a = paragraph_of(&source, "A");
+    source
+        .apply(&[edit(a)], None, HistoryMode::New)
+        .map(|_| body(&source))
+}
+
+#[test]
+fn a_grid_width_beyond_the_range_of_a_number_reads_as_none_in_autofit_and_resize() {
+    let huge = table_of_grid;
+    let run = body_after;
+    let fit = |fit: TableFit| move |table| Edit::FitTable { table, fit };
+    let resize = |table| Edit::ResizeTable { table, width: 9000 };
+    for original in [
+        huge(["1000000000000000000", "3000"]),
+        huge(["9223372036854775807", "9223372036854775807"]),
+    ] {
+        let contents = run(&original, &fit(TableFit::Contents)).unwrap_or_default();
+        assert_eq!(contents.matches(r#"w:w="0" w:type="auto""#).count(), 3);
+        assert!(run(&original, &fit(TableFit::Window)).is_ok());
+        assert_eq!(
+            run(&original, &fit(TableFit::FixedWidths)),
+            Err(Refusal::InvalidValue)
+        );
+        assert_eq!(run(&original, &resize), Err(Refusal::InvalidValue));
+    }
+    let window = run(
+        &huge(["1000000000000000000", "3000"]),
+        &fit(TableFit::Window),
+    )
+    .unwrap_or_default();
+    assert!(window.contains(r#"<w:tcW w:w="0" w:type="pct"/>"#));
+    assert!(window.contains(r#"<w:tcW w:w="5000" w:type="pct"/>"#));
+}
+
 #[test]
 fn a_resized_table_keeps_the_shares_of_its_columns() {
     let original = package(&table(

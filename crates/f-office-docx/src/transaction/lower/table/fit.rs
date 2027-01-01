@@ -37,17 +37,27 @@ pub enum TableFit {
 
 /// The widths of `widths` shared out to make `total`, each in proportion to its own, the
 /// twips that the rounding leaves going one each to the columns with the largest remainders,
-/// the first of equal ones first.
+/// the first of equal ones first. None when the widths have no positive sum, or when a share
+/// does not fit the range of the numbers.
 fn scaled(widths: &[i64], total: i64) -> Option<Vec<i64>> {
-    let sum: i64 = widths.iter().sum();
+    let sum = widths
+        .iter()
+        .try_fold(0_i64, |sum, width| sum.checked_add(*width))?;
     if sum <= 0 {
         return None;
     }
-    let mut out: Vec<i64> = widths.iter().map(|width| width * total / sum).collect();
-    let mut left = total - out.iter().sum::<i64>();
+    let products: Vec<i64> = widths
+        .iter()
+        .map(|width| width.checked_mul(total))
+        .collect::<Option<_>>()?;
+    let mut out: Vec<i64> = products.iter().map(|product| product / sum).collect();
+    let mut left = total.checked_sub(
+        out.iter()
+            .try_fold(0_i64, |all, share| all.checked_add(*share))?,
+    )?;
     let mut order: Vec<usize> = (0..widths.len()).collect();
     order.sort_by_key(|index| {
-        let remainder = widths.get(*index).map_or(0, |width| width * total % sum);
+        let remainder = products.get(*index).map_or(0, |product| product % sum);
         (std::cmp::Reverse(remainder), *index)
     });
     for index in order {
@@ -124,7 +134,10 @@ impl Work<'_> {
             check_unlocked(&self.part, cell.node)?;
             let own = width_sum(&widths, (cell.start, cell.end()));
             let (width, kind) = match fit {
-                TableFit::Window if total > 0 => (own * WHOLE_ROOM / total, "pct"),
+                TableFit::Window if total > 0 => {
+                    let share = own.checked_mul(WHOLE_ROOM).ok_or(Refusal::InvalidValue)?;
+                    (share / total, "pct")
+                }
                 TableFit::Contents | TableFit::Window => (0, "auto"),
                 TableFit::FixedWidths => (own, "dxa"),
             };

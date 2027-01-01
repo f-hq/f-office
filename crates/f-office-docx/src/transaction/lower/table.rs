@@ -501,7 +501,8 @@ impl Work<'_> {
     }
 
     /// The widths in twips of the columns of the grid of `table` (`w:gridCol`), with the
-    /// elements.
+    /// elements. A width that is no number, or one outside the range of a 32-bit integer, reads
+    /// as zero, so that the sums and products of the widths stay within their range.
     fn grid_columns(&self, table: NodeKey) -> Vec<(NodeKey, i64)> {
         w_child(&self.part, table, "tblGrid").map_or_else(Vec::new, |grid| {
             self.part
@@ -511,8 +512,8 @@ impl Work<'_> {
                     let width = self
                         .part
                         .attribute(column, Some(W), "w")
-                        .and_then(|width| width.parse().ok())
-                        .unwrap_or(0);
+                        .and_then(|width| width.parse::<i32>().ok())
+                        .map_or(0, i64::from);
                     (column, width)
                 })
                 .collect()
