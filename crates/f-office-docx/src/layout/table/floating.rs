@@ -350,7 +350,7 @@ impl Layout<'_> {
     /// inside and outside as the start or the end of the page.
     pub(super) fn align_across(&self, place: TablePlacement) -> Option<Align> {
         crate::layout::decisions::TableRules::across_align(place.x_align, place.x)
-            .map(|align| align.on_page(self.current_page_is_even()))
+            .map(|align| align.on_page(self.current_page_hand()))
     }
 
     /// The height of the rows of `shape` laid out whole from the top of the column, which the
@@ -509,7 +509,7 @@ impl Layout<'_> {
         part: &FlowPart,
         align: Option<Align>,
     ) -> Length {
-        let align = align.map(|a| a.on_page(self.current_page_is_even()));
+        let align = align.map(|a| a.on_page(self.current_page_hand()));
         match align {
             None => {
                 let (page_height, _, _) = self.vertical_page_margins();
@@ -803,7 +803,7 @@ impl Layout<'_> {
         let aligned = place
             .y_align
             .filter(|_| place.vertical != Anchor::Text)
-            .map(|a| a.on_page(self.current_page_is_even()));
+            .map(|a| a.on_page(self.current_page_hand()));
         match aligned {
             None => {
                 anchor + offset

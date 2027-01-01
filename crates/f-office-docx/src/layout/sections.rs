@@ -4,6 +4,7 @@
 use f_office_units::Length;
 
 use crate::body::{Block, LineNumberRestart, ParagraphId, Section, SectionStart};
+use crate::props::PageHand;
 
 use super::cursor::SectionEntry;
 use super::{BodyTop, Layout, PageInfo, SectionLayout};
@@ -91,28 +92,6 @@ impl PendingFrame {
             .get(slot)
             .copied()
             .unwrap_or(self.section.height - self.section.bottom)
-    }
-}
-
-/// Whether a page number is odd or even. With different odd and even headers, the even
-/// numbers take the even header and footer; mirrored margins swap the sides of an even page;
-/// and a section that starts on an odd or even page starts on a page of that number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Parity {
-    /// An odd number, a right-hand page.
-    Odd,
-    /// An even number, a left-hand page.
-    Even,
-}
-
-impl Parity {
-    /// The parity of the page number `number`.
-    pub(super) const fn of(number: i64) -> Self {
-        if number % 2 == 0 {
-            Self::Even
-        } else {
-            Self::Odd
-        }
     }
 }
 
@@ -250,9 +229,9 @@ impl Layout<'_> {
     fn pending_frame(&mut self, index: usize) -> Option<PendingFrame> {
         let section = self.sections.get(index)?.section;
         let numbers = self.pending_numbers(index)?;
-        let even = matches!(Parity::of(numbers.shared), Parity::Even);
+        let hand = self.page_hand(self.output.pages.len() + 1);
         let mut frame = section.body_frame();
-        (frame.left, frame.right) = frame.side_margins(self.settings.side_margins, even);
+        (frame.left, frame.right) = frame.side_margins(self.settings.side_margins, hand);
         // With the styled text of an earlier pass, the header and footer show the `STYLEREF`
         // text of the next page.
         if self.context.earlier.header_styles.0.is_some() {
@@ -272,18 +251,19 @@ impl Layout<'_> {
 
     /// The numbers of the page after the page being filled, on which continuous section `index`
     /// starts. A section that starts its numbers again counts the page that it shares as its
-    /// first, though that page shows the number of the section before. Under different odd and
-    /// even headers (`w:evenAndOddHeaders`), it does so only where the start is on that page's
-    /// side; else its numbers start on the next page, which has the other side. A section that
-    /// does not start them again goes on from the section before it.
+    /// first, though that page shows the number of the section before. On facing pages
+    /// ([`crate::styles::Settings::facing_pages`]), it does so only where the start has the
+    /// parity of that page's hand; else its numbers start on the next page, of the other hand. A section
+    /// that does not start them again goes on from the section before it.
     fn pending_numbers(&self, index: usize) -> Option<PendingNumbers> {
         let layout = self.sections.get(index)?;
-        let page = self.page_number(self.output.pages.len());
+        let here = self.output.pages.len();
+        let page = self.page_number(here);
         let (shared, moved) = if layout.restarts_numbers {
             let start = layout.section.first_page_number;
-            let other_side =
-                self.settings.even_and_odd_headers && Parity::of(start) != Parity::of(page);
-            (start.saturating_add(i64::from(!other_side)), start)
+            let other_hand =
+                self.settings.facing_pages() && PageHand::of_number(start) != self.page_hand(here);
+            (start.saturating_add(i64::from(!other_hand)), start)
         } else {
             let next = self.pending.as_ref().map_or_else(
                 || page.saturating_add(1),
@@ -434,37 +414,34 @@ impl Layout<'_> {
             .take()
             .or_else(|| self.section_previous.take());
         self.adopt(index);
-        let number = self.page_number(self.output.pages.len());
-        let other_side = self.needs_restart_blank_page(index);
-        let wrong = other_side
-            || match start {
-                SectionStart::EvenPage => Parity::of(number) != Parity::Even,
-                SectionStart::OddPage => Parity::of(number) != Parity::Odd,
-                SectionStart::NextPage | SectionStart::Continuous => false,
-            };
-        if wrong {
+        let hand = self.page_hand(self.output.pages.len());
+        let blank = start.hand().map_or_else(
+            || self.restart_on_other_hand(index),
+            |wanted| hand != wanted,
+        );
+        if blank {
             // Word leaves a blank page, without a header or a footer, to start the section on
             // the right side. The section starts on the page after it.
             self.output.blank_pages.push(self.output.pages.len());
             self.new_page();
             self.adopt(index);
         }
+        // A section that starts on an odd or an even page takes a first number of that parity.
+        self.number_start = start.first_number(self.number_start);
         self.move_to_body_top(self.output.pages.len());
         self.column_top = self.y;
         self.section_top = super::columns::SectionTop::Placed;
     }
 
-    /// Whether adopting section `index` on the page now starting puts a restarted page number on
-    /// the wrong side under different odd and even headers (`w:evenAndOddHeaders`), requiring a
-    /// blank parity page first.
-    pub(super) fn needs_restart_blank_page(&self, index: usize) -> bool {
+    /// Whether section `index`, which the page being filled adopts and which starts its numbers
+    /// again there, gives that page a number whose parity is of the other hand than the page's
+    /// own on facing pages ([`crate::styles::Settings::facing_pages`]), so that Word leaves a blank page first.
+    pub(super) fn restart_on_other_hand(&self, index: usize) -> bool {
         let restarts = self.sections.get(index).is_some_and(|s| s.restarts_numbers);
-        if !self.settings.even_and_odd_headers || !restarts {
-            return false;
-        }
-        let number = self.page_number(self.output.pages.len());
-        let right_hand = self.right_hand_next();
-        (Parity::of(number) == Parity::Odd) != right_hand
+        let here = self.output.pages.len();
+        restarts
+            && self.settings.facing_pages()
+            && PageHand::of_number(self.page_number(here)) != self.page_hand(here)
     }
 
     /// Updates line numbering when a continuous section begins mid-page: enables or disables line
@@ -494,17 +471,6 @@ impl Layout<'_> {
                 self.section.line_numbers = Some(next);
             }
         }
-    }
-
-    /// Whether the page being filled is a right-hand page for a section that restarts its page
-    /// numbers: by its place in the document, the odd places, or by the number of the page
-    /// before it, after which it takes the other side; the first page is a right-hand page.
-    fn right_hand_next(&self) -> bool {
-        // quirk: RestartSide::PreviousNumber (src/quirks.rs)
-        self.output
-            .page_infos
-            .last()
-            .is_none_or(|before| Parity::of(before.number) == Parity::Even)
     }
 
     /// Makes a section the current one from the page being filled on.
@@ -616,22 +582,36 @@ impl Layout<'_> {
         self.section_layout(index).section
     }
 
-    /// Whether the page currently being filled (or the page of the active header/footer story)
-    /// has an even page number, used to flip `inside`/`outside` horizontal alignment.
-    pub(super) fn current_page_is_even(&self) -> bool {
-        let number = self.story_pages().map_or_else(
-            || self.page_number(self.output.pages.len()),
-            |(page, _)| page,
-        );
-        matches!(Parity::of(number), Parity::Even)
+    /// The hand of the page `index` of this layout, right-hand or left-hand: in a story, the
+    /// hand of the page that the story fills, and in the body the hand of the page at its place
+    /// in the document ([`Self::place_hand`]).
+    pub(super) fn page_hand(&self, index: usize) -> PageHand {
+        self.story.as_ref().map_or_else(
+            || self.place_hand(self.first_page + index),
+            |story| story.numbers.hand,
+        )
     }
 
-    /// The section of the page `index`, with the side margins of its side.
+    /// The hand of the page of the document at `place`, from 0. The first page takes the hand
+    /// of its number, which the first section's start gives its parity, and each page after it,
+    /// a blank page too, takes the other hand than the page before it.
+    pub(super) fn place_hand(&self, place: usize) -> PageHand {
+        let first = self.sections.first();
+        PageHand::of_number(first.start.first_number(first.section.first_page_number)).after(place)
+    }
+
+    /// The hand of the page being filled, or of the page of the story being filled, which
+    /// resolves the inside and outside edges.
+    pub(super) fn current_page_hand(&self) -> PageHand {
+        self.page_hand(self.output.pages.len())
+    }
+
+    /// The section of the page `index`, with the side margins of its hand.
     pub(super) fn page_section(&self, index: usize) -> Section {
         let info = self.page_info(index);
         let section = self.section_of(info.section);
-        let even = matches!(Parity::of(info.number), Parity::Even);
-        let (left, right) = section.side_margins(self.settings.side_margins, even);
+        let hand = self.page_hand(index);
+        let (left, right) = section.side_margins(self.settings.side_margins, hand);
         Section {
             right,
             left,
@@ -652,14 +632,13 @@ impl Layout<'_> {
         }
     }
 
-    /// Gives the page being filled the side margins of `section` for its side, as its body
+    /// Gives the page being filled the side margins of `section` for its hand, as its body
     /// lays out ([`Section::body_frame`]).
     pub(super) fn take_side_margins(&mut self, section: &Section) {
-        let number = self.page_number(self.output.pages.len());
-        let even = matches!(Parity::of(number), Parity::Even);
+        let hand = self.page_hand(self.output.pages.len());
         (self.section.left, self.section.right) = section
             .body_frame()
-            .side_margins(self.settings.side_margins, even);
+            .side_margins(self.settings.side_margins, hand);
     }
 }
 
@@ -667,21 +646,21 @@ impl Layout<'_> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::Parity;
     use crate::body::Body;
     use crate::layout::testing::{Fake, base_context, find, p, parse, sections_of};
     use crate::layout::{Context, Layout, Stories};
     use crate::ns::W;
-    use crate::quirks::{BodyFieldResults, RestartSide};
+    use crate::props::PageHand;
+    use crate::quirks::BodyFieldResults;
     use crate::reader::PartReader;
-    use crate::styles::{FontTable, Settings, Styles, Theme};
+    use crate::styles::{FontTable, Settings, SideMargins, Styles, Theme};
     use crate::text::{Shaper, ShaperSettings};
 
     /// The page, from 0, of the second section's first glyph in a body of two sections under
     /// different headers of odd and even pages: the first starts its page numbers at `first`
     /// and holds `pages` pages, and the second starts on the next page and restarts its
-    /// numbers at `restart`, on the test device with the restart side `side`.
-    fn second_section_page(side: RestartSide, first: u32, pages: usize, restart: u32) -> usize {
+    /// numbers at `restart`.
+    fn second_section_page(first: u32, pages: usize, restart: u32) -> usize {
         let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
         let mut body = String::new();
         for _ in 1..pages {
@@ -700,7 +679,7 @@ mod tests {
         )
         .unwrap();
         let doc = parse(&format!(r#"<w:body xmlns:w="{W}">{body}</w:body>"#));
-        let quirks = crate::profile::Profile::base().with_variant(side).quirks();
+        let quirks = crate::profile::Profile::base().quirks();
         let settings = Settings {
             even_and_odd_headers: true,
             ..Settings::default()
@@ -733,31 +712,119 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_section_takes_its_side_from_the_number_of_the_page_before() {
+    fn a_restarted_section_takes_the_hand_of_its_place() {
         // The first number, the pages and the restart of each case. After a first page
         // numbered 1, the second page is a left-hand page: a restart at 1 leaves a blank page, one
-        // at 2 none. After a first page numbered 2, the second page is a right-hand page by the
-        // number before it. After pages 42 and 43, the third page is a left-hand page.
+        // at 2 none. A first page numbered 2 is a left-hand page, so the second page is a
+        // right-hand page. After pages 42 and 43, the third page is a left-hand page.
         let cases = [(1, 1, 1), (1, 1, 2), (2, 1, 1), (2, 1, 2), (42, 2, 1)];
-        let pages = |side| {
-            cases.map(|(first, count, restart)| second_section_page(side, first, count, restart))
-        };
-        assert_eq!(pages(RestartSide::PreviousNumber), [2, 1, 1, 2, 3]);
+        let pages = cases.map(|(first, count, restart)| second_section_page(first, count, restart));
+        assert_eq!(pages, [2, 1, 1, 2, 3]);
     }
 
     #[test]
     fn tells_odd_and_even_page_numbers_apart_also_below_one() {
-        let parities = [-3, -2, 0, 1, 2, 7].map(Parity::of);
+        let hands = [-3, -2, 0, 1, 2, 7].map(PageHand::of_number);
+        let (right, left) = (PageHand::Right, PageHand::Left);
+        assert_eq!(hands, [right, left, left, right, left, right]);
+    }
+
+    /// The numbers, the hands and the blank pages of the pages of a body of sections, each
+    /// with its `w:type`, its restart and its count of pages, under `settings`.
+    fn section_pages(
+        settings: &Settings,
+        sections: &[(&str, Option<u32>, usize)],
+    ) -> (Vec<(i64, PageHand)>, Vec<usize>) {
+        let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
+        let properties = |start: &str, restart: Option<u32>| {
+            let numbers = restart.map_or_else(String::new, |number| {
+                format!(r#"<w:pgNumType w:start="{number}"/>"#)
+            });
+            format!(r#"<w:sectPr><w:type w:val="{start}"/>{page}{numbers}</w:sectPr>"#)
+        };
+        let mut body = String::new();
+        let mut last = String::new();
+        for (index, &(start, restart, count)) in sections.iter().enumerate() {
+            if index > 0 {
+                write!(body, "<w:p><w:pPr>{last}</w:pPr></w:p>").unwrap();
+            }
+            for one in 0..count {
+                if one > 0 {
+                    body.push_str(r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#);
+                }
+                body.push_str(&p("a"));
+            }
+            last = properties(start, restart);
+        }
+        let xml = format!(r#"<w:body xmlns:w="{W}">{body}{last}</w:body>"#);
+        flow_body_with(&xml, settings, |layout| {
+            let pages = (0..=layout.output.pages.len())
+                .map(|index| (layout.page_number(index), layout.page_hand(index)))
+                .collect();
+            (pages, layout.output.blank_pages.clone())
+        })
+    }
+
+    #[test]
+    fn a_booklet_under_even_and_odd_headers_starts_on_a_left_hand_page() {
+        // A cover on an even page, a body of two pages on an odd page from 1 and a back page on
+        // an odd page from 6: the cover is numbered 2 and the back page 7, and no page is blank.
+        let settings = Settings {
+            even_and_odd_headers: true,
+            ..Settings::default()
+        };
+        let booklet = [
+            ("evenPage", Some(1), 1),
+            ("oddPage", Some(1), 2),
+            ("oddPage", Some(6), 1),
+        ];
+        let (right, left) = (PageHand::Right, PageHand::Left);
         assert_eq!(
-            parities,
-            [
-                Parity::Odd,
-                Parity::Even,
-                Parity::Even,
-                Parity::Odd,
-                Parity::Even,
-                Parity::Odd
-            ]
+            section_pages(&settings, &booklet),
+            (vec![(2, left), (1, right), (2, left), (7, right)], vec![])
+        );
+    }
+
+    #[test]
+    fn a_section_on_an_odd_or_even_page_takes_a_number_of_its_parity() {
+        let (right, left) = (PageHand::Right, PageHand::Left);
+        // Without facing pages, a restart at 1 on the next page stands on the left-hand page of
+        // its place; an odd page restart at 2 then takes 3 on the right-hand page after it, and
+        // an even page restart at 1 takes 2.
+        let plain = [
+            ("nextPage", None, 1),
+            ("nextPage", Some(1), 1),
+            ("oddPage", Some(2), 1),
+            ("evenPage", Some(1), 1),
+        ];
+        assert_eq!(
+            section_pages(&Settings::default(), &plain),
+            (vec![(1, right), (1, left), (3, right), (2, left)], vec![])
+        );
+        // An odd page start after a right-hand page leaves a blank page, and its restart at 2
+        // takes 3.
+        let blank = [("oddPage", None, 1), ("oddPage", Some(2), 1)];
+        assert_eq!(
+            section_pages(&Settings::default(), &blank),
+            (vec![(1, right), (2, left), (3, right)], vec![1])
+        );
+    }
+
+    #[test]
+    fn a_restart_of_the_other_hand_leaves_a_blank_page_on_facing_pages_only() {
+        let (right, left) = (PageHand::Right, PageHand::Left);
+        let restart = [("nextPage", None, 1), ("nextPage", Some(1), 1)];
+        let mirrored = Settings {
+            side_margins: SideMargins::Mirrored,
+            ..Settings::default()
+        };
+        assert_eq!(
+            section_pages(&mirrored, &restart),
+            (vec![(1, right), (1, left), (1, right)], vec![1])
+        );
+        assert_eq!(
+            section_pages(&Settings::default(), &restart),
+            (vec![(1, right), (1, left)], vec![])
         );
     }
 
@@ -766,8 +833,23 @@ mod tests {
         quirks: &crate::quirks::Quirks,
         read: impl FnOnce(&Layout<'_>) -> R,
     ) -> R {
+        flow_body_in(xml, (quirks, &Settings::default()), read)
+    }
+
+    fn flow_body_with<R>(xml: &str, settings: &Settings, read: impl FnOnce(&Layout<'_>) -> R) -> R {
+        flow_body_in(
+            xml,
+            (&crate::profile::Profile::base().quirks(), settings),
+            read,
+        )
+    }
+
+    fn flow_body_in<R>(
+        xml: &str,
+        (quirks, settings): (&crate::quirks::Quirks, &Settings),
+        read: impl FnOnce(&Layout<'_>) -> R,
+    ) -> R {
         let doc = parse(xml);
-        let settings = Settings::default();
         let body = Body::read(
             &mut PartReader::new(&doc),
             doc.root().unwrap(),
@@ -780,7 +862,7 @@ mod tests {
         let sections = sections_of(&body, &Stories::default());
         let context = Context {
             quirks: *quirks,
-            ..base_context(&styles, &settings)
+            ..base_context(&styles, settings)
         };
         let stories = context.for_stories();
         let (theme, fonts) = (Theme::default(), FontTable::default());

@@ -135,12 +135,46 @@ pub enum Align {
     Center,
     /// At the end: right or bottom.
     End,
-    /// On the inside edge of facing pages: left or top on odd pages, right or bottom on even
-    /// pages.
+    /// On the inside edge of facing pages: left or top on right-hand pages, right or bottom on
+    /// left-hand pages.
     Inside,
-    /// On the outside edge of facing pages: right or bottom on odd pages, left or top on even
-    /// pages.
+    /// On the outside edge of facing pages: right or bottom on right-hand pages, left or top on
+    /// left-hand pages.
     Outside,
+}
+
+/// The hand of a page in a bound document: a right-hand page or a left-hand page. The first
+/// page of a document takes the hand of its number, with odd numbers on the right, and each
+/// page after it, a blank page too, takes the other hand than the page before it. The hand
+/// chooses the even header and footer, the side margins of facing pages, the inside and outside
+/// edges and the side of change bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageHand {
+    /// A right-hand page, the hand of the odd numbers.
+    Right,
+    /// A left-hand page, the hand of the even numbers.
+    Left,
+}
+
+impl PageHand {
+    /// The hand of the numbers of the parity of `number`: odd numbers, also below one, on the
+    /// right and even numbers on the left.
+    pub(crate) const fn of_number(number: i64) -> Self {
+        if number % 2 == 0 {
+            Self::Left
+        } else {
+            Self::Right
+        }
+    }
+
+    /// The hand of the page `places` pages after a page of this hand.
+    pub(crate) const fn after(self, places: usize) -> Self {
+        match (self, places % 2 == 0) {
+            (hand, true) => hand,
+            (Self::Right, false) => Self::Left,
+            (Self::Left, false) => Self::Right,
+        }
+    }
 }
 
 impl Align {
@@ -157,12 +191,12 @@ impl Align {
         f_office_units::Length::from_units(twips * f_office_units::Length::UNITS_PER_TWIP)
     }
 
-    /// Resolves `Inside` and `Outside` to `Start` or `End` for a page whose parity is `even`.
+    /// Resolves `Inside` and `Outside` to `Start` or `End` for a page of the hand `hand`.
     #[must_use]
-    pub(crate) const fn on_page(self, even: bool) -> Self {
-        match (self, even) {
-            (Self::Inside, false) | (Self::Outside, true) => Self::Start,
-            (Self::Inside, true) | (Self::Outside, false) => Self::End,
+    pub(crate) const fn on_page(self, hand: PageHand) -> Self {
+        match (self, hand) {
+            (Self::Inside, PageHand::Right) | (Self::Outside, PageHand::Left) => Self::Start,
+            (Self::Inside, PageHand::Left) | (Self::Outside, PageHand::Right) => Self::End,
             _ => self,
         }
     }

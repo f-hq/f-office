@@ -8545,7 +8545,7 @@ mod tests {
                     kind: crate::layout::StoryKind::Header {
                         part: std::rc::Rc::from("word/header1.xml"),
                     },
-                    numbers: crate::layout::StoryNumbers::on_page(1, 1),
+                    numbers: crate::layout::StoryNumbers::PAGE_ONE,
                     list_start: None,
                 });
                 layout

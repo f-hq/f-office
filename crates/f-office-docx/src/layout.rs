@@ -1441,6 +1441,9 @@ struct StoryNumbers {
     page_format: Option<crate::numbering::Format>,
     /// The page count, which `NUMPAGES` shows.
     pages: i64,
+    /// The hand of the page, right-hand or left-hand, which resolves the inside and outside
+    /// edges of the story and of what it holds.
+    hand: crate::props::PageHand,
     /// For a header or footer story (and any text box or frame laid out inside it), the page on
     /// which its unbroken text boxes fit their width once, to reuse it on later pages
     /// ([`FitPage`]); `Some` also marks that the story belongs to a header or footer.
@@ -1450,16 +1453,18 @@ struct StoryNumbers {
 }
 
 impl StoryNumbers {
-    /// Page 1 of 1 and no footnote: the numbers of a story laid out apart from the page
-    /// count, such as a footnote's separator, a balloon, or a header measured for its height.
-    const PAGE_ONE: Self = Self::on_page(1, 1);
+    /// Page 1 of 1, a right-hand page, and no footnote: the numbers of a story laid out apart
+    /// from the page count, such as a footnote's separator, a balloon, or a header measured for
+    /// its height.
+    const PAGE_ONE: Self = Self::on_page(1, 1, crate::props::PageHand::Right);
 
-    /// Page `page` of `pages`, and no footnote.
-    const fn on_page(page: i64, pages: i64) -> Self {
+    /// Page `page` of `pages` on a page of the hand `hand`, and no footnote.
+    const fn on_page(page: i64, pages: i64, hand: crate::props::PageHand) -> Self {
         Self {
             page,
             page_format: None,
             pages,
+            hand,
             fit_page: None,
             note: None,
         }
@@ -1671,9 +1676,10 @@ impl Layout<'_> {
         self.story.as_ref().and_then(|story| story.numbers.note)
     }
 
-    /// The page number and the page count of this layout, which a story inside it, such as a
-    /// frame or a text box, shows: those of this story, or in the body the page's number as
-    /// both the number and the count. They hold no footnote number.
+    /// The page number, the page count and the page's hand of this layout, which a story inside
+    /// it, such as a frame or a text box, shows: those of this story, or in the body the page's
+    /// number as both the number and the count, and the page's hand. They hold no footnote
+    /// number.
     fn inner_numbers(&self) -> StoryNumbers {
         let (page, pages) = self.story_pages().unwrap_or_else(|| {
             let number = self.page_number(self.output.pages.len());
@@ -1681,7 +1687,7 @@ impl Layout<'_> {
         });
         StoryNumbers {
             fit_page: self.story.as_ref().and_then(|s| s.numbers.fit_page),
-            ..StoryNumbers::on_page(page, pages)
+            ..StoryNumbers::on_page(page, pages, self.current_page_hand())
         }
     }
 
@@ -2370,6 +2376,8 @@ impl<'a> Layout<'a> {
     ) -> Self {
         let page = sections.first().section;
         let section = page.body_frame();
+        // The first section's start gives the first page's number its parity.
+        let number_start = sections.first().start.first_number(page.first_page_number);
         let (columns, mut column) = initial_columns(&section, &context.quirks);
         column.within = Within::of_body(&page);
         Self {
@@ -2485,7 +2493,7 @@ impl<'a> Layout<'a> {
             section_index: SectionIndex::FIRST,
             section_first_page: 0,
             section_title_page: Some(0),
-            number_start: section.first_page_number,
+            number_start,
             section_origin: None,
             resumed_origin: None,
             pending: None,

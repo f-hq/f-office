@@ -2211,7 +2211,7 @@ pub struct Settings {
     pub indent_is_numbering_tab_stop: bool,
     /// Whether the gutter lies in the top margin (`w:gutterAtTop`) instead of the left one.
     pub gutter_at_top: bool,
-    /// Which side margins the pages take (`w:mirrorMargins`).
+    /// Which side margins the pages take (`w:mirrorMargins`, `w:evenAndOddHeaders`).
     pub side_margins: SideMargins,
     /// Whether the header and the footer lie outside a page border measured from the text
     /// (`w:bordersDoNotSurroundHeader`, `w:bordersDoNotSurroundFooter`).
@@ -2407,6 +2407,15 @@ impl Settings {
             crate::lines::PageBreakMark::Dropped
         }
     }
+
+    /// Whether the pages of the document face each other, as under different headers of odd and
+    /// even pages (`w:evenAndOddHeaders`) or mirrored margins (`w:mirrorMargins`): there every
+    /// page's number has the parity of its hand, so that a section that starts its numbers
+    /// again on a page of the other hand gets a blank page before it.
+    #[must_use]
+    pub(crate) fn facing_pages(&self) -> bool {
+        self.even_and_odd_headers || self.side_margins == SideMargins::Mirrored
+    }
 }
 
 /// The settings of a document's automatic hyphenation.
@@ -2524,22 +2533,29 @@ pub enum SideMargins {
     /// Every page takes the left and right margins of its section.
     #[default]
     Section,
-    /// A mirrored page, one with an even number, swaps the left and right margins of its
-    /// section (`w:mirrorMargins`).
+    /// Under different headers of odd and even pages (`w:evenAndOddHeaders`) without the
+    /// settings below, every page takes the left and right margins of its section with the
+    /// gutter at the inside edge: at the left of a right-hand page and at the right of a
+    /// left-hand page.
+    InsideGutter,
+    /// A left-hand page swaps the left and right margins of its section, with the gutter, so
+    /// that it stands at the inside edge (`w:mirrorMargins`).
     Mirrored,
     /// Book-fold printing (`w:bookFoldPrinting`): on landscape sections, `w:right + w:gutter`
-    /// sits on the inside edge (left on odd pages, right on even pages) and `w:left` sits on the
-    /// outside edge; on portrait sections, `w:gutter` is omitted from `w:left`.
-    BookFold,
-    /// Reverse book-fold printing (`w:bookFoldRevPrinting`): on landscape sections,
-    /// `w:right + w:gutter` sits on the inside edge (right on odd pages, left on even pages) and
+    /// sits on the inside edge (left on right-hand pages, right on left-hand pages) and
     /// `w:left` sits on the outside edge; on portrait sections, `w:gutter` is omitted from
     /// `w:left`.
+    BookFold,
+    /// Reverse book-fold printing (`w:bookFoldRevPrinting`): on landscape sections,
+    /// `w:right + w:gutter` sits on the inside edge (right on right-hand pages, left on
+    /// left-hand pages) and `w:left` sits on the outside edge; on portrait sections, `w:gutter`
+    /// is omitted from `w:left`.
     BookFoldReverse,
 }
 
 impl SideMargins {
-    /// Reads side-margin settings (`w:mirrorMargins`, `w:bookFoldPrinting`, `w:bookFoldRevPrinting`).
+    /// Reads side-margin settings (`w:mirrorMargins`, `w:bookFoldPrinting`,
+    /// `w:bookFoldRevPrinting`, `w:evenAndOddHeaders`).
     fn read(doc: &Document, root: NodeId) -> Self {
         if on_off::child_off_only_for_0_or_false(doc, root, "mirrorMargins") {
             Self::Mirrored
@@ -2547,6 +2563,8 @@ impl SideMargins {
             Self::BookFold
         } else if on_off::child_off_only_for_0_or_false(doc, root, "bookFoldRevPrinting") {
             Self::BookFoldReverse
+        } else if on_off::child_off_only_for_0_or_false(doc, root, "evenAndOddHeaders") {
+            Self::InsideGutter
         } else {
             Self::Section
         }

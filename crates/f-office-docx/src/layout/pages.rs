@@ -22,7 +22,7 @@ use super::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use super::notes::{Footnote, Separator};
 use super::output::{BodyArea, PassOutput};
 use super::page_items::{BodyPlaces, SourcedItems, painted};
-use super::sections::{Parity, SectionIndex};
+use super::sections::SectionIndex;
 use super::style_refs::StyledPages;
 use super::table::move_items;
 use super::{
@@ -334,7 +334,9 @@ impl<'a> Layout<'a> {
         let info = self.page_info(index);
         if info.first && self.section_of(info.section).title_page {
             Kind::First
-        } else if self.settings.even_and_odd_headers && Parity::of(info.number) == Parity::Even {
+        } else if self.settings.even_and_odd_headers
+            && self.page_hand(index) == crate::props::PageHand::Left
+        {
             Kind::Even
         } else {
             Kind::Default
@@ -1478,7 +1480,7 @@ impl<'a> Layout<'a> {
     fn page_story_numbers(&self, index: usize, count: i64) -> (StoryNumbers, StoryNumbers) {
         let kind = self.kind(index);
         let info = self.page_info(index);
-        let numbers = StoryNumbers::on_page(info.number, count);
+        let numbers = StoryNumbers::on_page(info.number, count, self.page_hand(index));
         let fit = |stories: fn(&SectionLayout) -> &Stories| {
             numbers.with_fit_page(self.story_fit_page(index, info.section, (kind, stories)))
         };
@@ -1571,7 +1573,9 @@ impl<'a> Layout<'a> {
                     .saturating_add(f_office_units::count_factor(offset));
                 let page_kind = if origin.title_page == Some(page) && title_page {
                     Kind::First
-                } else if self.settings.even_and_odd_headers && Parity::of(number) == Parity::Even {
+                } else if self.settings.even_and_odd_headers
+                    && self.place_hand(page) == crate::props::PageHand::Left
+                {
                     Kind::Even
                 } else {
                     Kind::Default
@@ -2104,7 +2108,7 @@ impl<'a> Layout<'a> {
             let saved = self.output.line_count;
             let index = pending.index();
             self.adopt_pending(&pending, number);
-            if self.needs_restart_blank_page(index) {
+            if self.restart_on_other_hand(index) {
                 self.output.blank_pages.push(self.output.pages.len());
                 self.new_page();
                 self.adopt(index);

@@ -9658,22 +9658,6 @@ pub enum SeparatorSpaceAfter {
 }
 quirk!(SeparatorSpaceAfter: Dropped, Kept);
 
-/// With different headers of odd and even pages, where the first page of a section that starts
-/// its page numbers again lies: on a right-hand page when its first number is odd and on a
-/// left-hand page when it is even, with a blank page before it when the next page has the other
-/// side. The quirk says what gives the next page its side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RestartSide {
-    /// The number of the page before it: after a page of an even number the next page is a
-    /// right-hand page, and after one of an odd number a left-hand page, wherever the pages
-    /// lie in the document.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    PreviousNumber,
-}
-quirk!(RestartSide: PreviousNumber);
-
 /// What a line meets beside a tight or through wrap (`wp:wrapTight`, `wp:wrapThrough`) whose
 /// polygon is not a rectangle along the axes: where it goes beside the drawing, and where the
 /// steps of a line without room end.
@@ -12055,8 +12039,6 @@ pub struct Quirks {
     pub(crate) repeated_note_id: RepeatedNoteId,
     /// See [`SeparatorSpaceAfter`].
     pub(crate) separator_space_after: SeparatorSpaceAfter,
-    /// See [`RestartSide`].
-    pub(crate) restart_side: RestartSide,
     /// See [`PolygonWrap`].
     pub(crate) polygon_wrap: PolygonWrap,
     /// See [`StepEnd`].
@@ -12765,7 +12747,6 @@ pub const NAMES: &[&str] = &[
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
     SeparatorSpaceAfter::NAME,
-    RestartSide::NAME,
     PolygonWrap::NAME,
     StepEnd::NAME,
     LineWrapBand::NAME,
@@ -13343,7 +13324,6 @@ impl Quirks {
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
             separator_space_after: one(variant)?,
-            restart_side: one(variant)?,
             polygon_wrap: one(variant)?,
             step_end: one(variant)?,
             line_wrap_band: one(variant)?,
@@ -13889,7 +13869,6 @@ impl Quirks {
             |quirks| chosen(quirks.list_level_reading),
             |quirks| chosen(quirks.repeated_note_id),
             |quirks| chosen(quirks.separator_space_after),
-            |quirks| chosen(quirks.restart_side),
             |quirks| chosen(quirks.polygon_wrap),
             |quirks| chosen(quirks.step_end),
             |quirks| chosen(quirks.line_wrap_band),

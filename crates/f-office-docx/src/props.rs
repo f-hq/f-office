@@ -36,7 +36,7 @@ pub(crate) use paragraph::{
     BinaryBreak, CapturedIndentRun, DisplayLineAlign, DisplayWrap, FirstLineChars, LIMIT_LOCATION,
     LimitDefaults, LimitPlace, MathDisplaySettings,
 };
-pub(crate) use place::{ANCHOR, X_ALIGN, XAlign, Y_ALIGN, YAlign};
+pub(crate) use place::{ANCHOR, PageHand, X_ALIGN, XAlign, Y_ALIGN, YAlign};
 pub use place::{Align, Anchor};
 #[cfg(test)]
 pub(crate) use run::OpenTypeFlags;

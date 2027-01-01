@@ -2989,12 +2989,15 @@ fn page_lefts(side_margins: SideMargins, first: u32) -> Vec<i64> {
 }
 
 #[test]
-fn mirrors_the_side_margins_of_pages_with_even_numbers() {
-    // Odd pages start at the left margin and the gutter, 1872 twips; even pages at the right
-    // margin, 2304 twips.
+fn mirrors_the_side_margins_of_left_hand_pages_and_moves_their_gutter() {
+    // Right-hand pages start at the left margin and the gutter, 1872 twips; mirrored left-hand
+    // pages at the right margin, 2304 twips. A first page numbered 2 is a left-hand page.
     assert_eq!(page_lefts(SideMargins::Mirrored, 1), [1872, 2304, 1872]);
     assert_eq!(page_lefts(SideMargins::Mirrored, 2), [2304, 1872, 2304]);
     assert_eq!(page_lefts(SideMargins::Section, 2), [1872, 1872, 1872]);
+    // With the gutter at the inside edge, left-hand pages start at the left margin alone.
+    assert_eq!(page_lefts(SideMargins::InsideGutter, 1), [1872, 1440, 1872]);
+    assert_eq!(page_lefts(SideMargins::InsideGutter, 2), [1440, 1872, 1440]);
     // Portrait book-fold omits the gutter without swapping side margins.
     assert_eq!(page_lefts(SideMargins::BookFold, 1), [1440, 1440, 1440]);
 }
@@ -3035,7 +3038,7 @@ fn swaps_landscape_side_margins_and_places_gutter_on_inside_under_book_fold() {
 }
 
 #[test]
-fn flips_inside_and_outside_horizontal_frame_alignment_on_even_pages() {
+fn flips_inside_and_outside_horizontal_frame_alignment_on_left_hand_pages() {
     let frame = |align: &str, ch: &str| {
         format!(
             r#"<w:p><w:pPr><w:framePr w:w="1440" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="{align}" w:y="1"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#

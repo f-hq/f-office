@@ -168,11 +168,11 @@ impl Layout<'_> {
     /// Draws a change bar at its place beside the text, `height` high from `top`, and gives its
     /// index in the page's items.
     pub(in crate::layout) fn push_change_bar(&mut self, (top, height): (Length, Length)) -> usize {
-        // With odd and even headers, the bar of an odd page is right of the text. The left
+        // With odd and even headers, the bar of a right-hand page is right of the text. The left
         // margin counts where the text starts on the device grid.
-        let number = self.inner_numbers().page;
         let inset = params::CHANGE_BAR_INSET;
-        let x = if self.settings.even_and_odd_headers && number % 2 != 0 {
+        let right_hand = self.current_page_hand() == crate::props::PageHand::Right;
+        let x = if self.settings.even_and_odd_headers && right_hand {
             let margin = self.section.right;
             self.section.width - margin + margin.div_toward_zero(2).min(inset)
         } else {

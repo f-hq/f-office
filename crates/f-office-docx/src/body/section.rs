@@ -12,7 +12,7 @@ use crate::numbering::{Format, format_number, read_format};
 use crate::numbers;
 use crate::on_off;
 use crate::props::{
-    ArtStyle, BORDER_NAMES, Border, Color, Gap, LineStyle, PieceStyle, Relief, dash_of,
+    ArtStyle, BORDER_NAMES, Border, Color, Gap, LineStyle, PageHand, PieceStyle, Relief, dash_of,
     parse_color, read_border_as, read_line_style,
 };
 use crate::reader::PartReader;
@@ -321,20 +321,28 @@ impl Section {
         }
     }
 
-    /// The left and right margins of a page of the section for `mode` and page parity `even`:
+    /// The left and right margins of a page of the section for `mode` on a page of the hand
+    /// `hand`:
     ///
-    /// - `Mirrored` (`w:mirrorMargins`): swaps `left` (which holds `gutter`) and `right` on even
-    ///   pages.
+    /// - `InsideGutter` (`w:evenAndOddHeaders`): moves `gutter` from `left` (which holds it) to
+    ///   `right` on left-hand pages.
+    /// - `Mirrored` (`w:mirrorMargins`): swaps `left` (which holds `gutter`) and `right` on
+    ///   left-hand pages.
     /// - `BookFold` / `BookFoldReverse` (`w:bookFoldPrinting`, `w:bookFoldRevPrinting`): on
-    ///   landscape sections, `right + gutter` sits on the inside edge (left on odd pages for
-    ///   `BookFold`, right on odd pages for `BookFoldReverse`) and `left - gutter` sits on the
-    ///   outside edge; on portrait sections, `gutter` is omitted without swapping.
+    ///   landscape sections, `right + gutter` sits on the inside edge (left on right-hand pages
+    ///   for `BookFold`, right on right-hand pages for `BookFoldReverse`) and `left - gutter`
+    ///   sits on the outside edge; on portrait sections, `gutter` is omitted without swapping.
     #[must_use]
-    pub fn side_margins(&self, mode: SideMargins, even: bool) -> (Length, Length) {
+    pub fn side_margins(&self, mode: SideMargins, hand: PageHand) -> (Length, Length) {
+        let left_hand = hand == PageHand::Left;
         match mode {
-            SideMargins::Section => (self.left, self.right),
+            SideMargins::InsideGutter if left_hand => (
+                self.left.checked_sub(self.gutter).unwrap_or(self.left),
+                self.right.checked_add(self.gutter).unwrap_or(self.right),
+            ),
+            SideMargins::Section | SideMargins::InsideGutter => (self.left, self.right),
             SideMargins::Mirrored => {
-                if even {
+                if left_hand {
                     (self.right, self.left)
                 } else {
                     (self.left, self.right)
@@ -346,7 +354,7 @@ impl Section {
                     return (outside, self.right);
                 }
                 let inside = self.right.checked_add(self.gutter).unwrap_or(self.right);
-                let inside_on_left = matches!(mode, SideMargins::BookFold) ^ even;
+                let inside_on_left = matches!(mode, SideMargins::BookFold) ^ left_hand;
                 if inside_on_left {
                     (inside, outside)
                 } else {
@@ -404,6 +412,29 @@ pub enum SectionStart {
     EvenPage,
     /// On the next odd page.
     OddPage,
+}
+
+impl SectionStart {
+    /// The hand of the page on which a section of this start begins: a right-hand page for an
+    /// odd page start, a left-hand page for an even page start, and none for the others.
+    pub(crate) const fn hand(self) -> Option<PageHand> {
+        match self {
+            Self::OddPage => Some(PageHand::Right),
+            Self::EvenPage => Some(PageHand::Left),
+            Self::NextPage | Self::Continuous => None,
+        }
+    }
+
+    /// The number of the first page of a section of this start whose numbers would start at
+    /// `number`. A section that starts on an odd page takes an odd first number and one that
+    /// starts on an even page an even one: the number after `number` when `number` has the
+    /// other parity.
+    pub(crate) fn first_number(self, number: i64) -> i64 {
+        match self.hand() {
+            Some(hand) if PageHand::of_number(number) != hand => number.saturating_add(1),
+            _ => number,
+        }
+    }
 }
 
 /// `ST_SectionMark`: a section that starts in the next column is drawn on a new page, and a

@@ -668,7 +668,11 @@ fn a_fitted_box_takes_its_height_from_the_fit_page_only_under_fit_page() {
     let base = Profile::base();
     let story = |page| crate::layout::Story {
         kind: crate::layout::StoryKind::Balloon,
-        numbers: crate::layout::StoryNumbers::on_page(page, 12),
+        numbers: crate::layout::StoryNumbers::on_page(
+            page,
+            12,
+            crate::props::PageHand::of_number(page),
+        ),
         list_start: None,
     };
     let fit_page = base.with_variant(FitPageHeight::FitPage).quirks();

@@ -249,7 +249,7 @@ impl Layout<'_> {
         };
         let width = frame.width.unwrap_or(fitted);
         let x_align = decisions::frame_across_align(frame.x_align, frame.x)
-            .map(|align| align.on_page(self.current_page_is_even()));
+            .map(|align| align.on_page(self.current_page_hand()));
         let (left, shift) = match (x_align, frame.x) {
             (Some(Align::Center), _) => (
                 area_left + (area_right - area_left - width).div_toward_zero(2),
@@ -437,7 +437,7 @@ impl Layout<'_> {
             Anchor::Text => None,
         };
         let down = decisions::frame_down_align(frame.y_align, frame.y)
-            .map(|a| a.on_page(self.current_page_is_even()));
+            .map(|a| a.on_page(self.current_page_hand()));
         if let (Some(align), Some((top, bottom))) = (down, area) {
             return match align {
                 Align::Start | Align::Inside => top,

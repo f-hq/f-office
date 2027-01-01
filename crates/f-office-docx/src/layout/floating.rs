@@ -1690,7 +1690,7 @@ impl Layout<'_> {
             align: drawing
                 .h
                 .align
-                .map(|align| align.on_page(self.current_page_is_even())),
+                .map(|align| align.on_page(self.current_page_hand())),
             ..drawing.h
         };
         let in_cell_layout = self.lays_out_in_cell(drawing);

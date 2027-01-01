@@ -2525,9 +2525,6 @@ value = "FirstStays"
 [quirks.SeparatorSpaceAfter]
 value = "Kept"
 
-[quirks.RestartSide]
-value = "PreviousNumber"
-
 # A line meets a tight or through wrap's polygon by its outline on the line's band.
 [quirks.PolygonWrap]
 value = "Outline"
