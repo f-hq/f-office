@@ -22,7 +22,7 @@
 //! - full undo -> redo roundtrip stability
 //!
 //! Default test (`real_shell_stateful_fuzzer_default_sweep`) runs 12 deterministic seeds, 2 of
-//! each archetype, x 30 steps. Deep sweep (`real_shell_stateful_fuzzer_deep_sweep`, `#[ignore]`)
+//! each archetype, x 50 steps. Deep sweep (`real_shell_stateful_fuzzer_deep_sweep`, `#[ignore]`)
 //! is configurable via `SHELL_FUZZ_SEEDS` (default 100), `SHELL_FUZZ_STEPS` (default 150) and
 //! `SHELL_FUZZ_FIRST`, its first seed (default 0).
 
@@ -1402,13 +1402,13 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
         }
         // Right-click PageMenuItem, real right-click mouse event, the page menu's search,
         // Shift+F10, TopMenu, or the Font and Paragraph dialogs (7%)
-        88..=94 => match rng.usize(7) {
+        88..=94 => match rng.usize(8) {
             0 => Step::ShiftF10AndEscape,
             1 => Step::RightClickAndEscape {
                 offset: random_char_offset(rng, &flat),
             },
             2 => Step::OpenMenuAndEscape(*rng.pick(&TopMenu::ALL)),
-            3..=4 => Step::PageMenuSearch {
+            3 | 7 => Step::PageMenuSearch {
                 offset: random_char_offset(rng, &flat),
                 words: rng.pick(&["copy", "font", "para", "link", "clear", "insert row", "zzz"]),
                 run: rng.usize(2) == 0,
@@ -1695,6 +1695,8 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                     );
                     assert_keys_back(rig, cx, step);
                     stats.menu_searches += 1;
+                    // Its right click opened the menu.
+                    stats.right_clicks += 1;
                 }
             }
         }
@@ -2655,14 +2657,19 @@ fn run_overtype(rig: &FuzzRig, cx: &mut VisualTestContext, typed: &str, stats: &
     if dialog {
         return;
     }
+    let overtype = |cx: &mut VisualTestContext| {
+        rig.view
+            .read_with(cx, |v, _| v.session().view_state().overtype)
+    };
+    if overtype(cx) {
+        // The search of the commands can have run Overtype.
+        run_shell(rig, cx, EditorCommand::ToggleOvertype);
+    }
     for on in [true, false] {
         let pill = cx.debug_bounds("overtype-pill").expect("the pill shows");
         cx.simulate_click(pill.center(), Modifiers::none());
         cx.run_until_parked();
-        let shown = rig
-            .view
-            .read_with(cx, |v, _| v.session().view_state().overtype);
-        assert_eq!(shown, on, "the pill switches the mode");
+        assert_eq!(overtype(cx), on, "the pill switches the mode");
         assert!(document_has_focus(rig, cx), "the pill took the keyboard");
         if on {
             let before = text(&rig.view, cx).chars().count();
@@ -2920,11 +2927,11 @@ fn run_sweep(
     stats
 }
 
-/// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 30 steps + full
+/// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 50 steps + full
 /// checkpoint/final DOCX `PackageCheck` + reopen + undo/redo roundtrip) run in normal CI.
 #[gpui::test]
 fn real_shell_stateful_fuzzer_default_sweep(cx: &mut TestAppContext) {
-    run_sweep(cx, 0..12, 30, 15);
+    run_sweep(cx, 0..12, 50, 25);
 }
 
 /// Deep configurable sweep for nightly / local bug hunting:
