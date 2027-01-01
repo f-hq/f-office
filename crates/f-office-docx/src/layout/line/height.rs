@@ -634,11 +634,10 @@ impl Layout<'_> {
         ) {
             return short;
         }
-        let (mut height, mut baseline, mut grid_place, steps_band) = self.on_grid(
+        let (mut height, mut baseline, mut grid_place, steps_band) = self.on_grid_line(
             line,
-            rule,
-            (ascent, descent),
-            (excess, after, depth),
+            (rule, mark.1, spaced),
+            (&room_out, m.drop, depth, room, after),
             (height, baseline, rest),
         );
         let em_changed = self.apply_emphasis_room(
@@ -1079,6 +1078,69 @@ impl Layout<'_> {
         (fit_height - own_height).max(Length::ZERO)
     }
 
+    /// Applies the document line grid to a line after resolving any inline-object enlargement
+    /// (`excess > 0` or `depth > descent`) into its single-line extent (`Auto(LINE)`).
+    ///
+    /// On a document line grid, Word sizes an object-enlarged text line from its single-line
+    /// extent (without pre-multiplying by `Auto(n)` or inflating to `AtLeast(min)`), then snaps
+    /// that single line to grid steps and applies multiple or at-least spacing on top. Object-alone
+    /// lines keep their own [`Self::grid_object_alone_box`] path, and `Exact` lines ignore the
+    /// grid.
+    fn on_grid_line(
+        &self,
+        line: &Line,
+        (rule, last, spaced): (LineSpacing, bool, bool),
+        (room_out, drop, depth, room, after): (&AlignedLineRoom, Length, Length, Length, Length),
+        (height, baseline, rest): (Length, Length, i64),
+    ) -> GridLine {
+        let (ascent, descent, rise, excess, lifted) = (
+            room_out.ascent,
+            room_out.descent,
+            room_out.rise,
+            room_out.excess,
+            room_out.lifted,
+        );
+        let (g_ascent, g_descent, g_height, g_baseline, g_rest) = if self.grid_pitch.is_some()
+            && !matches!(rule, LineSpacing::Exact(_))
+            && !Self::holds_only_objects_and_space(line)
+            && (excess > Length::ZERO || depth > descent)
+        {
+            let (s_height, s_baseline) = if matches!(rule, LineSpacing::Auto(LINE)) {
+                (height, baseline)
+            } else {
+                let (mut s_height, s_baseline) = line_box(
+                    &self.device,
+                    (ascent, descent, rise),
+                    LineSpacing::Auto(LINE),
+                    (excess, spaced, room),
+                );
+                s_height += below_text(LineSpacing::Auto(LINE), excess, drop);
+                self.adjust_object_box(
+                    line,
+                    (LineSpacing::Auto(LINE), last),
+                    (ascent, descent, excess, depth, lifted),
+                    (s_height, s_baseline),
+                )
+            };
+            (
+                s_baseline,
+                (s_height - s_baseline).max(Length::ZERO),
+                s_height,
+                s_baseline,
+                0,
+            )
+        } else {
+            (ascent, descent, height, baseline, rest)
+        };
+        self.on_grid(
+            line,
+            rule,
+            (g_ascent, g_descent),
+            (excess, after, depth),
+            (g_height, g_baseline, g_rest),
+        )
+    }
+
     /// The height and baseline of a line of the spacing `rule`, with its text's `ascent` and
     /// `descent`, an object `excess` taller than its single line and the space `after` that
     /// follows it, on the section's line grid, from its `height`, `baseline` and height rest
@@ -1119,14 +1181,14 @@ impl Layout<'_> {
                 n,
                 pitch,
                 (ascent, descent),
-                (excess, after),
+                (excess, after, depth),
                 (height, baseline, rest),
             ),
             LineSpacing::AtLeast(min) => self.on_grid_at_least(
                 min,
                 pitch,
                 (ascent, descent),
-                (excess, after),
+                (excess, after, depth),
                 (height, baseline, rest),
             ),
             LineSpacing::Exact(_) => (height, baseline, None, None),
@@ -1164,12 +1226,13 @@ impl Layout<'_> {
         n: i64,
         pitch: Length,
         (ascent, descent): (Length, Length),
-        (excess, after): (Length, Length),
+        (excess, after, depth): (Length, Length, Length),
         (height, baseline, rest): (Length, Length, i64),
     ) -> GridLine {
         // The count of whole pitches that a length fills, rounded up.
         let steps = |length: Length| grid_steps(&self.device, pitch, length);
-        let rounded = (n == LINE && excess <= Length::ZERO)
+        let obj_enlarged = excess > Length::ZERO || depth > Length::ZERO;
+        let rounded = (n == LINE)
             .then(|| {
                 decisions::grid_single_parts(
                     &self.context.quirks,
@@ -1189,7 +1252,7 @@ impl Layout<'_> {
                 (above, parts),
                 ties,
             )
-        } else if n == LINE || excess > Length::ZERO {
+        } else if n == LINE {
             let grown = pitch * steps(height).max(1);
             (
                 grown,
@@ -1215,9 +1278,12 @@ impl Layout<'_> {
                     ties,
                 );
             }
-            let baseline = text_baseline(&self.device, (ascent, descent), n, after > Length::ZERO)
-                + (grown - text).div_toward_zero(2);
-            (grown, baseline, None, None)
+            let base = if obj_enlarged {
+                baseline
+            } else {
+                text_baseline(&self.device, (ascent, descent), n, after > Length::ZERO)
+            };
+            (grown, base + (grown - text).div_toward_zero(2), None, None)
         }
     }
 
@@ -1234,11 +1300,11 @@ impl Layout<'_> {
         min: Length,
         pitch: Length,
         (ascent, descent): (Length, Length),
-        (excess, after): (Length, Length),
+        (excess, after, depth): (Length, Length, Length),
         (height, baseline, rest): (Length, Length, i64),
     ) -> GridLine {
         let text = ascent + descent;
-        let natural = if excess <= Length::ZERO && min > text && height == min {
+        let natural = if excess <= Length::ZERO && depth <= descent && min > text && height == min {
             (
                 text,
                 text_baseline(&self.device, (ascent, descent), LINE, after > Length::ZERO),
@@ -1247,8 +1313,13 @@ impl Layout<'_> {
         } else {
             (height, baseline, rest)
         };
-        let (grown, grid_base, grid_place, steps_band) =
-            self.on_grid_auto(LINE, pitch, (ascent, descent), (excess, after), natural);
+        let (grown, grid_base, grid_place, steps_band) = self.on_grid_auto(
+            LINE,
+            pitch,
+            (ascent, descent),
+            (excess, after, depth),
+            natural,
+        );
         if min <= grown {
             return (grown, grid_base, grid_place, steps_band);
         }
