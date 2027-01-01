@@ -359,7 +359,7 @@ fn change(cx: &mut HeadlessAppContext, app: &OpenApp, action: ObjectAction) {
 }
 
 /// The point `(across, down)` of the way over the box of the selected picture.
-fn picture_point(
+pub(super) fn picture_point(
     cx: &mut HeadlessAppContext,
     app: &OpenApp,
     (across, down): (f32, f32),

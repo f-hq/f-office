@@ -3,11 +3,12 @@
 //! pictures, and the name of a style that is not one of the toolbar's.
 
 use f_office_editor::contract::{
-    EditingMode, EditorCommand, HeaderPages, MarkupDisplay, ReviewPanelMode, TableEdit,
+    ChangeScope, EditingMode, EditorCommand, HeaderPages, MarkupDisplay, ObjectAction, ObjectWrap,
+    ReviewPanelMode, TableEdit, TrackedChange,
 };
-use gpui::{AppContext as _, HeadlessAppContext};
+use gpui::{AppContext as _, HeadlessAppContext, MouseButton};
 
-use super::on_page::scene;
+use super::on_page::{choose_picture, picture_point, press, scene};
 use super::{AppState, OpenApp, ThemeMode, offset, run, select, state, suggest, type_text};
 
 /// `scene` in the dark theme under the name `name`.
@@ -51,7 +52,37 @@ pub(super) fn states() -> Vec<AppState> {
             },
         )
     };
+    let card = || {
+        scene(
+            "floating-picture-card",
+            "A click on a floating picture deleted while suggesting: its own card on the page and \
+             in the panel, beside the card of a replaced word",
+            |cx, app| {
+                delete_floating_picture(cx, app);
+                "the card reviews the picture alone".to_owned()
+            },
+        )
+    };
     vec![
+        card(),
+        dark("floating-picture-card-dark", card()),
+        scene(
+            "floating-picture-accepted",
+            "After Accept on the card of the deleted floating picture: the picture is gone, and \
+             the replaced word still waits",
+            |cx, app| {
+                let change = delete_floating_picture(cx, app);
+                run(
+                    cx,
+                    app,
+                    EditorCommand::AcceptChange(change.shown, change.scope()),
+                );
+                let review = state(cx, app).review;
+                assert_eq!(review.changes.len(), 2, "the replaced word stays");
+                assert!(state(cx, app).controls.change.is_none());
+                "the other suggestion stays".to_owned()
+            },
+        ),
         marks(),
         dark("formatting-marks-dark", marks()),
         hidden(),
@@ -107,12 +138,37 @@ fn hide_white_space(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
     "the second page follows the first below a line".to_owned()
 }
 
+/// Replaces a word and deletes a floating picture, both tracked, and clicks the picture, whose
+/// card then shows; gives the picture's change.
+fn delete_floating_picture(cx: &mut HeadlessAppContext, app: &OpenApp) -> TrackedChange {
+    suggest(cx, app);
+    choose_picture(cx, app);
+    let wrap = ObjectAction::Wrap(ObjectWrap::Square);
+    run(cx, app, EditorCommand::ChangeSelectedObject(wrap));
+    let on = picture_point(cx, app, (0.3, 0.4));
+    run(
+        cx,
+        app,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    run(cx, app, EditorCommand::DeleteSelection);
+    press(cx, app, on, MouseButton::Left);
+    let state = state(cx, app);
+    assert!(state.controls.change.is_some(), "the card is open");
+    // The replaced word is a deletion and an insertion.
+    assert_eq!(state.review.changes.len(), 3);
+    (state.review.changes.iter())
+        .find(|change| matches!(change.scope(), ChangeScope::Drawing(_)))
+        .cloned()
+        .expect("the picture is a change of its own")
+}
+
 /// An edited line, an inserted table row and a deleted picture, each tracked, with the panel
 /// closed.
 fn track_changes(cx: &mut HeadlessAppContext, app: &OpenApp) {
     let mode = EditorCommand::SetEditingMode;
     suggest(cx, app);
-    super::on_page::choose_picture(cx, app);
+    choose_picture(cx, app);
     run(cx, app, mode(EditingMode::Suggesting));
     run(cx, app, EditorCommand::DeleteSelection);
     run(cx, app, mode(EditingMode::Editing));
