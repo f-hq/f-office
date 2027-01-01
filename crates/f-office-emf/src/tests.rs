@@ -206,6 +206,7 @@ fn gives_the_text_of_a_text_record_with_its_font() {
             face: "Arial".to_owned(),
             height: FontHeight::Em(units(24)),
             logical_height: Some(12),
+            logical_width: None,
             weight: 700,
             italic: true,
             underline: false,
@@ -231,6 +232,45 @@ fn gives_the_text_of_a_text_record_with_its_font() {
             }),
         })]
     );
+}
+
+#[test]
+fn carries_nonzero_logical_width_on_emf_and_wmf_text_without_warning() {
+    let mut emf_font = font("Symbol", -615, 400);
+    emf_font[8..12].copy_from_slice(&227_i32.to_le_bytes());
+    let text: Vec<u16> = "()".encode_utf16().collect();
+    let mut fields = le(&[0, 0, 0, 0, 1, 0, 0]);
+    fields.extend(le(&[20, 30, 2, 76, 0, 0, 0, 0, 0, 0]));
+    fields.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+    let emf_played = crate::play(
+        &file(&[
+            record(82, &emf_font),
+            record(37, &le(&[2])),
+            record(84, &fields),
+        ]),
+        frame(),
+    )
+    .unwrap();
+    assert!(emf_played.warnings.iter().next().is_none());
+    let Drawing::Text(emf_text) = &emf_played.value[0] else {
+        panic!("expected EMF text drawing");
+    };
+    assert_eq!(emf_text.logical_height, Some(615));
+    assert_eq!(emf_text.logical_width, Some(227));
+
+    let mut wmf_font = wmf_font_in(b"Symbol", -200, 0);
+    wmf_font[8..10].copy_from_slice(&(-60_i16).to_le_bytes());
+    let wmf_played = crate::play_wmf(
+        &wmf(&[wmf_font, wmf_record(0x012D, &[0]), wmf_text_out(b"(")]),
+        frame(),
+    )
+    .unwrap();
+    assert!(wmf_played.warnings.iter().next().is_none());
+    let Drawing::Text(wmf_text) = &wmf_played.value[0] else {
+        panic!("expected WMF text drawing");
+    };
+    assert_eq!(wmf_text.logical_height, Some(200));
+    assert_eq!(wmf_text.logical_width, Some(-60));
 }
 
 #[test]

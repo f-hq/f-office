@@ -179,6 +179,7 @@ fn stock_font(stock: u32) -> Option<Font> {
     Some(Font {
         face: face.to_owned(),
         height,
+        width: 0,
         weight,
         italic: false,
         underline: false,

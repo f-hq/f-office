@@ -521,16 +521,19 @@ impl Layout<'_> {
         let Some(placed) = placed else {
             return Vec::new();
         };
+        let width_scale = font_width_scale(text, &metrics, (ascent, descent));
+        let turn = scale_turn_x(text.turn, width_scale);
         let mut out = Vec::new();
         let origin = (text.x, text.y);
+        let (left, right) = (start.min(start + total), start.max(start + total));
         if let Some(bg) = text.background
-            && total > 0
+            && total != 0
         {
             out.push(turned_box(
                 text.turn,
                 origin,
-                (start, baseline - scaled(ascent)),
-                (start + total, baseline + scaled(descent)),
+                (left, baseline - scaled(ascent)),
+                (right, baseline + scaled(descent)),
                 bg,
             ));
         }
@@ -543,16 +546,16 @@ impl Layout<'_> {
             outline: None,
             filled: true,
             effect: false,
-            turn: text.turn,
+            turn,
         }));
-        if text.strikeout && total > 0 {
+        if text.strikeout && total != 0 {
             let top = baseline - scaled(i64::from(metrics.strikeout_position));
             let thick = scaled(i64::from(metrics.strikeout_thickness)).max(1);
             out.push(turned_box(
                 text.turn,
                 origin,
-                (start, top),
-                (start + total, top + thick),
+                (left, top),
+                (right, top + thick),
                 text.color,
             ));
         }
@@ -597,7 +600,11 @@ impl Layout<'_> {
         } else {
             (text.text.clone(), chars)
         };
-        let clusters = self.metafile_clusters(&text.spacing, font, &ids, (em, per_em));
+        let width_scale = self.shaper.faces().get(face).and_then(|found| {
+            let m = &found.metrics;
+            font_width_scale(text, m, (i64::from(m.hhea_ascender), i64::from(m.descent)))
+        });
+        let clusters = self.metafile_clusters(&text.spacing, font, &ids, (em, per_em), width_scale);
         let total: i64 = clusters.iter().map(|(_, _, advance)| advance).sum();
         let start = match text.align.horizontal {
             Horizontal::Left => text.x,
@@ -635,10 +642,19 @@ impl Layout<'_> {
         font: f_office_fonts::FontId,
         ids: &[u32],
         (em, per_em): (i64, i64),
+        width_scale: Option<(i64, i64)>,
     ) -> Vec<(u32, std::ops::Range<usize>, i64)> {
+        let scale_adv = |advance: i64| match width_scale {
+            Some((num, den)) => i64::try_from(f_office_units::div_round_i128(
+                i128::from(advance) * i128::from(num),
+                i128::from(den),
+            ))
+            .unwrap_or(advance),
+            None => advance,
+        };
         let own = |shaper: &mut crate::text::Shaper<'_>, id: u32, at: i64| {
             shaper.font_advance(font, id).map_or(0, |advance| {
-                f_office_units::div_round(i64::from(advance) * at, per_em)
+                scale_adv(f_office_units::div_round(i64::from(advance) * at, per_em))
             })
         };
         match spacing {
@@ -651,8 +667,10 @@ impl Layout<'_> {
                         fonts.kerning(font, *id, *next, crate::KerningTable::KernFeature)
                     });
                     let units = self.shaper.font_advance(font, *id).map_or(0, i64::from);
-                    let advance =
-                        f_office_units::div_round((units + i64::from(pair)) * step_em, per_em);
+                    let advance = scale_adv(f_office_units::div_round(
+                        (units + i64::from(pair)) * step_em,
+                        per_em,
+                    ));
                     out.push((*id, range.clone(), advance));
                 }
                 out
@@ -817,6 +835,61 @@ fn turned_box(
         ],
         color,
         fill_rule: FillRule::NonZero,
+    })
+}
+
+/// Horizontal glyph scale `(lf_width, avg_char_width)` from `lfWidth` and the face's
+/// `OS/2::xAvgCharWidth` rounded at the font's logical em size; `None` when `lfWidth` is absent
+/// or the average width rounds to zero or less.
+fn font_width_scale(
+    text: &Text,
+    metrics: &crate::FaceMetrics,
+    (ascent, descent): (i64, i64),
+) -> Option<(i64, i64)> {
+    let lw = i64::from(text.logical_width?);
+    let lh = i64::from(text.logical_height?);
+    let per_em = i64::from(metrics.units_per_em.max(1));
+    let avg_units = i64::from(metrics.average_width);
+    if lw == 0 || lh == 0 || avg_units <= 0 {
+        return None;
+    }
+    let em_logical = match text.height {
+        FontHeight::Em(_) => lh,
+        FontHeight::Cell(_) => f_office_units::div_round(lh * per_em, (ascent + descent).max(1)),
+    };
+    let avg_logical = f_office_units::div_round(avg_units * em_logical, per_em);
+    if avg_logical <= 0 || lw == avg_logical {
+        return None;
+    }
+    Some((lw, avg_logical))
+}
+
+/// Applies horizontal scale `(num / den)` along the run's local x axis `(xx, yx)` of `turn`.
+fn scale_turn_x(turn: Option<Turn>, scale: Option<(i64, i64)>) -> Option<Turn> {
+    let Some((num, den)) = scale else {
+        return turn;
+    };
+    let base = turn.unwrap_or(Turn {
+        xx: Turn::SCALE,
+        yx: 0,
+        xy: 0,
+        yy: Turn::SCALE,
+    });
+    let scale_entry = |entry: i32| {
+        i32::try_from(f_office_units::div_round_i128(
+            i128::from(entry) * i128::from(num),
+            i128::from(den),
+        ))
+        .ok()
+    };
+    let (Some(xx), Some(yx)) = (scale_entry(base.xx), scale_entry(base.yx)) else {
+        return turn;
+    };
+    Some(Turn {
+        xx,
+        yx,
+        xy: base.xy,
+        yy: base.yy,
     })
 }
 

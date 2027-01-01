@@ -576,6 +576,7 @@ pub(crate) struct Brush {
 pub(crate) struct Font {
     pub(crate) face: String,
     pub(crate) height: i32,
+    pub(crate) width: i32,
     pub(crate) weight: i32,
     pub(crate) italic: bool,
     pub(crate) underline: bool,

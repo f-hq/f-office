@@ -159,6 +159,7 @@ fn text_line(
         face: font.family.clone(),
         height: FontHeight::Em(units(em)?),
         logical_height: None,
+        logical_width: None,
         weight: if font.bold { BOLD } else { REGULAR },
         italic: font.italic,
         underline: false,

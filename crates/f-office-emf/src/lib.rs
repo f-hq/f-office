@@ -98,6 +98,9 @@ pub struct Text {
     /// (`|lfHeight|`). The size of a logical unit at the scale of the line is `height` over
     /// it. `None` for a line of EMF+ text, whose font has no size in GDI's logical units.
     pub logical_height: Option<u32>,
+    /// The signed average character width in logical units (`lfWidth`) when non-zero; `None`
+    /// when `lfWidth` is zero or for a line of EMF+ text.
+    pub logical_width: Option<i32>,
     /// The weight of the font, such as 400 for regular and 700 for bold.
     pub weight: i32,
     /// Whether the font is italic.

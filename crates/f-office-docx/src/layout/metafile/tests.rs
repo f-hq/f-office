@@ -89,6 +89,7 @@ fn metafile_symbol_text_remaps_pua_and_preserves_glyph_byte_spans() {
             face: family.to_owned(),
             height: FontHeight::Em(Length::from_points(12).unwrap().units()),
             logical_height: None,
+            logical_width: None,
             weight: 400,
             italic: false,
             underline: false,
@@ -391,4 +392,115 @@ fn clip_one_item_preserves_existing_shape_clip_in_page_group() {
     };
     assert_eq!(preserved.places, GroupPlaces::Page);
     assert_eq!(preserved.clip.as_ref(), Some(&shape_clip));
+}
+
+#[test]
+fn font_width_scale_matches_average_char_width_rounding() {
+    use f_office_emf::{FontHeight, Horizontal, Spacing, Text, TextAlign, Vertical};
+    use f_office_paint::Rgb;
+
+    let make_text = |lh: u32, lw: Option<i32>, cell: bool| Text {
+        text: "A".to_owned(),
+        glyph_indices: None,
+        face: "Arial".to_owned(),
+        height: if cell {
+            FontHeight::Cell(100)
+        } else {
+            FontHeight::Em(100)
+        },
+        logical_height: Some(lh),
+        logical_width: lw,
+        weight: 400,
+        italic: false,
+        underline: false,
+        strikeout: false,
+        charset: 0,
+        pitch_and_family: 0,
+        color: Rgb::BLACK,
+        background: None,
+        x: 0,
+        y: 0,
+        align: TextAlign {
+            horizontal: Horizontal::Left,
+            vertical: Vertical::Baseline,
+        },
+        spacing: Spacing::Own,
+        turn: None,
+    };
+    let metrics = |average_width: i16| crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1854,
+        hhea_descender: -434,
+        hhea_line_gap: 67,
+        typo_line_gap: 67,
+        descent: 434,
+        underline_position: -217,
+        underline_thickness: 150,
+        strikeout_position: 530,
+        strikeout_thickness: 102,
+        superscript_offset: 0,
+        subscript_offset: 0,
+        superscript_size: 0,
+        subscript_size: 0,
+        line_top: 1854,
+        script_top: 1854,
+        east_asian: false,
+        average_width,
+        target_units_per_em: None,
+        emoji_advance: None,
+    };
+    // Symbol: xAvgCharWidth=1229, em=615 -> round(1229 * 615 / 2048) = 369.
+    assert_eq!(
+        super::font_width_scale(&make_text(615, Some(227), false), &metrics(1229), (0, 0)),
+        Some((227, 369))
+    );
+    // Arial: xAvgCharWidth=904, em=100 -> round(904 * 100 / 2048) = 44.
+    assert_eq!(
+        super::font_width_scale(&make_text(100, Some(20), false), &metrics(904), (0, 0)),
+        Some((20, 44))
+    );
+    assert_eq!(
+        super::font_width_scale(&make_text(100, Some(-50), false), &metrics(904), (0, 0)),
+        Some((-50, 44))
+    );
+    // Zero/absent/identity width and non-positive average width yield None.
+    assert_eq!(
+        super::font_width_scale(&make_text(100, None, false), &metrics(904), (0, 0)),
+        None
+    );
+    assert_eq!(
+        super::font_width_scale(&make_text(100, Some(0), false), &metrics(904), (0, 0)),
+        None
+    );
+    assert_eq!(
+        super::font_width_scale(&make_text(100, Some(44), false), &metrics(904), (0, 0)),
+        None
+    );
+    assert_eq!(
+        super::font_width_scale(&make_text(100, Some(20), false), &metrics(0), (0, 0)),
+        None
+    );
+}
+
+#[test]
+fn scale_turn_x_scales_only_local_x_basis_vector() {
+    assert_eq!(super::scale_turn_x(None, None), None);
+    assert_eq!(
+        super::scale_turn_x(None, Some((1, 2))),
+        Some(Turn {
+            xx: Turn::SCALE / 2,
+            yx: 0,
+            xy: 0,
+            yy: Turn::SCALE,
+        })
+    );
+    assert_eq!(
+        super::scale_turn_x(Some(UP), Some((-50, 44))),
+        Some(Turn {
+            xx: 0,
+            yx: 1_136_364,
+            xy: Turn::SCALE,
+            yy: 0,
+        })
+    );
 }

@@ -1118,6 +1118,7 @@ impl Player {
                 FontHeight::Cell(height)
             },
             logical_height: Some(font.height.unsigned_abs()),
+            logical_width: (font.width != 0).then_some(font.width),
             weight: font.weight,
             italic: font.italic,
             underline: font.underline,

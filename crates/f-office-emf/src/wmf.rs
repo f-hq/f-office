@@ -838,9 +838,9 @@ fn create_brush(record: &Record<'_>, warnings: &mut Warnings) -> Option<Command<
     Some(lowest_free(object))
 }
 
-/// `META_CREATEFONTINDIRECT`. The width and a character set that MS-WMF does not name warn.
+/// `META_CREATEFONTINDIRECT`. A character set that MS-WMF does not name warns.
 fn create_font(record: &Record<'_>, warnings: &mut Warnings) -> Option<Command<'static>> {
-    let honoured = record.i16(8)? == 0 && CharacterSet::names(record.u8(19)?);
+    let honoured = CharacterSet::names(record.u8(19)?);
     honour(warnings, record.record_type, honoured);
     let font = font(record)?;
     Some(lowest_free(Object::Font(font)))
@@ -1021,6 +1021,7 @@ fn font(record: &Record<'_>) -> Option<Font> {
     Some(Font {
         face: character_set::latin1(&face),
         height: i32::from(record.i16(6)?),
+        width: i32::from(record.i16(8)?),
         escapement: i32::from(record.i16(10)?),
         weight: i32::from(record.i16(14)?),
         italic: record.u8(16)? != 0,

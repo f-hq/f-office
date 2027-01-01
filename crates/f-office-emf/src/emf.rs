@@ -533,9 +533,9 @@ fn scale(record: &Record<'_>) -> Option<Scale> {
     })
 }
 
-/// `EMR_EXTCREATEFONTINDIRECTW`. The width and a character set that MS-WMF does not name warn.
+/// `EMR_EXTCREATEFONTINDIRECTW`. A character set that MS-WMF does not name warns.
 fn create_font(record: &Record<'_>, warnings: &mut Warnings) -> Option<Command<'static>> {
-    let honoured = record.i32(16)? == 0 && CharacterSet::names(record.u8(35)?);
+    let honoured = CharacterSet::names(record.u8(35)?);
     honour(warnings, record.record_type, honoured);
     let face: Vec<u16> = (0..32)
         .filter_map(|index| {
@@ -548,6 +548,7 @@ fn create_font(record: &Record<'_>, warnings: &mut Warnings) -> Option<Command<'
     let font = Font {
         face: String::from_utf16_lossy(&face),
         height: record.i32(12)?,
+        width: record.i32(16)?,
         escapement: record.i32(20)?,
         weight: record.i32(28)?,
         italic: record.u8(32)? != 0,

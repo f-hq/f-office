@@ -301,7 +301,7 @@ fn warns_of_emf_values_that_it_reads_as_a_default() {
         record(19, &le(&[3])),
         record(22, &le(&[0x100])),
         record(39, &le(&[3, 0])),
-        // The width at 16 and the character set at 35 of the record warn; strike-out at 34 does not.
+        // The character set at 35 of the record warns; width at 16 and strike-out at 34 do not.
         font_with(8, 5),
         font_with(26, 1),
         font_with(27, 3),
@@ -326,7 +326,7 @@ fn warns_of_emf_values_that_it_reads_as_a_default() {
             (not_honoured(Emf(codes::EMR_SETPOLYFILLMODE)), 1),
             (not_honoured(Emf(codes::EMR_SETTEXTALIGN)), 1),
             (not_honoured(Emf(codes::EMR_CREATEBRUSHINDIRECT)), 1),
-            (not_honoured(Emf(codes::EMR_EXTCREATEFONTINDIRECTW)), 2),
+            (not_honoured(Emf(codes::EMR_EXTCREATEFONTINDIRECTW)), 1),
             (skipped(Emf(codes::EMR_SELECTOBJECT)), 2),
             (pdy, 1),
         ]
@@ -342,9 +342,10 @@ fn warns_of_emf_values_that_it_reads_as_a_default() {
 }
 
 /// The WMF player warns as the EMF player does of a rounded rectangle, a fill mode outside the
-/// two, `TA_RTLREADING`, a brush too short for its color, a font with a width, a strike-out or
-/// a character set that MS-WMF does not name and a selection of an object that does not exist,
-/// and of the rectangle of `ETO_CLIPPED` text, which it does not clip.
+/// two, `TA_RTLREADING`, a brush too short for its color, a font with a strike-out or a character
+/// set that MS-WMF does not name and a selection of an object that does not exist, and of the
+/// rectangle of `ETO_CLIPPED` text, which it does not clip. A non-zero font width is kept and
+/// does not warn.
 #[test]
 fn warns_of_wmf_records_that_it_draws_in_another_way_or_reads_as_a_default() {
     let font_with = |at: usize, value: u8| {
@@ -365,7 +366,7 @@ fn warns_of_wmf_records_that_it_draws_in_another_way_or_reads_as_a_default() {
         wmf_record(0x0106, &[2]),
         wmf_record(0x0106, &[3]),
         wmf_record(0x012E, &[0x100]),
-        // The width at 8, the strike-out at 18 and the character set at 19 of the record.
+        // The strike-out at 18 and the character set at 19 of the record warn; width at 8 does not.
         font_with(8, 5),
         wmf_record(0x012D, &[9]),
         font_with(18, 1),
@@ -380,8 +381,8 @@ fn warns_of_wmf_records_that_it_draws_in_another_way_or_reads_as_a_default() {
         [
             (not_honoured(wmf_type(codes::META_SETPOLYFILLMODE)), 1),
             (not_honoured(wmf_type(codes::META_SETTEXTALIGN)), 1),
-            (not_honoured(wmf_type(codes::META_CREATEFONTINDIRECT)), 2),
             (skipped(wmf_type(codes::META_SELECTOBJECT)), 1),
+            (not_honoured(wmf_type(codes::META_CREATEFONTINDIRECT)), 1),
             (not_honoured(wmf_type(codes::META_CREATEBRUSHINDIRECT)), 1),
         ]
     );
