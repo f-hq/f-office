@@ -154,6 +154,10 @@ impl<H: SourceHost> EditorSession<H> {
     /// Formats what the person typed when `text`, the last typed text, is a character that ends
     /// a word, a list marker or a quote. What was typed stays when the document refuses it.
     pub(super) fn format_typed(&mut self, text: &str) {
+        // Any other character reads nothing of the document.
+        if !matches!(text, "\"" | "'" | " ") {
+            return;
+        }
         let at = self.document.selection.focus;
         let Ok(whole) = self.paragraph_text(at.paragraph) else {
             return;
