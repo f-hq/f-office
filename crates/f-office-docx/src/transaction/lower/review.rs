@@ -146,7 +146,7 @@ pub(crate) fn review_of(
 /// Collects comment IDs whose `<w:commentReference>` lies strictly inside revisions/rows/tables
 /// removed by this review action so any orphaned `<w:commentRangeStart>` / `<w:commentRangeEnd>`
 /// left outside the revision wrapper is stripped alongside it.
-fn collect_dropped_comment_ids(
+pub(crate) fn collect_dropped_comment_ids(
     part: &XmlPart,
     root: NodeKey,
     targets: Targets<'_>,

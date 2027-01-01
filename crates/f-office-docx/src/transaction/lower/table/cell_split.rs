@@ -122,6 +122,7 @@ impl Work<'_> {
             let cells = self.split_whole(&mut placed, *whole, sides, (columns, rows))?;
             if let Some((from, _)) = cells.split_first() {
                 self.share_content(*from, cells.get(1..).unwrap_or_default())?;
+                self.changes.record(BlockChange::Changed { node: *from });
             }
         }
         self.regrid(block.table, &mut placed)?;

@@ -513,3 +513,50 @@ fn a_comment_without_a_paragraph_id_is_known_by_its_id_until_an_edit_gives_it_on
     assert_eq!(first[0].len(), 8);
     assert_eq!(given(), first);
 }
+
+/// A package whose paragraph "Part one" has "rt" and " one" deleted by Bob, with the comments
+/// 5 and 6 on "rt", whose references stand in the second deletion.
+fn commented_in_a_deletion() -> Vec<u8> {
+    word_package(
+        concat!(
+            r#"<w:p><w:r><w:t>Pa</w:t></w:r><w:commentRangeStart w:id="5"/>"#,
+            r#"<w:commentRangeStart w:id="6"/><w:del w:id="1" w:author="Bob">"#,
+            r#"<w:r><w:delText>rt</w:delText></w:r></w:del><w:commentRangeEnd w:id="5"/>"#,
+            r#"<w:commentRangeEnd w:id="6"/><w:del w:id="2" w:author="Bob">"#,
+            r#"<w:r><w:commentReference w:id="5"/></w:r><w:r><w:commentReference w:id="6"/></w:r>"#,
+            r#"<w:r><w:delText xml:space="preserve"> one</w:delText></w:r></w:del></w:p>"#,
+            r#"<w:p><w:r><w:t>Part two</w:t></w:r></w:p>"#,
+        ),
+        |builder| {
+            builder.word_part(
+                "rIdComments",
+                "comments",
+                "comments.xml",
+                "comments",
+                concat!(
+                    r#"<w:comment w:id="5" w:author="Bob"><w:p><w:r><w:t>Why?</w:t></w:r></w:p></w:comment>"#,
+                    r#"<w:comment w:id="6" w:author="Alice"><w:p><w:r><w:t>Because</w:t></w:r></w:p></w:comment>"#,
+                ),
+            )
+        },
+    )
+}
+
+#[test]
+fn an_accepted_deletion_takes_away_the_comments_whose_references_it_holds() {
+    let review = |accept: bool| Edit::ReviewAll {
+        author: None,
+        accept,
+    };
+    let bytes = edited(&commented_in_a_deletion(), |_| vec![review(true)]);
+    let source = open(&bytes);
+    assert!(source.comment_threads().is_empty());
+    let comments = part_text(&bytes, "word/comments.xml").unwrap();
+    assert!(!comments.contains("<w:comment "), "{comments}");
+    let main = part_text(&bytes, "word/document.xml").unwrap();
+    assert!(!main.contains("<w:comment"), "{main}");
+    let bytes = edited(&commented_in_a_deletion(), |_| vec![review(false)]);
+    let threads = open(&bytes).comment_threads();
+    assert_eq!(threads.len(), 2);
+    assert!(threads.iter().all(|thread| thread.range.is_some()));
+}

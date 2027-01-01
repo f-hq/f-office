@@ -263,6 +263,22 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// Deletes the comments `ids`, whose references went with the text that a review took
+    /// away, as [`Self::delete_comment`] does: each with its replies and their marks, since a
+    /// comment has no place in the document without its reference. A reply that went with its
+    /// comment is skipped.
+    pub(super) fn delete_comments_of_gone_text(
+        &mut self,
+        ids: &BTreeSet<String>,
+    ) -> Result<(), Refusal> {
+        for id in ids {
+            if self.find_comment(id).is_ok() {
+                self.delete_comment(id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Puts the marks of the comment `comment` and of the replies of its thread on `range`, and
     /// takes them from where they stood: those of the comment, then those of its replies in the
     /// order of the comments part.

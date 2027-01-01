@@ -249,6 +249,52 @@ fn a_table_whose_rows_the_revision_author_inserted_goes_at_once() {
     assert_eq!(without_author, Refusal::MissingRevisionAuthor);
 }
 
+/// The shape of the package `bytes` after an acceptance of all its tracked changes.
+fn accepted_shape(bytes: &[u8]) -> String {
+    let mut source = open(bytes);
+    source.set_revision_author(Some(AUTHOR.to_owned()));
+    let review = Edit::ReviewAll {
+        author: None,
+        accept: true,
+    };
+    source.apply(&[review], None, HistoryMode::New).unwrap();
+    shape(&source)
+}
+
+#[test]
+fn an_acceptance_of_deleted_rows_keeps_the_vertical_merges_of_the_rows_that_stay() {
+    let merged = |text: &str, merge: &str| cell(text, 3000, merge);
+    let rows = [
+        merged("A", r#"<w:vMerge w:val="restart"/>"#) + &cell("B1", 3000, ""),
+        merged("", "<w:vMerge/>") + &cell("B2", 3000, ""),
+        merged("", "<w:vMerge/>") + &cell("B3", 3000, ""),
+        merged("", "<w:vMerge/>") + &cell("B4", 3000, ""),
+        merged("E", "") + &cell("B5", 3000, ""),
+    ];
+    let original = tracked_table(&rows);
+    let delete = |source: &SourceDocument, text: &str| Edit::DeleteRows {
+        first: paragraph_of(source, text),
+        last: paragraph_of(source, text),
+    };
+    // The merge loses its first row and a row within it: the first row that stays starts it.
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| {
+        vec![delete(source, "B1"), delete(source, "B3")]
+    });
+    assert_eq!(
+        accepted_shape(&applied.bytes),
+        "3000,3000 | -^ B2 | -_ B4 | E B5"
+    );
+    // The merge keeps one row: it is none.
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| {
+        vec![
+            delete(source, "B2"),
+            delete(source, "B3"),
+            delete(source, "B4"),
+        ]
+    });
+    assert_eq!(accepted_shape(&applied.bytes), "3000,3000 | A B1 | E B5");
+}
+
 #[test]
 fn a_text_direction_turns_the_cells_in_the_order_of_their_properties_and_none_takes_it_away() {
     let original = package(&table(&[3000, 3000], "", &[row(&["A", "B"])]));

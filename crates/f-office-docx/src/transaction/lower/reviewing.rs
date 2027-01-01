@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use f_office_xml::{NodeKey, XmlPart};
 
 use super::order::STORY_ROOTS;
-use super::review::{RANGE_MARKERS, REVISION_LOCALS, Targets, removing_marks, review_of};
+use super::review::{
+    RANGE_MARKERS, REVISION_LOCALS, Targets, collect_dropped_comment_ids, removing_marks, review_of,
+};
 use super::{Work, check_range, joins_next_in, piece_of, rewrite, segments};
 use crate::ns::W;
 use crate::source_tree::SourceTree;
@@ -963,16 +965,20 @@ impl Work<'_> {
 
     /// Accepts (`accept`) or rejects the revision elements `found` with the shared review of
     /// tracked changes. A vertical merge that loses the row in which it starts goes on from the
-    /// next row, as when that row is deleted.
+    /// next row, as when that row is deleted, and a comment whose reference goes with the text
+    /// goes with it.
     fn apply_review(&mut self, found: &BTreeSet<NodeKey>, accept: bool) -> Result<(), Refusal> {
         if found.is_empty() {
             return Ok(());
         }
         let root = self.part.root_element().map_err(Refusal::Xml)?;
         let merges = self.merges_without(&self.removed_rows(found, accept));
-        let rewrites = review_of(&self.part, 0, Targets::Nodes(found), accept, root);
+        let targets = Targets::Nodes(found);
+        let dropped = collect_dropped_comment_ids(&self.part, root, targets, accept);
+        let rewrites = review_of(&self.part, 0, targets, accept, root);
         rewrite::apply(&mut self.part, rewrites).map_err(|fault| Refusal::Xml(fault.fault))?;
-        self.hand_merges_on(&merges)
+        self.hand_merges_on(&merges)?;
+        self.delete_comments_of_gone_text(&dropped)
     }
 
     /// Removes the mark of `paragraph` as the review (`accept`) removes it: the paragraph's
