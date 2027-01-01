@@ -1760,3 +1760,127 @@ fn floating_textbox_in_turned_cell_extends_valign_floor_when_inside_row() {
         "inside-row box must shift btLr vAlign=bottom left by floor delta: ax={ax} bx={bx} shift={shift}"
     );
 }
+
+#[test]
+fn tbrlv_docgrid_auto_matches_explicit_center() {
+    let target = crate::layout::testing::target_at(600, |profile| {
+        profile
+            .with_variant(TurnedAcrossDots::PageDots)
+            .with_variant(TurnedLineRoom::GrownEastAsianRoom)
+            .with_variant(crate::quirks::CenteredLine::MiddlesShared)
+            .with_variant(crate::quirks::CenteredMultiple::MiddleRounded)
+            .with_variant(crate::quirks::GridSingleLine::PartsRounded)
+            .with_variant(crate::quirks::UprightAcross::DrawnDots)
+    });
+    let cell = |ta: Option<&str>, ch: char| {
+        let ta_xml = ta.map_or_else(String::new, |v| {
+            format!(r#"<w:textAlignment w:val="{v}"/>"#)
+        });
+        format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="tbRlV"/><w:vAlign w:val="center"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>{ta_xml}</w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t>{ch}</w:t></w:r></w:p>"#,
+            ),
+            ta_xml = ta_xml,
+            ch = ch,
+        )
+    };
+    let (c_auto, c_center) = (cell(None, 'A'), cell(Some("center"), 'B'));
+    let tbl = table(
+        "",
+        &[1200, 1200],
+        &[(
+            r#"<w:trHeight w:val="1200" w:hRule="exact"/>"#,
+            &[&c_auto, &c_center],
+        )],
+    );
+    let body = format!(
+        r#"{tbl}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:docGrid w:type="lines" w:linePitch="291"/></w:sectPr>"#
+    );
+    let list = pass_with(
+        &body,
+        ("", Some(15)),
+        Some(r#"<w:compat><w:adjustLineHeightInTable/></w:compat>"#),
+        Numbering::default(),
+        target,
+    )
+    .list;
+    let col_step = 1200 * Length::UNITS_PER_TWIP;
+    assert_eq!(
+        glyph_x_units(&list, 'A') + col_step,
+        glyph_x_units(&list, 'B')
+    );
+}
+
+#[test]
+fn tbrlv_exact_baseline_rounds_from_line_bottom() {
+    let target = tbrlv_target();
+    let measure = |w: i64| {
+        let cell = concat!(
+            r#"<w:tcPr><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>"#,
+            r#"<w:textDirection w:val="tbRlV"/><w:vAlign w:val="top"/></w:tcPr>"#,
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="340" w:lineRule="exact"/>"#,
+            r#"<w:textAlignment w:val="baseline"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+        );
+        let body = table(
+            "",
+            &[w],
+            &[(r#"<w:trHeight w:val="900" w:hRule="exact"/>"#, &[cell])],
+        );
+        let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
+        glyph_x_units(&list, 'A')
+    };
+    // Exact 340 dxa = 141.667 dots, below = 28 dots. Stepping width by 1 dxa (5/12 dot) moves
+    // the line bottom across an exact half-dot, where snap_half_down keeps the lower dot.
+    let (x0, x1, x2) = (measure(450), measure(451), measure(452));
+    let dot_600 = target.0.dot_size().dots(1).units();
+    assert_eq!(
+        x1, x0,
+        "exact half-dot bottom must round half-down: {x0} {x1}"
+    );
+    assert_eq!(
+        x2 - x0,
+        dot_600,
+        "2 dxa (10/12 dot) must advance by 1 dot: {x0} {x1} {x2}"
+    );
+}
+
+#[test]
+fn tbrlv_held_spaces_uses_box_baseline_when_before_is_positive() {
+    let target = crate::layout::testing::target_at(600, |profile| {
+        profile
+            .with_variant(TurnedAcrossDots::PageDots)
+            .with_variant(TurnedLineRoom::GrownEastAsianRoom)
+            .with_variant(crate::quirks::CellSpaceAfter::Held)
+            .with_variant(crate::quirks::MultipleBaseline::DescentAboveExtra)
+    });
+    let measure = |before: u32, after: u32| {
+        let cell = format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="tbRlV"/><w:vAlign w:val="center"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="240" w:lineRule="auto"/>"#,
+                r#"<w:textAlignment w:val="baseline"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+            ),
+            before = before,
+            after = after,
+        );
+        let body = table(
+            "",
+            &[1700],
+            &[(
+                r#"<w:trHeight w:val="1200" w:hRule="exact"/>"#,
+                &[cell.as_str()],
+            )],
+        );
+        let list = pass_with(&body, ("", Some(14)), None, Numbering::default(), target).list;
+        glyph_x_units(&list, 'A')
+    };
+    let (x_zero, x_both) = (measure(0, 0), measure(80, 80));
+    assert!(
+        (x_zero - x_both).abs() <= 2 * DOT,
+        "symmetric before/after=80 stays within 2 dots of 0/0: x_zero={x_zero} x_both={x_both}"
+    );
+}
