@@ -18,7 +18,7 @@ use std::path::Path;
 
 use f_office::transaction::{
     Affinity, Block, BlockChange, ChangeSet, Commit, Edit, EditPosition, GridSlot, NodeKey,
-    PropertyOwner, SourceDocument, StoryKey,
+    PropertyOwner, SourceDocument, StoryKey, TextField,
 };
 use loro::{ContainerID, ContainerTrait, Index, LoroDoc, LoroText};
 
@@ -33,6 +33,7 @@ use crate::drawing::is_floating;
 use crate::engine::{
     EngineBlock, block_node, engine_blocks, format_edits, object_edits, property_edit, text_edits,
 };
+use crate::groups::Groups;
 use crate::media::{FirstPictures, Media};
 use crate::stamp::Pen;
 use crate::store::{COMMENTS, STORIES, Story, TABLES, signed, stored_chars};
@@ -400,6 +401,8 @@ pub(crate) struct Bridge {
     pub(crate) moves: BTreeMap<String, String>,
     /// The IDs of the floating drawings in the shared document by their elements.
     pub(crate) floating: HashMap<NodeKey, String>,
+    /// What the copy knows of their groups.
+    pub(crate) groups: Groups,
     /// Where the floating drawings stood that this copy moved, by their IDs.
     pub(crate) moved: BTreeMap<String, (String, Marks)>,
     /// The paragraphs that hold a floating drawing which another paragraph shows.
@@ -409,6 +412,8 @@ pub(crate) struct Bridge {
     pub(crate) pictures: Option<FirstPictures>,
     /// The pictures of the copy.
     pub(crate) media: Media,
+    /// The fields of an agent's file that the file before it lacks ([`Reading::new_fields`]).
+    pub(crate) new_fields: Option<HashSet<NodeKey>>,
 }
 
 impl Bridge {
@@ -462,6 +467,7 @@ impl Bridge {
             first_section: first.first_section.clone(),
             media: first.media.clone(),
             pictures: Some(pictures),
+            new_fields: Some(new_fields(source, read.map(|(was, _)| was))),
             ..Self::default()
         };
         if let Some((was, known)) = read {
@@ -791,7 +797,7 @@ impl Bridge {
             }
             self.know_moves(moves, pen);
             // A new floating drawing may hold text boxes, which the next reading finds.
-            self.name_drawings(&drawings, pen);
+            self.name_drawings(source, &drawings, pen);
             self.name_stories(&stories, pen);
             unknown.extend(stories);
         }
@@ -974,6 +980,7 @@ impl Bridge {
     fn prune(&mut self, source: &SourceDocument) {
         self.prune_stories(source);
         self.floating.retain(|node, _| attached(source, *node));
+        self.groups.prune(|node| attached(source, node));
         let gone: Vec<(String, NodeKey)> = self
             .tables
             .iter()
@@ -2052,4 +2059,35 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
         }
     }
     edits
+}
+
+/// The elements that begin the fields of `source`, a file that an agent made of the document `was`,
+/// which `was` does not have from its own file: each of those stays one in the agent's file, first
+/// one of the same instruction in a paragraph of the same text, and then one of the same
+/// instruction anywhere.
+fn new_fields(source: &SourceDocument, was: Option<&SourceDocument>) -> HashSet<NodeKey> {
+    let said = |source: &SourceDocument, (paragraph, field): (NodeKey, TextField)| {
+        let text = source.text(paragraph);
+        let text = text.map_or_else(|_| String::new(), |map| map.text().to_owned());
+        (field, text)
+    };
+    let of = |source: &SourceDocument| -> Vec<(TextField, String)> {
+        let fields = source.text_fields().into_iter();
+        fields.map(|field| said(source, field)).collect()
+    };
+    let mut held: Vec<(TextField, String)> = was.map_or_default(of);
+    held.retain(|(field, _)| !field.added);
+    let mut new = of(source);
+    for same_text in [true, false] {
+        new.retain(|(field, text)| {
+            let found = held.iter().position(|(own, place)| {
+                own.instruction == field.instruction && (!same_text || place == text)
+            });
+            if let Some(at) = found {
+                held.remove(at);
+            }
+            found.is_none()
+        });
+    }
+    new.into_iter().map(|(field, _)| field.node).collect()
 }

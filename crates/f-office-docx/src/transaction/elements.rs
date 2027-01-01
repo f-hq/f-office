@@ -16,9 +16,11 @@ use super::lower::review::REVISION_LOCALS;
 use super::markup::{body_of, w_child};
 use super::objects::ObjectParts;
 use super::stories::object_shell;
+use super::text_fields::{TextField, fields_of};
 use super::{EditRange, Refusal, SourceDocument, StoryKey};
 use crate::LinkTarget;
 use crate::ns::{R, W};
+use crate::text_source::Stop;
 
 /// A block of the content of the body or of a table cell (**Block**): a paragraph or a table, in
 /// the order of the text. The blocks within a content control or custom XML around blocks are
@@ -132,6 +134,8 @@ pub struct TextSpan {
     pub run: Vec<PropertyElement>,
     /// The hyperlink that holds it.
     pub link: Option<SpanLink>,
+    /// The field whose result it belongs to.
+    pub field: Option<TextField>,
     /// The markup of the element that the span's one character stands for, other than a tab
     /// written as text.
     pub object: Option<String>,
@@ -540,6 +544,17 @@ impl SourceDocument {
         let mark = own.and_then(|own| w_child(part, own, "rPr"));
         let properties = property_elements_where(part, own, |child| Some(child) != mark);
         let walk = map.walk();
+        let has_field = |stop: &Stop<NodeKey>| part.is(stop.node, W, "fldChar");
+        let fields = if walk.stops.iter().any(has_field) {
+            fields_of(part, paragraph)
+        } else {
+            Vec::new()
+        };
+        let field_of = |node: NodeKey| {
+            let run = part.parent(node)?;
+            let held = fields.iter().find(|held| held.runs.contains(&run))?;
+            Some(held.field.clone())
+        };
         let mut spans: Vec<TextSpan> = Vec::new();
         for piece in &walk.pieces {
             if piece.end() == piece.start {
@@ -560,6 +575,7 @@ impl SourceDocument {
                 range: piece.start..piece.end(),
                 run: Self::run_elements(part, piece.run),
                 link,
+                field: field_of(piece.node),
                 object: None,
                 element: None,
                 drawing: None,
@@ -589,6 +605,7 @@ impl SourceDocument {
                 range: stop.at..stop.at + stop.width,
                 run: Self::run_elements(part, run),
                 link,
+                field: field_of(stop.node),
                 element: (!is_text).then_some(stop.node),
                 object,
                 drawing: drawing_in(part, stop.node),

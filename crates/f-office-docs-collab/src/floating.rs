@@ -11,7 +11,7 @@ use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
 use crate::content::{Marks, Paragraph, paragraph_of};
 use crate::drawing::{
-    FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, changed_parts, is_floating,
+    FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, FLOATING_MEMBERS, changed_parts, is_floating,
 };
 use crate::engine::part_edits;
 use crate::media::{first_pictures, stand_in_name};
@@ -21,7 +21,8 @@ use crate::stories::object_parts;
 /// Whether two drawings, each in its part, are one before and after an agent's edits.
 type Same = fn((&XmlPart, NodeKey), (&XmlPart, NodeKey)) -> bool;
 
-/// The value of the tracked change `name` of the floating drawing `key` in `marks`.
+/// The value of the tracked change `name`, or of another thing beside it, of the floating drawing
+/// `key` in `marks`.
 fn revision<'m>(marks: &'m Marks, key: &str, name: &str) -> Option<&'m str> {
     marks.get(&format!("{key}{name}")).map(String::as_str)
 }
@@ -41,10 +42,23 @@ fn number_of(part: &XmlPart, drawing: NodeKey) -> Option<&str> {
 
 impl Bridge {
     /// Gives each of the floating drawings `unnamed` an ID of the copy of `pen`.
-    pub(crate) fn name_drawings(&mut self, unnamed: &[NodeKey], pen: &mut Pen<'_>) {
+    pub(crate) fn name_drawings(
+        &mut self,
+        source: &SourceDocument,
+        unnamed: &[NodeKey],
+        pen: &mut Pen<'_>,
+    ) {
         for drawing in unnamed {
-            self.floating.insert(*drawing, pen.id());
+            let id = self.groups.id_of(source, *drawing);
+            let id = id.filter(|id| self.floating.values().all(|held| held != id));
+            self.name_drawing(source, *drawing, id.unwrap_or_else(|| pen.id()));
         }
+    }
+
+    /// Knows the floating drawing `drawing` of `source` by the ID `id`.
+    pub(crate) fn name_drawing(&mut self, source: &SourceDocument, drawing: NodeKey, id: String) {
+        self.groups.know(source, drawing, &id);
+        self.floating.insert(drawing, id);
     }
 
     /// Writes the floating drawings of the first version `source` into the shared document
@@ -59,7 +73,7 @@ impl Bridge {
         self.pictures = Some(first_pictures(source));
         let mut holders = Vec::new();
         for (index, drawing) in source.drawings().into_iter().enumerate() {
-            self.floating.insert(drawing, (index + 1).to_string());
+            self.name_drawing(source, drawing, (index + 1).to_string());
             holders.extend(source.paragraph_around(drawing));
         }
         holders.sort_unstable();
@@ -104,7 +118,10 @@ impl Bridge {
                     .position(|(old, _)| same(here, (was.part_of(*old), *old)));
                 let Some(at) = found else { return true };
                 let (_, id) = left.remove(at);
-                self.floating.insert(*drawing, id.clone());
+                if let Some(value) = known.groups.value(id) {
+                    self.groups.learn(id, &value);
+                }
+                self.name_drawing(source, *drawing, id.clone());
                 false
             });
         }
@@ -168,7 +185,10 @@ impl Bridge {
                 .find(|object| before.iter().all(|old| old.drawing != object.drawing));
             let added = added.ok_or(CollabError::Diverged)?;
             let id = key.trim_start_matches(FLOATING_KEY).to_owned();
-            self.floating.insert(added.drawing, id);
+            if let Some(members) = revision(wanted, key, FLOATING_MEMBERS) {
+                self.groups.learn(&id, members);
+            }
+            self.name_drawing(host.source(), added.drawing, id);
             for (id, story) in keys.into_iter().zip(added.stories) {
                 self.know(id, story);
                 stories.push(id.to_owned());

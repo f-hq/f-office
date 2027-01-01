@@ -9,8 +9,8 @@ use f_office_xml::{NodeKey, XmlPart};
 use super::SourceDocument;
 use super::markup::elements_within;
 use super::object_files::file_id;
-use super::objects::{ObjectParts, ObjectPlace, child, number};
-use crate::ns::{A, ASVG, WP};
+use super::objects::{ObjectKind, ObjectParts, ObjectPlace, child, number};
+use crate::ns::{A, ASVG, PIC, WP, WPG, WPS};
 use crate::on_off;
 
 /// A basic shape that an edit draws (**New shape**), by its name in Word's gallery.
@@ -520,6 +520,27 @@ impl SourceDocument {
             .and_then(|locks| part.attribute(locks, None, "noChangeAspect"))
             .and_then(on_off::read)
             == Some(true)
+    }
+
+    /// The elements that hold the properties of the shape or the picture of the drawing `object`,
+    /// and, for a group, those of each drawing in it, from the back to the front: each stays the
+    /// element that it is when a drawing goes into a group or comes out of it. None for a drawing
+    /// without one, such as a chart.
+    #[must_use]
+    pub fn drawn_shapes(&self, object: NodeKey) -> Option<(NodeKey, Vec<NodeKey>)> {
+        let part = self.part_of(object);
+        let parts = ObjectParts::of(part, object)?;
+        let shape_of = |node| {
+            let names = [(PIC, "spPr"), (WPS, "spPr"), (WPG, "grpSpPr")];
+            names.into_iter().find_map(|name| child(part, node, name))
+        };
+        let inside = (parts.kind == ObjectKind::Group)
+            .then_some(parts.content)
+            .flatten()
+            .map_or_else(Vec::new, |group| {
+                part.children(group).filter_map(shape_of).collect()
+            });
+        Some((parts.shape?, inside))
     }
 
     /// The file of the picture of the drawing `object`, as Word saves it with Save as Picture:

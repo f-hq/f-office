@@ -19,7 +19,7 @@ use loro::{
 use crate::CollabError;
 use crate::anchors::with_hidden;
 use crate::content::{
-    BlockContent, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
+    BlockContent, FIELD, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
     TABLE_MARK, stands_for,
 };
 use crate::diff::{Change, HEAVY, LIGHT, aligned, diff, differing_stretches};
@@ -66,7 +66,16 @@ pub(crate) const STORY_PARAGRAPHS: &str = "paragraphs";
 /// of a link, an object, a paragraph's ID, a table's ID and a tracked change never grow.
 pub(crate) fn configure(doc: &LoroDoc) {
     let mut styles = StyleConfigMap::new();
-    let own = [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED].map(str::to_owned);
+    let own = [
+        LINK,
+        FIELD,
+        OBJECT,
+        PARAGRAPH_ID,
+        TABLE_ID,
+        INSERTED,
+        DELETED,
+    ]
+    .map(str::to_owned);
     for key in own.into_iter().chain(drawing::mark_part_keys()) {
         styles.insert(
             key.as_str().into(),

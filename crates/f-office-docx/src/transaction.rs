@@ -30,6 +30,7 @@ mod stories;
 pub(crate) mod styles;
 #[cfg(test)]
 mod tests;
+mod text_fields;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -95,6 +96,7 @@ pub use query::review::{
 };
 pub use query::{FindQuery, PageSetup, WordCount};
 pub use stories::{SectionMargin, SectionPlace};
+pub use text_fields::TextField;
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the
 /// paragraph's own `w:p` element, the byte of its text ([`TextSourceMap::text`]) and the side
@@ -985,6 +987,15 @@ pub enum Edit {
         xml: String,
         /// Its author and its date.
         mark: RevisionMark,
+    },
+    /// Makes the text of `range`, a stretch of one paragraph, the result of a field, or takes the
+    /// fields away that edits made and whose results it meets, whose text stays. The edit is no
+    /// tracked change.
+    SetField {
+        /// The text.
+        range: EditRange,
+        /// The instruction of the field; none for plain text.
+        instruction: Option<String>,
     },
     /// Makes the content of `range`, which lies in one paragraph, content that `inserted`
     /// inserted and `deleted` deleted, or that no tracked change holds where they are none: the

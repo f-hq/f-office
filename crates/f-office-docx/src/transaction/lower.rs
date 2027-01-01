@@ -37,6 +37,7 @@ pub(super) mod shared_definitions;
 pub(super) mod stories;
 pub(super) mod table;
 pub(crate) mod tags;
+mod text_fields;
 pub(crate) mod toc;
 mod tracked;
 
@@ -145,6 +146,7 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::DeleteComment { .. }
             | Edit::MoveComment { .. }
             | Edit::SetRevisions { .. }
+            | Edit::SetField { .. }
             | Edit::ResizeObject { .. }
             | Edit::RotateObject { .. }
             | Edit::SetObjectWrap { .. }
@@ -714,6 +716,10 @@ impl<'d> Work<'d> {
             | Edit::GroupObjects { .. }
             | Edit::UngroupObject { .. }
             | Edit::DeleteObject { .. } => self.object(edit).map(|()| None),
+            Edit::SetField { range, instruction } => {
+                let range = self.positions.map_range(*range);
+                self.set_field(range, instruction.as_deref()).map(|()| None)
+            }
             Edit::InsertShape { at, shape } => self.insert_shape(*at, shape),
             Edit::InsertCaption { caption } => self.insert_caption(caption).map(Some),
             // Clipboard

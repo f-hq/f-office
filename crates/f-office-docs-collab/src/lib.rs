@@ -17,6 +17,7 @@ mod drawing;
 mod engine;
 mod error;
 mod floating;
+mod groups;
 mod host;
 mod marked;
 mod media;

@@ -18,7 +18,7 @@ use f_office::transaction::{
 
 use crate::CollabError;
 use crate::content::{
-    BlockContent, BlockKind, Item, LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_KEY, Paragraph,
+    BlockContent, BlockKind, FIELD, Item, LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_KEY, Paragraph,
     items_of, link_of, paragraph_of,
 };
 use crate::diff::{Change, diff, differing_stretches};
@@ -688,6 +688,8 @@ pub(crate) fn format_edits(
         let (inserted, deleted) = target.get(from).copied().unwrap_or_default();
         edits.push(set_revisions(range(from, to), inserted, deleted));
     }
+    let revised = relinked || current != target;
+    set_fields((&engine_marks, &wanted_marks), revised, &range, &mut edits);
     edits.extend(property_edits(node, &engine.properties, &wanted.properties));
     Ok(edits)
 }
@@ -739,12 +741,45 @@ fn link_edits(
     edits
 }
 
+/// Makes `edits`, which give the characters whose marks are `engine` the other marks of `wanted`,
+/// give them its fields too. Each tracked change holds the whole of a field or none of it, so the
+/// fields go first and come again when the tracked changes change (`revised`).
+fn set_fields(
+    (engine, wanted): (&[&Marks], &[&Marks]),
+    revised: bool,
+    range: &impl Fn(usize, usize) -> EditRange,
+    edits: &mut Vec<Edit>,
+) {
+    let field_of_char = |marks: &&Marks| marks.get(FIELD).cloned();
+    let held: Vec<Option<String>> = engine.iter().map(field_of_char).collect();
+    let new: Vec<Option<String>> = wanted.iter().map(field_of_char).collect();
+    let has = |fields: &[Option<String>]| fields.iter().any(Option::is_some);
+    if held == new && !(revised && has(&held)) {
+        return;
+    }
+    if has(&held) {
+        let edit = Edit::SetField {
+            range: range(0, engine.len()),
+            instruction: None,
+        };
+        edits.insert(0, edit);
+    }
+    for (from, to, instruction) in runs_of(&new) {
+        edits.push(Edit::SetField {
+            range: range(from, to),
+            instruction,
+        });
+    }
+}
+
 /// The keys of the marks of the characters of `engine` and `wanted` that set run properties,
 /// in the order of their first use.
 fn mark_keys<'a>(engine: &[&'a Marks], wanted: &[&'a Marks]) -> Vec<&'a String> {
     let mut keys: Vec<&String> = Vec::new();
     for key in engine.iter().chain(wanted).flat_map(|marks| marks.keys()) {
-        if !matches!(key.as_str(), LINK | OBJECT | INSERTED | DELETED) && !keys.contains(&key) {
+        if !matches!(key.as_str(), LINK | FIELD | OBJECT | INSERTED | DELETED)
+            && !keys.contains(&key)
+        {
             keys.push(key);
         }
     }

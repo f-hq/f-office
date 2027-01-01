@@ -6,8 +6,9 @@
 use std::sync::Arc;
 
 use f_office::transaction::{
-    HeaderPages, ImageFile, Inline, ObjectFile, ObjectOrder, ObjectPlace, ObjectProperties,
-    ObjectWrap,
+    AcrossAlign, AcrossFrom, AxisPlace, DownFrom, HeaderPages, ImageFile, Inline, ObjectFile,
+    ObjectOrder, ObjectPlace, ObjectPosition, ObjectProperties, ObjectWrap, PictureBorder,
+    PictureStyle, WrapPoint, WrapSides,
 };
 use f_office::{Edges, ImageFormat, Length};
 
@@ -21,7 +22,7 @@ use crate::stamp::{each_revision, revision_of};
 const INCH: i64 = 914_400;
 
 /// `hundredths` hundredths of an inch.
-fn inches(hundredths: i64) -> Length {
+pub(super) fn inches(hundredths: i64) -> Length {
     Length::from_emus(hundredths * INCH / 100).unwrap()
 }
 
@@ -150,6 +151,45 @@ pub(super) fn every_edit(object: NodeKey, paragraph: NodeKey) -> Vec<Edit> {
                 top: inches(400),
             },
         },
+        Edit::SetWrapPoints {
+            object,
+            points: Some(
+                [(0, 0), (10_800, 21_600), (21_600, 0)]
+                    .map(|(x, y)| WrapPoint { x, y })
+                    .to_vec(),
+            ),
+        },
+        Edit::SetObjectPosition {
+            object,
+            position: ObjectPosition::new(
+                (AcrossFrom::Margin, AxisPlace::Align(AcrossAlign::Right)),
+                (DownFrom::Line, AxisPlace::Offset(inches(10))),
+            ),
+        },
+        Edit::SetTextWrapping {
+            object,
+            sides: WrapSides::Largest,
+            distances: Edges {
+                left: inches(10),
+                top: inches(5),
+                right: inches(20),
+                bottom: inches(0),
+            },
+        },
+        Edit::KeepAspect { object, on: true },
+        Edit::SetPictureStyle {
+            object,
+            style: Some(PictureStyle::DropShadowRectangle),
+        },
+        Edit::SetPictureBorder {
+            object,
+            border: Some(PictureBorder::new("3366FF".to_owned(), inches(3))),
+        },
+        Edit::SetWrapPoints {
+            object,
+            points: None,
+        },
+        Edit::KeepAspect { object, on: false },
         Edit::ReorderObject {
             object,
             order: ObjectOrder::Front,

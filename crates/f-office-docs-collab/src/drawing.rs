@@ -23,6 +23,9 @@ pub(crate) const FLOATING_INSERTED: &str = "/ins";
 /// The name of the tracked change that deleted a floating drawing.
 pub(crate) const FLOATING_DELETED: &str = "/del";
 
+/// The name of what a group says of the drawings that it took ([`crate::groups::Groups::value`]).
+pub(crate) const FLOATING_MEMBERS: &str = "/of";
+
 /// The names of the parts of a drawing in the keys.
 const PARTS: [(ObjectPart, &str); ObjectPart::ALL.len()] = [
     (ObjectPart::Size, "size"),
@@ -149,7 +152,7 @@ pub(crate) fn fold(marks: &mut Marks) {
     }
     let orphans: Vec<String> = marks
         .keys()
-        .filter(|key| is_floating_revision(key))
+        .filter(|key| is_floating_revision(key) || key.ends_with(FLOATING_MEMBERS))
         .filter(|key| {
             key.split_once(PART_SEPARATOR)
                 .is_some_and(|(drawing, _)| !marks.contains_key(drawing))

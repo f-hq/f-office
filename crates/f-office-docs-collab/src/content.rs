@@ -11,7 +11,9 @@ use f_office::transaction::{
     MarkupText, NodeKey, ParagraphElements, PropertyElement, SourceDocument, StoryKey, TextSpan,
 };
 
-use crate::drawing::{FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, HeldObject};
+use crate::drawing::{
+    FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, FLOATING_MEMBERS, HeldObject,
+};
 use crate::moves::halves_of;
 use crate::stamp::{DELETED, INSERTED, Stamp, revision_value};
 use crate::stories::{Reading, keyed_object, object_parts, without_own_margins};
@@ -27,6 +29,11 @@ pub(crate) const TABLE_MARK: char = '\u{E000}';
 
 /// The key of the mark of the hyperlink that holds a character.
 pub(crate) const LINK: &str = "k";
+
+/// The key of the mark of the characters that a field shows as its result, such as the number of a
+/// caption: its value is the instruction of the field. A field of the first version has none: each
+/// copy has it in its file.
+pub(crate) const FIELD: &str = "f";
 
 /// The key of the mark of the element that a character stands for, such as a picture.
 pub(crate) const OBJECT: &str = "o";
@@ -393,6 +400,9 @@ fn span_marks(
             link_value(&link.target, link.tooltip.as_deref()),
         );
     }
+    if let Some(field) = span.field.as_ref().filter(|field| reading.shares(field)) {
+        marks.insert(FIELD.to_owned(), field.instruction.clone());
+    }
     if let (Some(markup), [ch]) = (&span.object, chars)
         && !plain_object(markup, *ch)
     {
@@ -475,6 +485,10 @@ fn floating_keys(
             object.shell.as_deref(),
         );
         let value = object_value((source, [Some(object.drawing), None]), markup, reading);
+        let id = key.strip_prefix(FLOATING_KEY).unwrap_or(&key);
+        if let Some(members) = reading.groups.value(id) {
+            found.insert(format!("{key}{FLOATING_MEMBERS}"), members);
+        }
         found.insert(key, value);
     }
     found

@@ -28,7 +28,7 @@ use crate::comments::{
     range_at,
 };
 use crate::content::{
-    LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
+    FIELD, LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
     element_name, stands_for,
 };
 use crate::delta::{keys_of, path_keys};
@@ -56,7 +56,15 @@ const SECTION: &str = "sectPr";
 const SECTION_KEY: &str = "p:w:sectPr";
 
 /// The marks of a character that are none of its formatting.
-const NO_LOOK: [&str; 6] = [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED];
+const NO_LOOK: [&str; 7] = [
+    LINK,
+    FIELD,
+    OBJECT,
+    PARAGRAPH_ID,
+    TABLE_ID,
+    INSERTED,
+    DELETED,
+];
 
 /// The formatting of a character, a paragraph's mark or a paragraph, each element by its name,
 /// with the formatting record beside it (**Formatting record**).
@@ -885,8 +893,10 @@ impl Check<'_> {
         if key == OBJECT {
             return PLAIN_OBJECTS.contains(&(ch, value.as_str()));
         }
+        // A field may bring what stands outside the document, so a commenter makes none.
         !is_drawing_key(key)
             && key != PARAGRAPH_ID
+            && key != FIELD
             && (self.looks.hold(self.before, key, &value)
                 || is_formatting(ChangeScope::Characters, &[(key, &value)]))
     }

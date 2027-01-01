@@ -9,6 +9,7 @@ mod objects;
 mod random;
 mod regressions;
 mod review;
+mod shapes;
 mod stories;
 mod table_controls;
 mod unified;
@@ -20,7 +21,7 @@ use std::fmt::Write as _;
 use f_office::transaction::{
     Affinity, Block, Commit, DefinitionKey, Edit, EditPosition, EditRange, HistoryMode, NewTable,
     NodeKey, ObjectMarkup, ObjectPart, PropertyElement, Refusal, RunProperty, SourceDocument,
-    StoryKey, ThreadComment,
+    StoryKey, TextField, ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
@@ -438,6 +439,7 @@ pub(super) fn dump_stories(source: &SourceDocument) -> String {
     let section = crate::stories::last_section(source, &BTreeSet::new());
     writeln!(out, "last section {section}").unwrap();
     out.push_str(&dump_moves(source));
+    out.push_str(&dump_fields(source));
     for story in source.stories() {
         if matches!(story, StoryKey::TextBox(_)) && seen.insert(story) {
             out.push_str("text box\n");
@@ -450,6 +452,17 @@ pub(super) fn dump_stories(source: &SourceDocument) -> String {
         }
     }
     out
+}
+
+/// The fields of the texts of `source`, each with the text of its paragraph.
+fn dump_fields(source: &SourceDocument) -> String {
+    let said = |(paragraph, field): (NodeKey, TextField)| {
+        let text = source.text(paragraph).unwrap().text().to_owned();
+        format!("field {:?} in {text:?}\n", field.instruction)
+    };
+    let mut fields: Vec<String> = source.text_fields().into_iter().map(said).collect();
+    fields.sort();
+    fields.concat()
 }
 
 /// The moves of which the text of the body of `source` and its tables holds halves, each by its
@@ -549,9 +562,13 @@ pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph 
             unnamed: RefCell::default(),
             pictures: Some(&FirstPictures::new()),
             media: &Media::default(),
+            new_fields: None,
+            groups: &crate::groups::Groups::default(),
         };
         let mut paragraph = paragraph_of(source, &elements, &reading);
         for run in &mut paragraph.runs {
+            // The file of a copy holds the fields that the copy made as its own.
+            run.marks.remove(crate::content::FIELD);
             run.marks.values_mut().for_each(in_one_order);
         }
         paragraph.properties.values_mut().for_each(in_one_order);

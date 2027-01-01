@@ -82,7 +82,7 @@ impl Shared {
 
     /// Checks that the commenter's editor refuses `edit` and holds what it held, and that the
     /// room refuses the edit from an editor that does not.
-    fn refused(&mut self, edit: impl Fn(&Client) -> Edit) {
+    pub(super) fn refused(&mut self, edit: impl Fn(&Client) -> Edit) {
         let before = dump(self.room.clients[1].source());
         let own = edit(&self.room.clients[1]);
         assert_eq!(attempt(self.room.client(1), &own), Err(refusal()));
@@ -2211,7 +2211,8 @@ fn forged_operations_on_a_picture_in_its_line_do_not_pass() {
         doc.get_text(BODY).mark(at..at + 1, key, value).unwrap();
     };
     for part in [
-        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture",
+        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture", "ratio",
+        "look",
     ] {
         refuses(part, &|doc, _, at| mark(doc, at, &format!("o/{part}"), "1"));
         // A part beside text that no picture stands for is no part of a suggestion either.
@@ -2270,7 +2271,8 @@ fn forged_operations_on_a_floating_picture_do_not_pass() {
         assert_eq!(verdict, Some(false), "{said}");
     };
     for part in [
-        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture",
+        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture", "ratio",
+        "look",
     ] {
         refuses(part, &|own, _, key, _| {
             own.insert(&format!("{key}/{part}"), "1").unwrap();

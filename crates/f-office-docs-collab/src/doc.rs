@@ -694,7 +694,8 @@ impl CollabDoc {
         }
         let has_stories = !fork.get_map(crate::store::STORIES).is_empty()
             || !first.drawings().is_empty()
-            || !source.drawings().is_empty();
+            || !source.drawings().is_empty()
+            || !source.text_fields().is_empty();
         let read = if has_stories || (!known.plain && has_comments(&fork, &source)) {
             Some(self.current(&fork, &base)?)
         } else {

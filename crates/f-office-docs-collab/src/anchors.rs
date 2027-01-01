@@ -3,7 +3,8 @@
 //! document then holds it at both. Every copy shows it at the same one of them: at the first
 //! in the order of the text, which a split or a join of a paragraph leaves as it is. The others keep their value, which a copy that may change
 //! no drawing must leave alone, until the next copy that moves or removes the drawing takes them
-//! away with it. Where the paragraph that shows the drawing goes, the next one shows it.
+//! away with it. Where the paragraph that shows the drawing goes, the next one shows it. A drawing that a
+//! group holds ([`crate::groups`]) is shown by none of them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -25,6 +26,8 @@ pub(crate) struct Hidden {
     places: BTreeMap<(String, String), Vec<NodeKey>>,
     /// The engine's paragraph that shows each of those drawings.
     homes: BTreeMap<String, NodeKey>,
+    /// The group that holds each of those drawings that none of the paragraphs shows.
+    groups: BTreeMap<String, String>,
 }
 
 impl Hidden {
@@ -202,7 +205,13 @@ impl Bridge {
             .homes
             .iter()
             .filter(|(id, home)| here.get(id).copied().flatten() != Some(**home))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id)
+            // The drawings of a group that the commit took apart or removed go with it.
+            .chain(
+                (self.hidden.groups.iter())
+                    .filter_map(|(id, group)| (!here.contains_key(group)).then_some(id)),
+            )
+            .cloned()
             .collect();
         let mut left = Vec::new();
         self.hidden.places.retain(|(id, _), nodes| {
@@ -213,6 +222,7 @@ impl Bridge {
             !goes
         });
         self.hidden.homes.retain(|id, _| !moved.contains(id));
+        self.hidden.groups.retain(|id, _| !moved.contains(id));
         left.retain(|node| crate::bridge::attached(source, *node));
         left
     }
@@ -231,9 +241,10 @@ impl Bridge {
             }
         }
         let hidden: BTreeSet<&String> = self.hidden.places.keys().map(|(id, _)| id).collect();
+        let grouped = self.groups.grouped(&shown.keys().copied().collect());
         let mut found = BTreeMap::new();
         for (id, drawings) in shown {
-            if drawings.len() < 2 && !hidden.contains(id) {
+            if drawings.len() < 2 && !hidden.contains(id) && !grouped.contains_key(id) {
                 continue;
             }
             let holders: &mut Vec<Holder> = found.entry(id.clone()).or_default();
@@ -268,7 +279,9 @@ impl Bridge {
     /// Whether more than one paragraph may hold a floating drawing ([`Self::settle_drawings`]).
     pub(crate) fn is_contested(&self) -> bool {
         let ids: BTreeSet<&String> = self.floating.values().collect();
-        ids.len() < self.floating.len() || !self.hidden.places.is_empty()
+        ids.len() < self.floating.len()
+            || !self.hidden.places.is_empty()
+            || !self.groups.grouped(&ids).is_empty()
     }
 
     /// Makes one paragraph alone show each floating drawing that several paragraphs of the shared
@@ -283,6 +296,9 @@ impl Bridge {
             return Ok(());
         }
         let contested = self.contested(doc, host.source())?;
+        // A group that several paragraphs hold stands once, as another drawing does.
+        let held = self.floating.values().chain(contested.keys()).collect();
+        let grouped = self.groups.grouped(&held);
         self.hidden = Hidden::default();
         let mut stories = Vec::new();
         for (id, mut holders) in contested {
@@ -291,8 +307,12 @@ impl Bridge {
             let Some(home) = holders.first().map(|one| one.paragraph.clone()) else {
                 continue;
             };
+            let group = grouped.get(&id);
             let (shows, hides): (Vec<Holder>, Vec<Holder>) =
-                holders.into_iter().partition(|one| one.paragraph == home);
+                (holders.into_iter()).partition(|one| group.is_none() && one.paragraph == home);
+            if let Some(group) = group {
+                self.hidden.groups.insert(id.clone(), group.clone());
+            }
             if let Some(first) = shows.first().filter(|_| !hides.is_empty()) {
                 self.hidden.homes.insert(id.clone(), first.node);
             }

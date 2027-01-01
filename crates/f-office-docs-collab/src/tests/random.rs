@@ -12,17 +12,18 @@ use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, BuiltInStyle, CellDeletion, CellProperty, CellTextDirection, ChangeScope,
-    Edit, EditPosition, EditRange, HeaderPages, HistoryMode, LevelDefinition, ListDefinition,
-    NewTable, NodeKey, ParagraphProperty, RunProperty, SectionProperty, SourceDocument, StoryKey,
-    TableFit, ThreadComment,
+    Affinity, Block, BuiltInStyle, CaptionPlace, CellDeletion, CellProperty, CellTextDirection,
+    ChangeScope, Edit, EditPosition, EditRange, GroupMember, HeaderPages, HistoryMode,
+    LevelDefinition, ListDefinition, NewCaption, NewShape, NewTable, NodeKey, ObjectKind,
+    ObjectPlace, ParagraphProperty, RunProperty, SectionProperty, ShapeKind, SourceDocument,
+    StoryKey, TableFit, ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
 use loro::{ExportMode, ID, LoroDoc};
 use proptest::prelude::*;
 
-use super::objects::{every_edit, picture, with_pictures};
+use super::objects::{every_edit, inches, picture, with_pictures};
 use super::{Room, agent, document, stories_in_order, tables};
 use crate::doc::open_source;
 use crate::{Attribution, BatchId, CollabDoc, CollabError};
@@ -276,7 +277,17 @@ pub(super) fn object_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
             .is_some_and(|held| !held.deleted)
     });
     if drawings.is_empty() || seeded.chance(25) {
-        return Some(picture(at, u8::try_from(seeded.below(6)).unwrap()));
+        return Some(if seeded.chance(50) {
+            picture(at, u8::try_from(seeded.below(6)).unwrap())
+        } else {
+            new_shape(seeded, at)
+        });
+    }
+    if seeded.chance(20) {
+        return group_edit(seeded, source, &drawings, paragraph);
+    }
+    if seeded.chance(8) {
+        return Some(new_caption(seeded, source, paragraph));
     }
     let object = drawings[seeded.below(drawings.len())];
     if seeded.chance(10) {
@@ -297,6 +308,91 @@ pub(super) fn object_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
     };
     let mut edits = every_edit(object, holder);
     Some(edits.swap_remove(seeded.below(edits.len())))
+}
+
+/// The edit that draws a random shape at `at` in its line, or beside its paragraph.
+fn new_shape(seeded: &mut Seeded, at: EditPosition) -> Edit {
+    let kinds = [
+        ShapeKind::Rectangle,
+        ShapeKind::Oval,
+        ShapeKind::Arrow,
+        ShapeKind::TextBox,
+        ShapeKind::TextBox,
+    ];
+    let kind = kinds[seeded.below(kinds.len())];
+    let at = if seeded.chance(30) {
+        ObjectPlace::InText(at)
+    } else {
+        beside(seeded, at.paragraph)
+    };
+    let shape = NewShape::new(kind, inches(150), inches(75));
+    Edit::InsertShape { at, shape }
+}
+
+/// A random place on the page beside `paragraph`.
+fn beside(seeded: &mut Seeded, paragraph: NodeKey) -> ObjectPlace {
+    let mut side = || inches(i64::try_from(seeded.below(5)).unwrap() * 50);
+    ObjectPlace::WithText {
+        paragraph,
+        left: side(),
+        top: side(),
+    }
+}
+
+/// A random edit that puts some of `drawings` into a group held by `paragraph`, or takes a group
+/// apart.
+fn group_edit(
+    seeded: &mut Seeded,
+    source: &SourceDocument,
+    drawings: &[NodeKey],
+    paragraph: NodeKey,
+) -> Option<Edit> {
+    let held = |drawing: &NodeKey| source.object_properties(*drawing).unwrap();
+    let groups = drawings
+        .iter()
+        .filter(|one| held(one).kind == ObjectKind::Group);
+    let groups: Vec<NodeKey> = groups.copied().collect();
+    if let Some(object) = groups.get(seeded.below(groups.len().max(1)))
+        && seeded.chance(50)
+    {
+        let at = beside(seeded, source.paragraph_around(*object)?);
+        return Some(Edit::UngroupObject {
+            object: *object,
+            at,
+        });
+    }
+    let mut floating: Vec<NodeKey> = drawings
+        .iter()
+        .filter(|one| held(one).wrap.floats() && one.part() == paragraph.part())
+        .copied()
+        .collect();
+    while floating.len() > 2 && seeded.chance(60) {
+        floating.remove(seeded.below(floating.len()));
+    }
+    let mut members = Vec::new();
+    for object in floating {
+        let mut side = || inches(i64::try_from(seeded.below(6)).unwrap() * 40);
+        members.push(GroupMember::new(object, side(), side()));
+    }
+    let at = beside(seeded, paragraph);
+    Some(Edit::GroupObjects { members, at })
+}
+
+/// The edit that gives `paragraph` or the first table of `source` a caption.
+fn new_caption(seeded: &mut Seeded, source: &SourceDocument, paragraph: NodeKey) -> Edit {
+    let table = source
+        .body_blocks()
+        .into_iter()
+        .find_map(|block| match block {
+            Block::Table(node) => Some(node),
+            _ => None,
+        });
+    let (label, place) = match table.filter(|_| seeded.chance(40)) {
+        Some(table) => ("Table", CaptionPlace::Above(table)),
+        None => ("Figure", CaptionPlace::Below(paragraph)),
+    };
+    let caption = NewCaption::new(label.to_owned(), words(seeded), place);
+    Edit::InsertCaption { caption }
 }
 
 /// Whether `edit` makes a story, takes one away or changes a section, which is no suggestion that

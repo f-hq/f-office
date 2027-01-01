@@ -12,13 +12,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use f_office::transaction::{
     Affinity, Block, Commit, Edit, EditPosition, HeaderPages, MarkupText, NodeKey, PropertyOwner,
-    SourceDocument, StoryKey, XmlPart,
+    SourceDocument, StoryKey, TextField, XmlPart,
 };
 use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost, Place};
 use crate::content::{NOTE_SEPARATOR, OBJECT, OBJECT_CHARACTER, Paragraph, complete};
+use crate::groups::Groups;
 use crate::media::{FirstPictures, Media};
 use crate::moves::MoveNames;
 use crate::stamp::Pen;
@@ -54,6 +55,8 @@ pub(crate) struct Reading<'r> {
     pub(crate) moves: MoveNames<'r>,
     /// The IDs of the floating drawings.
     pub(crate) floating: &'r HashMap<NodeKey, String>,
+    /// Their groups.
+    pub(crate) groups: &'r Groups,
     /// The floating drawings that the reading met and that have no ID yet.
     pub(crate) unnamed: RefCell<Vec<NodeKey>>,
     /// The pictures of the first version; none while the reading is one of the first version for
@@ -61,6 +64,19 @@ pub(crate) struct Reading<'r> {
     pub(crate) pictures: Option<&'r FirstPictures>,
     /// The pictures of the copy.
     pub(crate) media: &'r Media,
+    /// The elements that begin the fields of an agent's file that the file before it lacks; none
+    /// for the source of a copy, which tells the fields that edits made itself.
+    pub(crate) new_fields: Option<&'r HashSet<NodeKey>>,
+}
+
+impl Reading<'_> {
+    /// Whether the shared document holds the field `field`, which no copy has in its file.
+    pub(crate) fn shares(&self, field: &TextField) -> bool {
+        let new = self
+            .new_fields
+            .map_or(field.added, |new| new.contains(&field.node));
+        new && !self.plain && !self.first
+    }
 }
 
 /// The value of the mark of a character that stands for an object with the markup `shell`, whose
@@ -277,9 +293,11 @@ impl Bridge {
             unknown: RefCell::new(Vec::new()),
             moves: MoveNames::new(&self.moves),
             floating: &self.floating,
+            groups: &self.groups,
             unnamed: RefCell::new(Vec::new()),
             pictures: self.pictures.as_ref(),
             media: &self.media,
+            new_fields: self.new_fields.as_ref(),
         }
     }
 
