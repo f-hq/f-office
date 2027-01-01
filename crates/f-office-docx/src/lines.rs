@@ -3323,25 +3323,19 @@ impl Breaker<'_> {
                 return restart;
             }
         }
-        if tab && self.stop_past_end(self.tab_text(pieces, i)) {
+        if tab && self.stop_past_end() {
             self.finish(LineEnd::Wrap, i);
         }
-        let after = self.tab_text(pieces, i);
+        let end = self
+            .forced_break
+            .filter(|&at| at > i)
+            .unwrap_or(pieces.len());
+        let after = pieces.get(i + 1..end).unwrap_or(&[]);
         if tab {
             self.mark_past_end_text(piece, i, after);
         }
         self.place_tab(piece, Some(i), after);
         i + 1
-    }
-
-    /// The text of the tab at `i` of `pieces`: the pieces after it up to the end of the line's
-    /// pieces or a forced break after it.
-    fn tab_text<'a>(&self, pieces: &'a [Piece], i: usize) -> &'a [Piece] {
-        let end = self
-            .forced_break
-            .filter(|&at| at > i)
-            .unwrap_or(pieces.len());
-        pieces.get(i + 1..end).unwrap_or(&[])
     }
 
     /// Keeps the breaker's state before the tab `piece` at `i` where the frame's
@@ -3363,8 +3357,7 @@ impl Breaker<'_> {
         }
         let absolute = self.start() + self.x;
         let end = self.start() + self.width();
-        let at_implicit = self.is_at_implicit_decimal(absolute);
-        let stop = self.stop_of(piece, (absolute, at_implicit), end, after);
+        let stop = self.stop_of(piece, absolute, self.is_at_implicit_decimal(absolute), end);
         if stop.kind == TabKind::Left || stop.position < end {
             return;
         }
@@ -3735,18 +3728,14 @@ impl Breaker<'_> {
         }
     }
 
-    /// Whether an explicit tab here, whose text is `after`, goes to a default stop past the
-    /// line's end, or to a custom left stop past it that the line's end takes, so that it starts
-    /// the next line.
-    fn stop_past_end(&self, after: &[Piece]) -> bool {
+    fn stop_past_end(&self) -> bool {
         let absolute = self.start() + self.x;
         let end = self.start() + self.width();
         let at_implicit = self.is_at_implicit_decimal(absolute);
-        let (first, default) = self
+        let (stop, default) = self
             .frame
             .tabs
             .next_stop_for_tab(absolute, false, at_implicit);
-        let stop = aligned_stop(&self.frame.tabs, first, absolute, after);
         let wp_room = self.tab_shrink_room(stop.position);
         let past = if absolute <= end + wp_room {
             stop.position > end + wp_room
@@ -3783,13 +3772,7 @@ impl Breaker<'_> {
     /// The stop that the tab `piece` at `absolute` goes to on a line ending at `end`, with
     /// `at_implicit` where it stands at a cell's implicit decimal stop. A positional tab goes to
     /// its own stop, whatever the tab stops of the paragraph.
-    fn stop_of(
-        &self,
-        piece: &Piece,
-        (absolute, at_implicit): (Length, bool),
-        end: Length,
-        after: &[Piece],
-    ) -> TabStop {
+    fn stop_of(&self, piece: &Piece, absolute: Length, at_implicit: bool, end: Length) -> TabStop {
         let stop = match piece {
             Piece::PositionTab(_, stop) => *stop,
             Piece::LabelTab(_) => TabStop {
@@ -3797,12 +3780,10 @@ impl Breaker<'_> {
                 ..self.frame.tabs.next_stop_from(absolute, true).0
             },
             _ => {
-                let first = self
-                    .frame
+                self.frame
                     .tabs
                     .next_stop_for_tab(absolute, false, at_implicit)
-                    .0;
-                aligned_stop(&self.frame.tabs, first, absolute, after)
+                    .0
             }
         };
         self.stop_or_line_end(piece, stop, end)
@@ -3908,7 +3889,7 @@ impl Breaker<'_> {
             self.implicit_decimal = ImplicitDecimal::Superseded(index);
         }
         let end = self.start() + self.width();
-        let stop = self.stop_of(piece, (absolute, at_implicit), end, after);
+        let stop = self.stop_of(piece, absolute, at_implicit, end);
         let (advance, mut room) = self.tab_advance(stop, absolute, end, after);
         // The line does not run on after a label's tab: its text breaks at the line's end.
         if matches!(piece, Piece::LabelTab(_)) {
@@ -6075,17 +6056,11 @@ impl<'a> LeastWidth<'a> {
             return;
         }
         self.implicit = None;
-        let first = self
+        let stop = self
             .frame
             .tabs
             .next_stop_for_tab(self.line_x, false, at_implicit)
             .0;
-        let stop = aligned_stop(
-            &self.frame.tabs,
-            first,
-            self.line_x,
-            after.unwrap_or_default(),
-        );
         let advance = least_width_tab_advance(self.frame, stop, self.line_x, after);
         self.pending_tab += advance;
         self.line_x += advance;
@@ -6693,28 +6668,6 @@ fn segment_has_rtl(after: &[Piece]) -> bool {
         }
     }
     false
-}
-
-/// The stop of an explicit tab at `from` whose text is `after`, from `first`, the next stop after
-/// `from`: a right, center or decimal stop where the text would start before `from` passes the
-/// tab on to the next custom stop, until a custom left stop or an aligned one where the text
-/// starts at `from` or after it. Where no custom stop after `first` takes the text, the tab keeps
-/// `first`, and its text follows the text before it.
-fn aligned_stop(tabs: &Tabs, first: TabStop, from: Length, after: &[Piece]) -> TabStop {
-    let right_to_left = tabs.is_right_to_left();
-    let takes = |stop: TabStop| {
-        stop.kind == TabKind::Left
-            || stop.position - before_stop(stop.kind, after, right_to_left).0 >= from
-    };
-    let mut stop = first;
-    while !takes(stop) {
-        let (next, default) = tabs.next_stop_from(stop.position, false);
-        if default {
-            return first;
-        }
-        stop = next;
-    }
-    stop
 }
 
 /// The part of the text `after` a tab that lies before its stop of `kind`, as its width and what
@@ -9422,74 +9375,6 @@ mod tests {
         );
         // Text after a left stop starts at the stop, so it cannot fit before it.
         assert_ne!(line(TabKind::Left, "bb"), ["aaaa|bb"]);
-    }
-
-    /// The advance of the tab between `aaaa` and `bbbb`, each 40 wide, on a line of 200 with the
-    /// custom `stops`.
-    fn tab_between_four_letters(stops: &[(i64, TabKind)]) -> Option<i64> {
-        let mut f = frame(200);
-        f.tabs = Tabs::new(
-            stops.iter().map(|&(position, kind)| TabStop {
-                position: Length::from_units(position),
-                kind,
-                leader: None,
-            }),
-            Length::from_units(25),
-            None,
-        );
-        let mut pieces = glyphs("aaaa");
-        pieces.push(Piece::Tab(None));
-        pieces.extend(glyphs("bbbb"));
-        let lines = break_lines(&pieces, &f);
-        lines
-            .first()
-            .and_then(|line| line.placed.get(4))
-            .map(|placed| placed.advance.units())
-    }
-
-    #[test]
-    fn an_aligned_tab_whose_text_would_start_before_it_goes_on_to_a_custom_stop_that_takes_it() {
-        use TabKind::{Center, Decimal, Left, Right};
-        // Centered on 50 the text would start at 30, left of the tab at 40: the tab goes on to
-        // the right stop and ends the text there, or to the left stop and starts it there.
-        assert_eq!(
-            tab_between_four_letters(&[(50, Center), (150, Right)]),
-            Some(70)
-        );
-        assert_eq!(
-            tab_between_four_letters(&[(50, Center), (120, Left)]),
-            Some(80)
-        );
-        // It passes a second stop that cannot take the text either.
-        assert_eq!(
-            tab_between_four_letters(&[(50, Center), (55, Center), (150, Right)]),
-            Some(70)
-        );
-        // Right and decimal stops do the same.
-        assert_eq!(
-            tab_between_four_letters(&[(60, Right), (150, Right)]),
-            Some(70)
-        );
-        assert_eq!(
-            tab_between_four_letters(&[(60, Decimal), (150, Center)]),
-            Some(90)
-        );
-        // Where no custom stop after it takes the text, the tab takes no room, and a default
-        // stop does not take it either.
-        assert_eq!(tab_between_four_letters(&[(50, Center)]), Some(0));
-        assert_eq!(
-            tab_between_four_letters(&[(50, Center), (55, Right)]),
-            Some(0)
-        );
-        // A stop that takes the text keeps it.
-        assert_eq!(
-            tab_between_four_letters(&[(70, Center), (150, Right)]),
-            Some(10)
-        );
-        assert_eq!(
-            tab_between_four_letters(&[(60, Center), (150, Right)]),
-            Some(0)
-        );
     }
 
     #[test]
