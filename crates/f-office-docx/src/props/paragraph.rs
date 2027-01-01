@@ -737,9 +737,10 @@ pub struct ParaProps {
     /// top level to 8, and 9 for body text, which has no level. Only the outline of a viewer
     /// reads it.
     pub outline_level: Option<u8>,
-    /// Custom tab settings, in the order of [`ParaProps::apply_tabs`]. A tab clear removes an
-    /// inherited stop; after the cascade only the clears of the document's defaults stay, with
-    /// no stop to remove ([`ParaProps::tab_stops`]).
+    /// Custom tab settings, in the order in which the cascade merges each level's own marks
+    /// with the inherited ones by position, which keeps the order of a level that writes its
+    /// marks out of order. A tab clear removes an inherited stop; after the cascade only the
+    /// clears of the document's defaults stay, with no stop to remove ([`ParaProps::tab_stops`]).
     pub tabs: Vec<TabMark>,
     /// Paragraph borders. `None` means "not set here". They are boxed, since most paragraphs
     /// have none.
@@ -1107,7 +1108,7 @@ impl ParaProps {
                 self.tabs.retain(|t| t.position() != *position);
                 own.retain(|t| t.position() != *position);
             } else {
-                own.retain(|t| t.position() != mark.position() || !same_tab_family(*t, *mark));
+                own.retain(|t| t.position() != mark.position() || !tab_mark_replaces(*mark, *t));
                 own.push(*mark);
             }
         }
@@ -1575,17 +1576,17 @@ fn read_tabs(reader: &mut PartReader, node: NodeId) -> Vec<TabMark> {
         .collect()
 }
 
-/// Whether two tab marks at one position are of one family, in which the later replaces the
-/// earlier: two bar tabs, or two marks that are not bar tabs.
-const fn same_tab_family(a: TabMark, b: TabMark) -> bool {
-    matches!(a, TabMark::Bar(_)) == matches!(b, TabMark::Bar(_))
+/// Whether the tab mark `new` replaces `old` when both lie at one position: both are bar tabs,
+/// or neither is.
+const fn tab_mark_replaces(new: TabMark, old: TabMark) -> bool {
+    matches!(new, TabMark::Bar(_)) == matches!(old, TabMark::Bar(_))
 }
 
 /// Merges the `inherited` tab marks and a level's `own` marks as if each list were in the order
 /// of the marks' positions: of the next mark of each list, it takes the one at the smaller
-/// position, and where both lie at one position, the inherited one first when their families
-/// differ, and else the own one, which replaces the inherited one. A list that is out of order
-/// stays out of order in the result, where a tab takes the first stop past it.
+/// position, and where both lie at one position, the own one when it [`tab_mark_replaces`] the
+/// inherited one, and else the inherited one first. A list that is out of order stays out of
+/// order in the result, where a tab takes the first stop past it.
 fn merge_tab_marks(inherited: Vec<TabMark>, own: Vec<TabMark>) -> Vec<TabMark> {
     let mut merged = Vec::with_capacity(inherited.len() + own.len());
     let mut inherited = inherited.into_iter().peekable();
@@ -1594,7 +1595,7 @@ fn merge_tab_marks(inherited: Vec<TabMark>, own: Vec<TabMark>) -> Vec<TabMark> {
         if new.position() < old.position() {
             merged.push(new);
             own.next();
-        } else if old.position() < new.position() || !same_tab_family(old, new) {
+        } else if old.position() < new.position() || !tab_mark_replaces(new, old) {
             merged.push(old);
             inherited.next();
         } else {
