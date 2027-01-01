@@ -74,6 +74,7 @@ use gpui::{
 use crate::desktop_rig::{DesktopRig, open_desktop_rig};
 use crate::gesture_container_matrix::{
     assert_contained_in_cell, assert_contained_in_story, click_n, dismiss_overlays, drag_points,
+    settle,
 };
 use crate::support::{
     NamedHost, built, linked, plain, reset_hosted_document, secondary_key, secondary_modifiers,
@@ -2440,6 +2441,7 @@ fn execute_in_cell_gesture(
         return;
     }
     dismiss_overlays(&rig.view, cx);
+    settle(cx);
     let link_chip = cx.debug_bounds("link-chip");
     let cells = visible_table_cells(&rig.view, cx);
     let Some(target) = cells.get(cell_index % cells.len().max(1)) else {
@@ -2530,6 +2532,7 @@ fn execute_in_story_gesture(
         return;
     }
     dismiss_overlays(&rig.view, cx);
+    settle(cx);
     let points = rig.view.read_with(cx, |v, _| {
         let source = v.session().source();
         let range = source.story_range(story)?;

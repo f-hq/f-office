@@ -342,6 +342,13 @@ fn cell_points(view: &Entity<EditorView>, cx: &mut VisualTestContext, cell: Node
     }
 }
 
+/// Draws the frames that wait: a canvas of another width centers its page one frame later, and
+/// the frame comes when the clock moves on.
+pub(crate) fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
 /// Clicks `clicks` times (`1..=3`) at `at` with `modifiers`, after advancing the clock so
 /// previous clicks never coalesce.
 pub(crate) fn click_n(
