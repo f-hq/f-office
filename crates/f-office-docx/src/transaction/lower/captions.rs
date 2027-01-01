@@ -2,6 +2,7 @@
 //! sequence (`SEQ`), and a text, above or below a paragraph or a table, or in a text box beside a
 //! floating drawing. The later numbers of the sequence follow a new caption, as in Word.
 
+use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{
@@ -23,8 +24,8 @@ use crate::fields_eval::{SeqTracker, parse_seq_field};
 use crate::ns::{MC, W, WP};
 use crate::text_source::Affinity;
 
-/// The height of the text box of a caption in EMU, which grows with its text.
-const BOX_HEIGHT: i64 = 228_600;
+/// The height that Word gives the text box of a caption, which grows with its text: one twip.
+const BOX_HEIGHT: i64 = Length::UNITS_PER_TWIP / Length::UNITS_PER_EMU;
 
 /// The look of the text box of a caption, as Word gives it: white, without an outline.
 const BOX_LOOK: &str =

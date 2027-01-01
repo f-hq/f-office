@@ -15,9 +15,6 @@ use super::shapes::distances as side_distances;
 use super::{Work, first_key};
 use crate::ns::{A, WP};
 
-/// The fewest corners of an outline.
-const FEWEST_POINTS: usize = 3;
-
 impl Work<'_> {
     /// The anchor of the floating drawing `object`.
     fn anchor_to_edit(&self, object: NodeKey) -> Result<NodeKey, Refusal> {
@@ -98,8 +95,11 @@ impl Work<'_> {
             Some(points) => {
                 let fits =
                     |at: &WrapPoint| i32::try_from(at.x).is_ok() && i32::try_from(at.y).is_ok();
-                let first = points.first().ok_or(Refusal::InvalidValue)?;
-                if points.len() < FEWEST_POINTS || !points.iter().all(fits) {
+                // An outline has three corners or more.
+                let [first, _, _, ..] = points else {
+                    return Err(Refusal::InvalidValue);
+                };
+                if !points.iter().all(fits) {
                     return Err(Refusal::InvalidValue);
                 }
                 let corners: Vec<WrapPoint> = points.iter().chain([first]).copied().collect();

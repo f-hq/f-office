@@ -1,6 +1,7 @@
 //! The look of a picture: a style of Word's gallery, which is its form, its border and its effects
 //! together, and a border alone.
 
+use f_office_drawingml::shape::turned_clockwise;
 use f_office_units::Edges;
 use f_office_xml::NodeKey;
 
@@ -12,15 +13,13 @@ use super::objects::reach;
 use super::picture::{emus, in_file};
 use super::{Work, first_key};
 use crate::ns::{A, WP};
+use crate::params::CROP_WHOLE;
 
 /// The form of a picture without a style.
 const PLAIN: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
 
 /// The elements of a picture's properties that stand after its border.
 const AFTER_BORDER: [&str; 5] = ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
-
-/// The digits of a color.
-const COLOR_DIGITS: usize = 6;
 
 impl PictureStyle {
     /// What stands in the properties of a picture of the style after its transform, as Word
@@ -58,21 +57,34 @@ impl PictureStyle {
         }
     }
 
-    /// The room that its border and its effects take around a picture `height` high, in EMU.
-    const fn room(self, height: i64) -> Edges<i64> {
-        let [left, top, right, bottom] = match self {
-            Self::SimpleFrameWhite => [99_450, 81_450, 99_450, 117_450],
-            Self::DropShadowRectangle => [171_450, 171_450, 370_840, 349_250],
-            Self::CenterShadowRectangle => [203_200, 203_200, 186_690, 171_450],
-            // The reflection of the lowest 28 percent of the picture stands below it.
-            Self::ReflectedRoundedRectangle => [0, 0, 0, height / 100 * 28 + 17_700],
-            Self::SoftEdgeRectangle | Self::SoftEdgeOval => [0; 4],
-        };
+    /// The number of the attribute `name` of its look, 0 when it has none.
+    fn number(self, name: &str) -> i64 {
+        let opening = format!(r#" {name}=""#);
+        let value = self.look().split_once(&opening);
+        let value = value.and_then(|(_, rest)| rest.split_once('"'));
+        value.and_then(|(value, _)| value.parse().ok()).unwrap_or(0)
+    }
+
+    /// The room that its border and its effects take around a picture `height` high, in EMU: half
+    /// of the border on each side, and past it the blur of the shadow, which the shadow's place
+    /// moves, or below the picture the part of its reflection.
+    fn room(self, height: i64) -> Edges<i64> {
+        let (border, blur) = (self.number("w") / 2, self.number("blurRad"));
+        let (distance, turn) = (self.number("dist"), self.number("dir"));
+        let shown = self.number("endPos");
+        if shown > 0 {
+            return Edges {
+                bottom: border + blur + distance + height * shown / CROP_WHOLE,
+                ..Edges::default()
+            };
+        }
+        let [across, down] = turned_clockwise([distance, 0], [0, 0], turn).unwrap_or_default();
+        let side = |moved: i64| (border + blur + moved).max(border);
         Edges {
-            left,
-            top,
-            right,
-            bottom,
+            left: side(-across),
+            top: side(-down),
+            right: side(across),
+            bottom: side(down),
         }
     }
 }
@@ -114,9 +126,7 @@ impl Work<'_> {
         let markup = match border {
             None => "<a:ln><a:noFill/></a:ln>".to_owned(),
             Some(PictureBorder { color, width }) => {
-                let is_color = color.len() == COLOR_DIGITS
-                    && color.bytes().all(|digit| digit.is_ascii_hexdigit());
-                if !is_color || !in_file(*width) {
+                if f_office_paint::Rgb::from_hex(color).is_none() || !in_file(*width) {
                     return Err(Refusal::InvalidValue);
                 }
                 format!(
@@ -200,5 +210,44 @@ impl Work<'_> {
             (self.part).set_attribute(node, None, local, &side.to_string())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use f_office_units::Edges;
+
+    use super::PictureStyle;
+
+    #[test]
+    fn a_style_keeps_room_for_its_border_its_shadow_and_its_reflection() {
+        let edges = |left, top, right, bottom| Edges {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // The shadow lies down and to the right, a quarter and an eighth of a turn.
+        for (style, wanted) in [
+            (
+                PictureStyle::SimpleFrameWhite,
+                edges(99_450, 81_450, 99_450, 117_450),
+            ),
+            (
+                PictureStyle::DropShadowRectangle,
+                edges(193_317, 193_317, 390_883, 390_883),
+            ),
+            (
+                PictureStyle::CenterShadowRectangle,
+                edges(190_500, 190_500, 190_500, 190_500),
+            ),
+            (
+                PictureStyle::ReflectedRoundedRectangle,
+                edges(0, 0, 0, 297_700),
+            ),
+            (PictureStyle::SoftEdgeOval, edges(0, 0, 0, 0)),
+        ] {
+            assert_eq!(style.room(1_000_000), wanted, "{style:?}");
+        }
     }
 }

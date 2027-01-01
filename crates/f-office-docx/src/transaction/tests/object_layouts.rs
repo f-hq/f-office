@@ -297,7 +297,7 @@ fn each_picture_style_and_border_writes_what_the_schemas_take() {
         let style = None;
         apply(&mut source, Edit::SetPictureStyle { object, style }).unwrap();
         assert!(!body(&source).contains("<a:effectLst>"));
-        for color in ["red", "12345", "#123456"] {
+        for color in ["red", "12345", "#123456", "auto"] {
             let border = Some(PictureBorder::new(color.to_owned(), inches(5)));
             let refused = apply(&mut source, Edit::SetPictureBorder { object, border });
             assert_eq!(refused, Err(Refusal::InvalidValue));
