@@ -7,8 +7,8 @@
 use f_office_drawingml::effect::OuterShadow;
 use f_office_drawingml::effect::{
     BevelPreset as DrawingMlBevelPreset, CameraPreset, LightRigKind as DrawingMlLightRig,
-    Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale, ShapeBevel,
-    ShapeThreeD,
+    RectAlignment, Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale,
+    ShapeBevel, ShapeThreeD,
 };
 use f_office_drawingml::gradient::{ResolvedEffectGradient, ResolvedEffectGradientKind};
 use f_office_effects::{
@@ -48,6 +48,7 @@ type Filled = (Vec<PathCommand>, FillRule);
 /// least whole number that lets the blur radius span at most [`SHADOW_BLUR_PIXELS`], rounded;
 /// and its blur has a standard deviation of [`SHADOW_BLUR_SPREAD`] of the radius. `None` when
 /// the items cast nothing, or a place leaves the range of a length or of a picture.
+#[cfg(test)]
 pub(super) fn items(
     blur: Length,
     offset: ShadowOffset,
@@ -129,7 +130,7 @@ pub(super) struct ChartCast {
 /// is the cast outline's bounds, by the turning points of its curves rather than their control
 /// points, each edge rounded to the nearest [`SHADOW_BOX_STEP`], held [`CHART_SHADOW_CLIP_ROOM`]
 /// steps inside the clip and grown by the blur radius rounded up to whole steps and
-/// [`SHADOW_BOX_ROOM`] more; its pixels are the box's, as [`items`] counts them, drawn in the
+/// [`SHADOW_BOX_ROOM`] more; its pixels are the box's, as [`items_with_glow_and_scale`] counts them, drawn in the
 /// box with its right and bottom edges [`CHART_SHADOW_TRIM`] of one of its own pixels in, the
 /// box's width over its pixels across and its height over its pixels down. `None` when the
 /// items cast nothing, the picture's box lies outside the clip, or a place leaves the range of
@@ -1225,22 +1226,130 @@ fn gradient_picture_kind(
     })
 }
 
-/// The effect picture of an outer shadow cast by a shape that also carries a glow of radius
-/// `glow_radius`: dilated by half the glow radius and blurred by the quadrature sum of half the
-/// glow radius and the shadow's blur radius.
-pub(super) fn items_with_glow(
+/// The anchor point of `rect` kept fixed when scaling an outer shadow by `align`.
+fn scale_anchor(rect: Edges<Length>, align: RectAlignment) -> Point {
+    let mid_x = Length::from_units(i64::midpoint(rect.left.units(), rect.right.units()));
+    let mid_y = Length::from_units(i64::midpoint(rect.top.units(), rect.bottom.units()));
+    let x = match align {
+        RectAlignment::TopLeft | RectAlignment::Left | RectAlignment::BottomLeft => rect.left,
+        RectAlignment::TopRight | RectAlignment::Right | RectAlignment::BottomRight => rect.right,
+        RectAlignment::Top | RectAlignment::Center | RectAlignment::Bottom | _ => mid_x,
+    };
+    let y = match align {
+        RectAlignment::TopLeft | RectAlignment::Top | RectAlignment::TopRight => rect.top,
+        RectAlignment::BottomLeft | RectAlignment::Bottom | RectAlignment::BottomRight => {
+            rect.bottom
+        }
+        RectAlignment::Left | RectAlignment::Center | RectAlignment::Right | _ => mid_y,
+    };
+    Point { x, y }
+}
+
+/// Scales `value` about `anchor` by `factor / ShadowScale::UNITS` in exact integer arithmetic.
+fn scale_coord(value: Length, anchor: Length, factor: i64) -> Option<Length> {
+    let delta = i128::from(value.units()) - i128::from(anchor.units());
+    let scaled = i128::from(anchor.units())
+        + div_round_i128(delta * i128::from(factor), i128::from(ShadowScale::UNITS));
+    i64::try_from(scaled).ok().map(Length::from_units)
+}
+
+fn scale_point(point: Point, anchor: Point, scale: ShadowScale) -> Option<Point> {
+    Some(Point {
+        x: scale_coord(point.x, anchor.x, scale.across)?,
+        y: scale_coord(point.y, anchor.y, scale.down)?,
+    })
+}
+
+fn scale_commands(
+    commands: &[PathCommand],
+    anchor: Point,
+    scale: ShadowScale,
+) -> Option<Vec<PathCommand>> {
+    if scale.is_whole() {
+        return Some(commands.to_vec());
+    }
+    commands
+        .iter()
+        .map(|command| match *command {
+            PathCommand::MoveTo(p) => Some(PathCommand::MoveTo(scale_point(p, anchor, scale)?)),
+            PathCommand::LineTo(p) => Some(PathCommand::LineTo(scale_point(p, anchor, scale)?)),
+            PathCommand::QuadTo(c, p) => Some(PathCommand::QuadTo(
+                scale_point(c, anchor, scale)?,
+                scale_point(p, anchor, scale)?,
+            )),
+            PathCommand::CubicTo(c1, c2, p) => Some(PathCommand::CubicTo(
+                scale_point(c1, anchor, scale)?,
+                scale_point(c2, anchor, scale)?,
+                scale_point(p, anchor, scale)?,
+            )),
+            PathCommand::Close => Some(PathCommand::Close),
+        })
+        .collect()
+}
+
+fn scale_edges(edges: Edges<Length>, anchor: Point, scale: ShadowScale) -> Option<Edges<Length>> {
+    if scale.is_whole() {
+        return Some(edges);
+    }
+    Some(Edges {
+        left: scale_coord(edges.left, anchor.x, scale.across)?,
+        top: scale_coord(edges.top, anchor.y, scale.down)?,
+        right: scale_coord(edges.right, anchor.x, scale.across)?,
+        bottom: scale_coord(edges.bottom, anchor.y, scale.down)?,
+    })
+}
+
+/// Same as `items`, first scaling the silhouette about `scale.align` by
+/// `(scale.across, scale.down) / ShadowScale::UNITS` before applying `offset` and `blur` (and
+/// dilating by half of `glow_radius` when positive).
+pub(super) fn items_with_glow_and_scale(
     blur: Length,
     offset: ShadowOffset,
+    scale: ShadowScale,
     color: ShadowColor,
     glow_radius: Length,
     items: &[Item],
 ) -> Option<Vec<Item>> {
-    if glow_radius <= Length::ZERO {
-        return self::items(blur, offset, color, items);
-    }
-    let outlines: Vec<Filled> = outlined(items).into_iter().filter_map(filled).collect();
+    let mut outlines: Vec<Filled> = outlined(items).into_iter().filter_map(filled).collect();
     if outlines.is_empty() {
         return None;
+    }
+    if !scale.is_whole() {
+        let anchor = scale_anchor(bounds(&outlines)?, scale.align);
+        outlines = outlines
+            .into_iter()
+            .map(|(commands, rule)| Some((scale_commands(&commands, anchor, scale)?, rule)))
+            .collect::<Option<Vec<_>>>()?;
+    }
+    if glow_radius <= Length::ZERO {
+        if blur <= Length::ZERO && color.opacity == Opacity::FULL {
+            return Some(
+                outlines
+                    .into_iter()
+                    .map(|(commands, fill_rule)| {
+                        Item::Path(PathItem {
+                            commands: commands.iter().map(|c| moved(*c, offset)).collect(),
+                            color: color.rgb,
+                            fill_rule,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        let frame = picture_box(bounds(&outlines)?, offset, blur)?;
+        let refs: Vec<(&[PathCommand], FillRule, Length)> = outlines
+            .iter()
+            .map(|(commands, rule)| (commands.as_slice(), *rule, Length::ZERO))
+            .collect();
+        return Some(vec![picture_item(
+            &refs,
+            None,
+            frame,
+            offset,
+            Length::ZERO,
+            blur,
+            color,
+        )?]);
     }
     let half = glow_radius.div_round(2);
     let total_blur = combined_blur(half, blur);
@@ -1282,28 +1391,6 @@ pub(super) struct MaskPlacement {
     pub(super) crop: Edges<i64>,
 }
 
-/// The effect picture of an outer shadow cast by a raster picture's alpha mask (`mask`), whose
-/// visible box on the page is `covered`, together with its optional border `line`, moved by
-/// `offset`, blurred by `blur`, in `color`. Always produces an effect picture (even for sharp
-/// opaque shadows).
-pub(super) fn masked_picture(
-    covered: Edges<Length>,
-    line: Option<&Item>,
-    mask: MaskPlacement,
-    offset: ShadowOffset,
-    blur: Length,
-    color: ShadowColor,
-) -> Option<Item> {
-    masked_picture_effect(
-        covered,
-        line,
-        mask,
-        offset,
-        (Length::ZERO, blur, blur),
-        color,
-    )
-}
-
 /// The effect picture of a glow (`a:glow`) of `radius` in `color` cast by a raster picture's
 /// alpha mask (`mask`) together with its optional border `line`.
 pub(super) fn masked_picture_glow(
@@ -1330,24 +1417,73 @@ pub(super) fn masked_picture_glow(
     )
 }
 
+fn scale_masked_picture(
+    union: Edges<Length>,
+    mask: &mut MaskPlacement,
+    line_outline: Option<Filled>,
+    scale: ShadowScale,
+) -> Option<(Edges<Length>, Option<Filled>)> {
+    if scale.is_whole() {
+        return Some((union, line_outline));
+    }
+    let anchor = scale_anchor(union, scale.align);
+    let scaled_union = scale_edges(union, anchor, scale)?;
+    mask.corners = [
+        scale_point(mask.corners[0], anchor, scale)?,
+        scale_point(mask.corners[1], anchor, scale)?,
+        scale_point(mask.corners[2], anchor, scale)?,
+    ];
+    let scaled_line = match line_outline {
+        Some((commands, rule)) => Some((scale_commands(&commands, anchor, scale)?, rule)),
+        None => None,
+    };
+    Some((scaled_union, scaled_line))
+}
+
 /// The effect picture of an outer shadow cast by a raster picture that also carries a glow of
-/// `glow_radius`.
-pub(super) fn masked_picture_with_glow(
+/// `glow_radius`, first scaling the silhouette about `scale.align` by
+/// `(scale.across, scale.down) / ShadowScale::UNITS` before applying `offset` and `blur`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches masked_picture_with_glow with scale added"
+)]
+pub(super) fn masked_picture_with_glow_and_scale(
     covered: Edges<Length>,
     line: Option<&Item>,
-    mask: MaskPlacement,
+    mut mask: MaskPlacement,
     offset: ShadowOffset,
+    scale: ShadowScale,
     blur: Length,
     glow_radius: Length,
     color: ShadowColor,
 ) -> Option<Item> {
-    if glow_radius <= Length::ZERO {
-        return masked_picture(covered, line, mask, offset, blur, color);
+    let line_outline = line.and_then(filled);
+    let mut union = covered;
+    if let Some(ref outline) = line_outline
+        && let Some(line_bounds) = bounds(std::slice::from_ref(outline))
+    {
+        union = Edges {
+            left: union.left.min(line_bounds.left),
+            top: union.top.min(line_bounds.top),
+            right: union.right.max(line_bounds.right),
+            bottom: union.bottom.max(line_bounds.bottom),
+        };
     }
-    let half = glow_radius.div_round(2);
-    let total_blur = combined_blur(half, blur);
-    let grow = glow_radius.checked_add(blur.max(Length::ZERO))?;
-    masked_picture_effect(covered, line, mask, offset, (half, total_blur, grow), color)
+    let (union, line_outline) = scale_masked_picture(union, &mut mask, line_outline, scale)?;
+    let (dilate, total_blur, grow) = if glow_radius <= Length::ZERO {
+        (Length::ZERO, blur, blur)
+    } else {
+        let half = glow_radius.div_round(2);
+        let total = combined_blur(half, blur);
+        let grow = glow_radius.checked_add(blur.max(Length::ZERO))?;
+        (half, total, grow)
+    };
+    let frame = picture_box(union, offset, grow)?;
+    let refs: Vec<(&[PathCommand], FillRule, Length)> = line_outline
+        .iter()
+        .map(|(commands, rule)| (commands.as_slice(), *rule, Length::ZERO))
+        .collect();
+    picture_item(&refs, Some(mask), frame, offset, dilate, total_blur, color)
 }
 
 fn masked_picture_effect(
@@ -2393,7 +2529,7 @@ fn cubic_turn_points(points: [Point; 4]) -> Vec<(Length, Length)> {
 }
 
 /// The box of a shadow's picture for an outline of `bounds`, moved by `offset`, blurred by the
-/// radius `blur`, as [`items`] says. `None` when the box has no width or height.
+/// radius `blur`, as [`items_with_glow_and_scale`] says. `None` when the box has no width or height.
 fn picture_box(bounds: Edges<Length>, offset: ShadowOffset, blur: Length) -> Option<Edges<Length>> {
     let step = SHADOW_BOX_STEP.units();
     let grow = (blur.units().max(0) + step - 1) / step + SHADOW_BOX_ROOM;

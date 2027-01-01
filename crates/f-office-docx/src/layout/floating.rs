@@ -2469,18 +2469,24 @@ impl Layout<'_> {
         let theme = &self.shaper.theme().shapes;
         let shadow = look
             .shadow_in(theme)
-            .map(|s| (s.blur, s.offset(), s.color(theme), false))
+            .map(|s| (s.blur, s.offset(), s.scale, s.color(theme), false))
             .or_else(|| {
-                drawing
-                    .vml_shadow
-                    .map(|s| (Length::ZERO, s.offset, Some(s.color), true))
+                drawing.vml_shadow.map(|s| {
+                    (
+                        Length::ZERO,
+                        s.offset,
+                        f_office_drawingml::effect::ShadowScale::WHOLE,
+                        Some(s.color),
+                        true,
+                    )
+                })
             });
-        let Some((blur, offset, color, is_vml)) = shadow else {
+        let Some((blur, offset, scale, color, is_vml)) = shadow else {
             return;
         };
         // quirk: ShapeShadows::Picture (src/quirks.rs)
         let cast = color.and_then(|color| {
-            super::shadow::items_with_glow(blur, offset, color, glow_radius, items)
+            super::shadow::items_with_glow_and_scale(blur, offset, scale, color, glow_radius, items)
         });
         if let Some(shadow_items) = cast {
             drawn.extend(shadow_items);

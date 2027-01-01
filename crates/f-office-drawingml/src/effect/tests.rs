@@ -294,16 +294,22 @@ fn reads_a_scaled_shadow_and_warns_of_a_skewed_one_or_one_without_a_color() {
 }
 
 #[test]
-fn leaves_out_a_scaled_shadow_of_a_shape_with_a_warning() {
-    let props = r#"<a:effectLst><a:outerShdw sx="90000"><a:prstClr val="black"/></a:outerShdw></a:effectLst>"#;
-    let read = |doc: &Document, node, warnings: &mut Warnings<Warning>| {
-        assert!(
-            super::shape_effects_of(doc, node, warnings)
-                .outer_shadow
-                .is_none()
-        );
-    };
-    assert_eq!(features_of(props, read), [Feature::Shadow]);
+fn reads_a_scaled_shape_shadow_and_warns_of_a_non_positive_scale() {
+    let (found, features) = shadow_of(
+        r#"<a:effectLst><a:outerShdw sx="90000"><a:prstClr val="black"/></a:outerShdw></a:effectLst>"#,
+    );
+    assert_eq!(features, []);
+    assert_eq!(
+        found.unwrap().scale,
+        ShadowScale::new(90_000, 100_000, RectAlignment::Bottom)
+    );
+    for bad in [
+        r#"<a:outerShdw sx="0"><a:prstClr val="black"/></a:outerShdw>"#,
+        r#"<a:outerShdw sy="-100000"><a:prstClr val="black"/></a:outerShdw>"#,
+    ] {
+        let (found, features) = shadow_of(&format!("<a:effectLst>{bad}</a:effectLst>"));
+        assert_eq!((found, features), (None, vec![Feature::Shadow]), "{bad}");
+    }
 }
 
 fn parse_shape_reflection(props: &str) -> (Option<super::Reflection>, Vec<Feature>) {

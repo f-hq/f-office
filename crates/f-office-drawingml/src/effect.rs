@@ -20,9 +20,8 @@ const WHOLE_SCALE: i64 = 100_000;
 
 /// An outer shadow of a shape (`a:outerShdw`, ECMA-376 Part 1, 20.1.8.49) that is not skewed
 /// (`kx` and `ky` of 0). It casts the shape scaled by its scale ([`ShadowScale`]) and moved by
-/// its distance in its direction, blurred by its radius, in its color. The readers of shapes,
-/// pictures and themes give only a shadow of the shape's own size ([`ShadowScale::is_whole`]),
-/// and warn of another.
+/// its distance in its direction, blurred by its radius, in its color. Non-positive scale factors
+/// (`sx <= 0` or `sy <= 0`) fail closed with a warning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OuterShadow {
     /// The radius of its blur (`blurRad`), 0 for a sharp shadow.
@@ -466,8 +465,7 @@ fn read_effects(
     let list = doc.child(props, A, "effectLst");
     let shadow = list
         .and_then(|list| doc.child(list, A, "outerShdw"))
-        .and_then(|node| outer_shadow(doc, node, warnings).map(|shadow| (node, shadow)))
-        .filter(|(_, shadow)| shadow.scale.is_whole());
+        .and_then(|node| outer_shadow(doc, node, warnings).map(|shadow| (node, shadow)));
     let inner = list
         .and_then(|list| doc.child(list, A, "innerShdw"))
         .and_then(|node| inner_shadow(doc, node, warnings).map(|shadow| (node, shadow)));
@@ -545,6 +543,7 @@ pub(crate) fn picture_effects_of(
 pub(crate) struct ThemeShadow {
     blur: Length,
     distance: Length,
+    scale: ShadowScale,
     direction: i64,
     turns_with_shape: bool,
     color: ThemeShadowColor,
@@ -568,7 +567,7 @@ impl ThemeShadow {
         Some(OuterShadow {
             blur: self.blur,
             distance: self.distance,
-            scale: ShadowScale::WHOLE,
+            scale: self.scale,
             direction: self.direction,
             turns_with_shape: self.turns_with_shape,
             color,
@@ -608,6 +607,9 @@ fn outer_shadow_geometry(
     }
     let mut part = |name: &str| integer_of(doc, node, name, warnings).unwrap_or(WHOLE_SCALE);
     let (across, down) = (part("sx"), part("sy"));
+    if across <= 0 || down <= 0 {
+        return None;
+    }
     let align = doc
         .attribute(node, None, "algn")
         .and_then(RectAlignment::of)
@@ -943,9 +945,6 @@ pub(crate) fn effect_style(
                 scale,
                 turns_with_shape,
             } = outer_shadow_geometry(doc, node, warnings)?;
-            if !scale.is_whole() {
-                return None;
-            }
             let color = PlaceholderModifiers::read_child(doc, node, warnings)
                 .map(ThemeShadowColor::Placeholder)
                 .or_else(|| DrawColor::read(doc, node, warnings).map(ThemeShadowColor::Fixed))?;
@@ -954,6 +953,7 @@ pub(crate) fn effect_style(
                 ThemeShadow {
                     blur,
                     distance,
+                    scale,
                     direction,
                     turns_with_shape,
                     color,

@@ -209,10 +209,10 @@ impl Layout<'_> {
     /// The items of a picture's own outer shadow where the target draws it
     /// ([`decisions::picture_shadow`]): an opaque, uncropped, upright-or-quarter-turned picture
     /// ([`opaque_picture`]) casts its whole covered box filled together with its `line`, as a
-    /// shape's ([`super::shadow::items`]). Any other raster picture (PNG with alpha, GIF, BMP,
+    /// shape's ([`super::shadow::items_with_glow_and_scale`]). Any other raster picture (PNG with alpha, GIF, BMP,
     /// TIFF, `a:alphaModFix`, negative crop, or non-quarter turn) casts its alpha channel masked
     /// by its crop and scaled by its opacity, composited beneath its `line`
-    /// ([`super::shadow::masked_picture`]). Metafile pictures and shadows that cast nothing are
+    /// ([`super::shadow::masked_picture_with_glow_and_scale`]). Metafile pictures and shadows that cast nothing are
     /// left out with a warning.
     fn picture_shadow(
         &mut self,
@@ -232,20 +232,22 @@ impl Layout<'_> {
             let color = shadow.shadow.color(theme)?;
             if opaque_picture(picture) {
                 let frame = opaque_picture_frame(picture, (x, top), line)?;
-                return super::shadow::items_with_glow(
+                return super::shadow::items_with_glow_and_scale(
                     shadow.shadow.blur,
                     shadow.shadow.offset(),
+                    shadow.shadow.scale,
                     color,
                     glow_radius,
                     &frame,
                 );
             }
             let (covered, placement) = picture_mask_placement(picture, (x, top))?;
-            super::shadow::masked_picture_with_glow(
+            super::shadow::masked_picture_with_glow_and_scale(
                 covered,
                 line,
                 placement,
                 shadow.shadow.offset(),
+                shadow.shadow.scale,
                 shadow.shadow.blur,
                 glow_radius,
                 color,

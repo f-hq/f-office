@@ -1008,3 +1008,76 @@ fn soft_masked_group_is_refused_by_iso_projection_and_bevel() {
     assert!(bevel_item_for(&unmasked, bevel).is_some());
     assert!(bevel_item_for(&masked, bevel).is_none());
 }
+
+#[test]
+fn scales_outer_shadow_about_alignment_anchor_before_offset() {
+    use f_office_drawingml::effect::{RectAlignment, ShadowScale};
+    let pt = |v: i64| Length::from_units(v * Length::UNITS_PER_POINT);
+    let rect = Item::Rect(Rect {
+        x: pt(100),
+        y: pt(100),
+        width: pt(200),
+        height: pt(100),
+        color: Rgb::BLACK,
+    });
+    let offset = ShadowOffset {
+        across: pt(10),
+        down: Length::ZERO,
+    };
+    let color = ShadowColor {
+        rgb: Rgb::BLACK,
+        opacity: Opacity::FULL,
+    };
+    // 120% about top-right (300, 100) gives (60, 100)..(300, 220), then +10 across -> (70, 100)..(310, 220).
+    let out = super::items_with_glow_and_scale(
+        Length::ZERO,
+        offset,
+        ShadowScale::new(120_000, 120_000, RectAlignment::TopRight),
+        color,
+        Length::ZERO,
+        std::slice::from_ref(&rect),
+    )
+    .expect("scaled sharp shadow");
+    let [Item::Path(path)] = out.as_slice() else {
+        panic!("expected one sharp shadow path");
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for p in path.commands.iter().flat_map(PathCommand::points) {
+        x0 = x0.min(p.x.units());
+        y0 = y0.min(p.y.units());
+        x1 = x1.max(p.x.units());
+        y1 = y1.max(p.y.units());
+    }
+    assert_eq!(
+        (x0, y0, x1, y1),
+        (
+            pt(70).units(),
+            pt(100).units(),
+            pt(310).units(),
+            pt(220).units()
+        )
+    );
+    // Anisotropic 130% x 70% about bottom-left (100, 200) -> (100, 130)..(360, 200).
+    let box_bl = Edges {
+        left: pt(100),
+        top: pt(100),
+        right: pt(300),
+        bottom: pt(200),
+    };
+    let anchor = super::scale_anchor(box_bl, RectAlignment::BottomLeft);
+    let scaled_bl = super::scale_edges(
+        box_bl,
+        anchor,
+        ShadowScale::new(130_000, 70_000, RectAlignment::BottomLeft),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            scaled_bl.left,
+            scaled_bl.top,
+            scaled_bl.right,
+            scaled_bl.bottom
+        ),
+        (pt(100), pt(130), pt(360), pt(200))
+    );
+}
