@@ -104,6 +104,53 @@ fn an_undo_and_a_redo_in_another_mode_move_the_places_of_that_mode() {
     assert_eq!(read(&source, redone.selection.unwrap().end), (0, 7));
 }
 
+/// Without markup, the paragraphs on both sides of the table stand in the next one.
+#[test]
+fn a_table_that_goes_leaves_the_caret_and_each_place_in_the_text_that_shows() {
+    let marked = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:rPr><w:del w:id="3" w:author="Bob"/></w:rPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let table = concat!(
+        "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid>",
+        "<w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+    );
+    let end = "<w:p><w:r><w:t>end</w:t></w:r></w:p>";
+    let original = word_package(
+        &format!("{}{table}{}{end}", marked("one"), marked("two")),
+        |builder| builder,
+    );
+    for tracked in [true, false] {
+        let mut source = open(&original);
+        source.set_markup_mode(MarkupMode::NoMarkup);
+        assert_eq!(texts(&source), ["one", "cell", "twoend"]);
+        let places = [(0, 1), (1, 2), (3, 4)].map(|(index, offset)| place(&source, index, offset));
+        source.set_own_tracking(tracked);
+        source.set_revision_author(Some("Ada".to_owned()));
+        let table = places[1].paragraph;
+        let commit = source
+            .apply(&[Edit::DeleteTable { table }], None, HistoryMode::New)
+            .unwrap();
+        let shown = |at: EditPosition| {
+            (
+                source.text(at.paragraph).unwrap().text().to_owned(),
+                at.offset,
+            )
+        };
+        let caret = shown(commit.selection.unwrap().end);
+        let moved = places.map(|at| shown(commit.positions.map(at)));
+        let at = |text: &str, offset: usize| (text.to_owned(), offset);
+        if tracked {
+            assert_eq!(caret, at("twoend", 0));
+            assert_eq!(moved[2], at("twoend", 4));
+        } else {
+            assert_eq!(caret, at("onetwoend", 3));
+            assert_eq!(moved, [1, 3, 7].map(|offset| at("onetwoend", offset)));
+        }
+    }
+}
+
 /// Without markup, the text of a paragraph whose mark is deleted stands in the next one.
 #[test]
 fn an_undo_and_a_redo_in_another_mode_name_the_paragraph_whose_text_the_next_one_showed() {

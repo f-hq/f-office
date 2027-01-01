@@ -52,7 +52,7 @@ use super::markup::{
     is_paragraph, mark_deleted, markers_within, needs_preserve, next_block, previous_block,
     w_child, w_name,
 };
-use super::shown::{Display, showing_all};
+use super::shown::{Display, reader_of, showing_all};
 use super::text_fields::fields_of;
 use super::{
     BlockChange, CellDeletion, ChangeSet, Edit, EditDefinitions, EditPosition, EditRange,
@@ -1344,6 +1344,39 @@ impl<'d> Work<'d> {
             stack.extend(children);
         }
         found
+    }
+
+    /// The place of the text where the content of `paragraph` starts: its own start, or its start
+    /// in the paragraph that the deleted marks from it on join it to.
+    fn shown_start(&self, paragraph: NodeKey) -> (NodeKey, usize) {
+        let mode = self.markup_mode;
+        let reader = reader_of(&self.part, paragraph, mode).unwrap_or(paragraph);
+        let before = segments(&self.part, reader, mode)
+            .into_iter()
+            .take_while(|segment| *segment != paragraph)
+            .map(|segment| {
+                let text = TextSourceMap::of(&self.part, segment, mode);
+                text.text().len()
+            })
+            .sum();
+        (reader, before)
+    }
+
+    /// Moves the places of the paragraph `above`, whose deleted mark now joins it to the
+    /// paragraph `reader`, to the start of the text of `reader`, each given with the bytes of
+    /// its text before.
+    fn read_with_next(
+        &mut self,
+        (above, length): (NodeKey, usize),
+        (reader, after): (NodeKey, usize),
+    ) {
+        let total = length + after;
+        self.positions.regrouped(
+            vec![(above, length), (reader, after)],
+            vec![(reader, total)],
+            (total, 0),
+        );
+        self.changes.record(BlockChange::Changed { node: reader });
     }
 
     /// Checks that `paragraph` is joined to no other paragraph by deleted marks.

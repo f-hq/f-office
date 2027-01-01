@@ -113,13 +113,7 @@ impl Work<'_> {
         if !joins_next_in(&self.part, first, self.markup_mode) {
             return Ok((caret, false));
         }
-        let total = length + after;
-        self.positions.regrouped(
-            vec![(first, length), (reader, after)],
-            vec![(reader, total)],
-            (total, 0),
-        );
-        self.changes.record(BlockChange::Changed { node: reader });
+        self.read_with_next((first, length), (reader, after));
         Ok((EditPosition::new(reader, length, Affinity::Before), true))
     }
 

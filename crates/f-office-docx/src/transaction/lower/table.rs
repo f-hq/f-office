@@ -32,13 +32,16 @@ pub use cells::CellDeletion;
 pub use fit::TableFit;
 
 use super::super::elements::{property_elements, property_elements_without};
-use super::super::markup::{check_removable, check_unlocked, index_in_parent, w_child, w_name};
+use super::super::markup::{
+    check_removable, check_unlocked, index_in_parent, previous_block, w_child, w_name,
+};
+use super::super::shown::reader_of;
 use super::super::{
     BlockChange, CellElements, Edit, EditPosition, EditRange, GridSlot, Refusal, RowElements,
     TableElements, VerticalMerge,
 };
 use super::order::{CELL, ROW, ROW_PROPERTIES, TABLE_CHILDREN, is_color, w_prefix};
-use super::{Work, first_key};
+use super::{Work, first_key, joins_next_in};
 use crate::ns::{W, W14};
 use crate::params::{MAX_EDIT_TABLE_COLUMNS, MAX_EDIT_TABLE_ROWS};
 use crate::table::{TEXT_DIRECTION, TextDirection};
@@ -448,9 +451,10 @@ impl Work<'_> {
             } => self.set_header_rows((*first, *last), *repeat)?,
             _ => return Err(Refusal::NoSuchElement),
         };
+        let (paragraph, offset) = self.shown_start(caret);
         Ok(EditRange::caret(EditPosition::new(
-            caret,
-            0,
+            paragraph,
+            offset,
             Affinity::After,
         )))
     }
@@ -1255,10 +1259,11 @@ impl Work<'_> {
 
     /// Moves the places of the paragraphs within `node`, which goes, to the start of `to`.
     fn forget_paragraphs(&mut self, node: NodeKey, to: NodeKey) {
+        let to = self.shown_start(to);
         for paragraph in self.paragraphs_within(node) {
             let length = self.text_map(paragraph).map_or(0, |map| map.text().len());
             self.positions.replaced(paragraph, 0..length, 0);
-            self.positions.moved((paragraph, 0), (to, 0), false);
+            self.positions.moved((paragraph, 0), to, false);
         }
     }
 
@@ -1476,7 +1481,16 @@ impl Work<'_> {
         };
         let caret = after.or_else(before).ok_or(Refusal::NoSuchElement)?;
         self.forget_paragraphs(table, caret);
+        let above = previous_block(&self.part, table)
+            .and_then(|above| Some((above, self.text_map(above).ok()?.text().len())));
+        let below = reader_of(&self.part, caret, self.markup_mode).unwrap_or(caret);
+        let length = self.text_map(below)?.text().len();
         self.remove_with_comments(table)?;
+        if let Some((above, before)) = above
+            && joins_next_in(&self.part, above, self.markup_mode)
+        {
+            self.read_with_next((above, before), (below, length));
+        }
         self.changes.record(BlockChange::Removed { node: table });
         Ok(caret)
     }
