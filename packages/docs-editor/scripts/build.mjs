@@ -7,7 +7,8 @@
 // unoptimized module, and no variable of the environment changes the profile or the flags of the
 // build. It writes the module into a new staging folder in dist/, records the commit, the tools
 // and the SHA-256 of the .wasm and .js in its build.json, checks them, and only then puts the
-// folder in the place of dist/wasm. The steps are those of packages/core/scripts/build.mjs.
+// folder in the place of dist/wasm. Before the module it writes dist/tokens.css, the design
+// tokens of docs/design-system/tokens.json as CSS variables. The steps are those of packages/core/scripts/build.mjs.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -26,6 +27,7 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { tokensCss } from "./tokens.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(scriptsDir, "..");
@@ -33,6 +35,7 @@ const repoDir = path.resolve(pkgDir, "..", "..");
 const editorDir = path.join(repoDir, "editor");
 const distDir = path.join(pkgDir, "dist");
 const distWasmDir = path.join(distDir, "wasm");
+const tokensFile = path.join(repoDir, "docs", "design-system", "tokens.json");
 
 /** The pins of the module's build; the wasm-bindgen CLI must match the editor crate's pin. */
 const WASM_BINDGEN_VERSION = "0.2.130";
@@ -160,7 +163,21 @@ function tscBin() {
   return candidates.find((candidate) => existsSync(candidate)) ?? "tsc";
 }
 
+/** Writes dist/tokens.css. */
+function writeTokens() {
+  let css;
+  try {
+    css = tokensCss(JSON.parse(readFileSync(tokensFile, "utf8")));
+  } catch (error) {
+    fail(`${path.relative(repoDir, tokensFile)}: ${error.message}`);
+  }
+  mkdirSync(distDir, { recursive: true });
+  writeFileSync(path.join(distDir, "tokens.css"), css);
+}
+
 function main() {
+  writeTokens();
+
   // The editor is a workspace of its own, whose build goes to editor/target unless the caller
   // names another target folder.
   const targetDir = process.env.CARGO_TARGET_DIR

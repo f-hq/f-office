@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
+import { tokensCss } from "./tokens.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(scriptsDir, "..");
@@ -84,6 +85,15 @@ await check("the exports name files that the build wrote", () => {
       assert.ok(statSync(path.join(pkgDir, file)).isFile(), `${subpath} names ${file}`);
     }
   }
+});
+
+await check("tokens.css holds the design tokens of the checkout", () => {
+  const tokens = path.resolve(pkgDir, "..", "..", "docs", "design-system", "tokens.json");
+  assert.equal(
+    readFileSync(path.join(distDir, "tokens.css"), "utf8"),
+    tokensCss(JSON.parse(readFileSync(tokens, "utf8"))),
+  );
+  assert.deepEqual(pkg.sideEffects, [pkg.exports["./tokens.css"]], "a bundler keeps the import");
 });
 
 // --- The real module in Node ----------------------------------------------------------------

@@ -123,6 +123,7 @@ import {
 } from "@f-office/docs-react";
 import "@f-office/docs-react/styles.css";
 import { canRunDocsEditor, createDocsEditor } from "@f-office/docs-editor";
+import "@f-office/docs-editor/tokens.css";
 
 const root = document.getElementById("root");
 if (root) {
@@ -193,6 +194,8 @@ if (editor && canRunDocsEditor()) {
   assert.ok(wasmFile, `expected hashed .wasm in dist/assets, got: ${assets.join(", ")}`);
   assert.ok(dictFile, `expected hashed .postcard in dist/assets, got: ${assets.join(", ")}`);
   assert.ok(cssFile, `expected hashed .css in dist/assets, got: ${assets.join(", ")}`);
+  const css = readFileSync(path.join(assetsDir, cssFile), "utf8");
+  assert.ok(css.includes("--f-office-color-ink:"), "the bundle lost the editor's tokens.css");
   assert.ok(jsFiles.length >= 2, `expected main + worker JS chunks, got: ${jsFiles.join(", ")}`);
 
   const wasmSize = statSync(path.join(assetsDir, wasmFile)).size;

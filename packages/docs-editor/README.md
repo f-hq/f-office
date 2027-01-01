@@ -110,6 +110,28 @@ const editor = await createDocsEditor(document.getElementById("editor")!, {
 
 While a picture is on its way to your server, `takeCollabUpdate` gives `null`, and `onCollabChange` says when the update can go, so that no other editor asks for a picture that is not there yet. After 10 seconds or a failure the update goes without it, and the editor goes on trying to store the picture.
 
+## The editor's colors on your page
+
+The package has the editor's design tokens as CSS variables, so that the page around the editor can use the same colors and sizes:
+
+```css
+@import "@f-office/docs-editor/tokens.css";
+
+:root { color-scheme: light dark; }
+.my-header {
+  height: var(--f-office-size-header-height);
+  background: var(--f-office-color-bar);
+  color: var(--f-office-color-ink);
+}
+```
+
+Each color has a light and a dark value, which `color-scheme` picks. Set `color-scheme` on `:root`, to `light`, `dark` or `light dark` for the system's setting. The file only defines variables, so it changes nothing on your page by itself:
+
+- `--f-office-color-*` for the colors, such as `ink`, `muted`, `accent`, `panel`, `line` and `action`
+- `--f-office-size-*` and `--f-office-space-*` for the sizes and the spacing in pixels
+- `--f-office-type-*-size`, `-line-height` and `-weight` for the text styles, such as `control` and `body`
+- `--f-office-motion-*` for the durations
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.
