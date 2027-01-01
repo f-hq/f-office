@@ -79,14 +79,14 @@ fn in_document(doc: &Entity<SessionDoc>, cx: &mut VisualTestContext) -> bool {
 
 /// A document with a table of `rows` rows and `columns` columns after a paragraph, with the
 /// caret in its first cell.
-fn with_table<'a>(
-    cx: &'a mut TestAppContext,
+fn with_table(
+    cx: &mut TestAppContext,
     rows: usize,
     columns: usize,
 ) -> (
     Entity<EditorShell>,
     Entity<SessionDoc>,
-    &'a mut VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (shell, doc, cx) = open_session(cx, "Intro");
     run(

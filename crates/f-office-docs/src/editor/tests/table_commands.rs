@@ -105,41 +105,59 @@ fn merge_cells_needs_a_block_of_two_cells_or_more() {
     assert!(session.can_edit_table(TableEdit::MergeCells));
 }
 
-#[test]
-fn the_table_edits_run_in_editing_and_only_the_tracked_ones_in_suggesting() {
-    let mut session = three_by_three();
-    let split = TableEdit::SplitCells {
+/// Split Cells, Delete Cells of entire rows and shifted left, and Split Table.
+const SOME_TABLE_EDITS: [TableEdit; 4] = [
+    TableEdit::SplitCells {
         columns: 2,
         rows: 1,
         merge: false,
-    };
-    let rows = TableEdit::DeleteCells {
+    },
+    TableEdit::DeleteCells {
         deletion: CellDeletion::EntireRows,
-    };
-    let left = TableEdit::DeleteCells {
+    },
+    TableEdit::DeleteCells {
         deletion: CellDeletion::ShiftLeft,
-    };
-    for edit in [split, rows, left, TableEdit::SplitTable] {
+    },
+    TableEdit::SplitTable,
+];
+
+#[test]
+fn the_table_edits_run_in_editing() {
+    let session = three_by_three();
+    for edit in SOME_TABLE_EDITS {
         assert!(session.can_edit_table(edit), "{edit:?} in Editing");
     }
+}
+
+#[test]
+fn only_the_tracked_table_edits_run_in_suggesting() {
+    let mut session = three_by_three();
     session.set_revision_author(Some("Reviewer".to_owned()));
     run(
         &mut session,
         EditorCommand::SetEditingMode(EditingMode::Suggesting),
     );
-    assert!(session.can_edit_table(rows), "a tracked deletion of rows");
-    assert!(session.can_delete_cells());
-    for edit in [split, left, TableEdit::SplitTable] {
-        assert!(
-            !session.can_edit_table(edit),
-            "{edit:?} has no tracked form"
-        );
+    let rows = TableEdit::DeleteCells {
+        deletion: CellDeletion::EntireRows,
+    };
+    assert_eq!(
+        (session.can_edit_table(rows), session.can_delete_cells()),
+        (true, true),
+        "a tracked deletion of rows"
+    );
+    for edit in SOME_TABLE_EDITS.into_iter().filter(|&edit| edit != rows) {
         assert_eq!(
-            session.dispatch(EditorCommand::EditTable(edit)),
-            Err(EditRefusal::Refused(
-                f_office::transaction::Refusal::UntrackedEdit
-            )),
-            "the session refuses what the menus turn off"
+            (
+                session.can_edit_table(edit),
+                session.dispatch(EditorCommand::EditTable(edit))
+            ),
+            (
+                false,
+                Err(EditRefusal::Refused(
+                    f_office::transaction::Refusal::UntrackedEdit
+                ))
+            ),
+            "{edit:?} has no tracked form, and the session refuses what the menus turn off"
         );
     }
     assert_eq!(
@@ -156,17 +174,17 @@ fn the_table_edits_run_in_editing_and_only_the_tracked_ones_in_suggesting() {
 }
 
 #[test]
-fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
+fn no_table_edit_runs_for_a_commenter() {
     let mut session = three_by_three();
     session.set_editing_access(EditingAccess::Comment);
     let rows = TableEdit::DeleteCells {
         deletion: CellDeletion::EntireRows,
     };
-    assert!(
-        !session.can_edit_table(rows),
+    assert_eq!(
+        (session.can_edit_table(rows), session.can_delete_cells()),
+        (false, false),
         "a commenter changes no table"
     );
-    assert!(!session.can_delete_cells());
     for dialog in TABLE_DIALOGS {
         assert!(!session.can_open_table_dialog(dialog), "{dialog:?}");
     }
@@ -174,7 +192,11 @@ fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
         session.dispatch(EditorCommand::OpenDeleteCells),
         Err(EditRefusal::NotAllowed)
     );
-    session.set_editing_access(EditingAccess::Edit);
+}
+
+#[test]
+fn no_table_edit_runs_in_viewing() {
+    let mut session = three_by_three();
     run(
         &mut session,
         EditorCommand::SetEditingMode(EditingMode::Viewing),
@@ -184,10 +206,11 @@ fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
         session.dispatch(EditorCommand::OpenTextDirection),
         Err(EditRefusal::NotAllowed)
     );
-    run(
-        &mut session,
-        EditorCommand::SetEditingMode(EditingMode::Editing),
-    );
+}
+
+#[test]
+fn no_table_edit_runs_away_from_the_tables() {
+    let mut session = three_by_three();
     select(&mut session, 9, 0, 0);
     assert!(!session.can_edit_table(TableEdit::SplitTable));
     assert!(!session.can_open_table_dialog(UiDialog::SplitCells));
@@ -270,8 +293,7 @@ fn the_toggle_of_repeat_header_rows_and_table_properties_set_the_header_rows_in_
     );
     select(&mut session, 1, 0, 0);
     run(&mut session, EditorCommand::ToggleHeaderRows);
-    assert_eq!(headers(&session), 1);
-    assert_eq!(session.header_rows(), Some(true));
+    assert_eq!((headers(&session), session.header_rows()), (1, Some(true)));
     run(&mut session, EditorCommand::ToggleHeaderRows);
     assert_eq!(headers(&session), 0);
     run(
@@ -282,11 +304,15 @@ fn the_toggle_of_repeat_header_rows_and_table_properties_set_the_header_rows_in_
             header_rows: Some(true),
         },
     );
-    assert_eq!(headers(&session), 1);
-    assert!(main_xml(&session).contains(r#"<w:trHeight w:val="900"/>"#));
+    let height =
+        |session: &EditorSession| main_xml(session).contains(r#"<w:trHeight w:val="900"/>"#);
+    assert_eq!((headers(&session), height(&session)), (1, true));
     run(&mut session, EditorCommand::Undo);
-    assert_eq!(headers(&session), 0, "one undo takes both back");
-    assert!(!main_xml(&session).contains(r#"<w:trHeight w:val="900"/>"#));
+    assert_eq!(
+        (headers(&session), height(&session)),
+        (0, false),
+        "one undo takes both back"
+    );
 }
 
 /// The text of each cell of the session's first table, row after row, `-` for an empty cell.

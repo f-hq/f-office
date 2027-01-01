@@ -309,6 +309,13 @@ impl<H: SourceHost> EditorSession<H> {
             );
         let (first, last, rows, columns) = self.block_size(whole.then_some(TablePart::Table))?;
         let fit = |fit: TableFit| Edit::FitTable { table: first, fit };
+        // The change of an edit that keeps the selection where it was.
+        let here = |edit: Edit| Ok(TableChange::here(vec![edit]));
+        // A block of one cell has nothing to merge: the source refuses it, and Word's Merge
+        // Cells is off for it.
+        if matches!(edit, TableEdit::MergeCells) && self.selected_block(None)?.cells.len() < 2 {
+            return Err(EditRefusal::Refused(Refusal::InvalidValue));
+        }
         let edit = match edit {
             TableEdit::InsertRowAbove => Edit::InsertRows {
                 cell: first,
@@ -333,11 +340,6 @@ impl<H: SourceHost> EditorSession<H> {
             TableEdit::DeleteRow => Edit::DeleteRows { first, last },
             TableEdit::DeleteColumn => Edit::DeleteColumns { first, last },
             TableEdit::DeleteTable => Edit::DeleteTable { table: first },
-            // A block of one cell has nothing to merge: the source refuses it, and Word's
-            // Merge Cells is off for it.
-            TableEdit::MergeCells if self.selected_block(None)?.cells.len() < 2 => {
-                return Err(EditRefusal::Refused(Refusal::InvalidValue));
-            }
             TableEdit::MergeCells => Edit::MergeCells { first, last },
             TableEdit::SplitCells {
                 columns,
@@ -364,44 +366,29 @@ impl<H: SourceHost> EditorSession<H> {
             TableEdit::TextDirection { direction } => {
                 let cells = self.selected_block(None)?.cells;
                 let properties = vec![CellProperty::TextDirection(direction)];
-                return Ok(TableChange::here(vec![Edit::SetCellProperties {
-                    cells,
-                    properties,
-                }]));
+                return here(Edit::SetCellProperties { cells, properties });
             }
-            TableEdit::DistributeColumns => {
-                return Ok(TableChange::here(vec![Edit::DistributeColumns {
-                    first,
-                    last,
-                }]));
-            }
+            TableEdit::DistributeColumns => return here(Edit::DistributeColumns { first, last }),
             TableEdit::DistributeRows { height_twips } => {
-                return Ok(TableChange::here(vec![Edit::SetCellSize {
+                return here(Edit::SetCellSize {
                     first,
                     last,
                     height: Some(height_twips),
                     width: None,
-                }]));
+                });
             }
-            TableEdit::AutoFitContents => {
-                return Ok(TableChange::here(vec![fit(TableFit::Contents)]));
-            }
-            TableEdit::AutoFitWindow => return Ok(TableChange::here(vec![fit(TableFit::Window)])),
-            TableEdit::FixedColumnWidth => {
-                return Ok(TableChange::here(vec![fit(TableFit::FixedWidths)]));
-            }
+            TableEdit::AutoFitContents => return here(fit(TableFit::Contents)),
+            TableEdit::AutoFitWindow => return here(fit(TableFit::Window)),
+            TableEdit::FixedColumnWidth => return here(fit(TableFit::FixedWidths)),
             TableEdit::ResizeTable { width_twips } => {
-                return Ok(TableChange::here(vec![Edit::ResizeTable {
+                return here(Edit::ResizeTable {
                     table: first,
                     width: width_twips,
-                }]));
+                });
             }
             TableEdit::MoveTable { x_twips, y_twips } => {
-                return Ok(TableChange::here(vec![Edit::MoveTable {
-                    table: first,
-                    x: x_twips,
-                    y: y_twips,
-                }]));
+                let (x, y) = (x_twips, y_twips);
+                return here(Edit::MoveTable { table: first, x, y });
             }
         };
         Ok(TableChange {
