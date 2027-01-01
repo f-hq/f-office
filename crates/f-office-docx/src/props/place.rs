@@ -169,7 +169,7 @@ impl PageHand {
 
     /// The hand of the page `places` pages after a page of this hand.
     pub(crate) const fn after(self, places: usize) -> Self {
-        match (self, places % 2 == 0) {
+        match (self, places.is_multiple_of(2)) {
             (hand, true) => hand,
             (Self::Right, false) => Self::Left,
             (Self::Left, false) => Self::Right,
