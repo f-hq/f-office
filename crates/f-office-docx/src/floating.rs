@@ -16,7 +16,6 @@ use crate::numbering::ListCounters;
 use crate::picture::{BLIP_IMAGE, Picture, embedded_image};
 use crate::props::Align;
 use crate::reader::PartReader;
-use crate::reader::settings::swaps_sides;
 use crate::source_span::SourceSpan;
 use crate::warnings::{ChartReason, Drawing, Reason};
 use f_office_drawingml::Feature;
@@ -1717,6 +1716,12 @@ impl Map {
             isometry: self.isometry.compose(inner_isometry),
         })
     }
+}
+
+/// Whether the nearest whole quarter turn of `rotation`, in 60,000ths of a degree, a half to the
+/// next turn, is an odd one, which swaps a box's width and height.
+pub(crate) const fn swaps_sides(rotation: i64) -> bool {
+    (rotation.rem_euclid(2 * QUARTER_TURN) + QUARTER_TURN / 2) / QUARTER_TURN == 1
 }
 
 /// The `a:xfrm` of a shape, picture or group, each as x and y.

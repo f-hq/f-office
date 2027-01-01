@@ -14,7 +14,7 @@ use f_office_warnings::Name;
 use crate::body::{Block, Content, Paragraph, ParagraphId, Section};
 use crate::floating::{
     DrawingMarkup, Floating, InsetEdge, PageArea, Position, Relative, Room, TextAnchor, TextPath,
-    TextTurn, Wrap, WrapSides,
+    TextTurn, Wrap, WrapSides, swaps_sides,
 };
 use crate::grid::Rounding;
 use crate::item_sources::{ItemSource, LanguageId, ShownParagraph};
@@ -23,7 +23,6 @@ use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
 use crate::picture::Picture;
 use crate::props::Align;
 use crate::quirks::Quirks;
-use crate::reader::settings::swaps_sides;
 
 use super::decisions::SolidPaint;
 use super::line::AnchoredDrawings;

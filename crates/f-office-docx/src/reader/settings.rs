@@ -10,7 +10,6 @@ use std::rc::Rc;
 use f_office_drawingml::shape::quarter_turns;
 use f_office_paint::InkConversion;
 use f_office_units::Length;
-use f_office_units::scale::QUARTER_TURN;
 use f_office_xml::{Document, NodeId};
 
 use crate::authors::{AuthorOrder, AuthorPalette};
@@ -21,6 +20,7 @@ use crate::chart::{
     PointLabelDefaults, ValueCrossing, without_languages,
 };
 use crate::configuration::{NumberSeparators, Region};
+use crate::floating::swaps_sides;
 use crate::numbering::{Form, Format};
 use crate::params::{
     A4_PAGE_SIZE, BUILT_IN_LIST_INDENT, CHART_EARLY_WORD_VIEW, CHART_STYLED_TITLE_SIZE,
@@ -1860,12 +1860,6 @@ pub(crate) const fn turned_box(
     } else {
         (width, height)
     }
-}
-
-/// Whether the nearest whole quarter turn of `rotation`, in 60,000ths of a degree, a half to the
-/// next turn, is an odd one, which swaps a box's width and height.
-pub(crate) const fn swaps_sides(rotation: i64) -> bool {
-    (rotation.rem_euclid(2 * QUARTER_TURN) + QUARTER_TURN / 2) / QUARTER_TURN == 1
 }
 
 #[cfg(test)]
