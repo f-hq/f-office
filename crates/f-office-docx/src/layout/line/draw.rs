@@ -6024,6 +6024,9 @@ struct EdgeGlyphs {
     guide: Option<GuideSteps>,
     /// Where the device puts the items of the overstrike that the steps stand in.
     items: ItemSteps,
+    /// What the device counts beside the advances of the line's glyphs so far, such as a font
+    /// unit of each glyph of a bold that the target makes itself.
+    counted: Length,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
     /// Where a run whose last glyph no glyph of another run follows ends its fills and lines.
@@ -6323,28 +6326,34 @@ struct GuideSteps {
 
 /// Where the device puts the items of an overstrike (`EQ \o`) of more than one item, which the
 /// layout puts on the box's dot plus a lead from both widths of each item in their own nearest
-/// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box in whole dots from its
-/// start: each width as the dot nearest to the box's exact start plus the width, less the dot
-/// nearest to that start, whichever dot the steps put the box on. The first item goes to the box's
-/// dot plus its lead from those widths. After each item, the device goes on as across one text of
-/// the items so far, to the nearest whole dots of their widths' sum, then back by the item's lead
-/// and its width from the box's start, and on by the next item's lead. Where an item's two widths
-/// differ, or the parts of a dot that the device leaves out of the items before add up to more than
-/// half a dot, the items after it land away from their places in the box. After an item spread over
-/// the box, the device goes on to the box's end as it counts it, so that the item moves the items
-/// after it only by the parts of a dot that it adds to the text across the items.
+/// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box from its exact start
+/// as it counts it, the layout's start plus what it counts beside the advances of the line's
+/// glyphs before the box, such as a font unit of each glyph of a bold that the target makes
+/// itself, and each item's width with what it counts beside its glyphs' advances. It counts each
+/// width in whole dots as the dot nearest to that start plus the width, less the dot nearest to
+/// the start, whichever dot the steps put the box on. The first item goes to the box's dot plus
+/// its lead from those widths. A later item goes to the box's dot plus the whole dots nearest to
+/// the widths of the items before it, less the whole dots of each of those items, plus its own
+/// lead, a half dot away from the box's dot: so the parts of a dot that the device leaves out of
+/// the items before move it only when they add up to more than half a dot. An item spread over
+/// the box counts the whole dots nearest to its width alone.
 #[derive(Clone, Copy, Debug, Default)]
 struct ItemSteps {
     /// The first item, from its marker after the box's first glyph, until that glyph is placed.
     first: Option<crate::lines::OverstrikeItem>,
     /// The next item, from its marker where the item before it ends, until its first glyph.
     next: Option<crate::lines::OverstrikeItem>,
-    /// Where the device goes back to after the item placed last, before the next item's lead.
-    after: Option<Length>,
+    /// Whether the device has placed an item of the box.
+    placed: bool,
     /// How far right of the layout's steps the device puts the glyphs of the item placed last.
     moved: Length,
-    /// The sum of the widths of the items placed so far, which the device goes on across.
+    /// The sum of the widths of the items placed so far.
     went: Length,
+    /// The sum of the whole dots of the items placed so far.
+    backs: Length,
+    /// What the device counts beside the advances of the line's glyphs before the box, which
+    /// the box's exact start counts.
+    counted: Length,
 }
 
 /// What a shift inside a piece that the steps of its line go across ([`GuideSteps`]) does to the
@@ -6818,7 +6827,7 @@ impl EdgeGlyphs {
         *first = self.edge.last_placed();
         *before = before.or_started(self.edge);
         if let Some(item) = self.items.first.take() {
-            self.move_item(device, item, None);
+            self.move_item(device, item);
         }
     }
 
@@ -6839,6 +6848,9 @@ impl EdgeGlyphs {
             PhoneticGuide::Base => self.start_guide(device, x, ShiftsInside::Restart),
             PhoneticGuide::Guide => self.start_guide_text(device),
             PhoneticGuide::Letter => {}
+        }
+        if let Piece::Glyph(glyph) = piece {
+            self.counted += glyph.counted;
         }
         if let (Some(guide), Piece::Glyph(glyph)) = (&mut self.guide, piece)
             && glyph.fit_text.is_some()
@@ -6870,6 +6882,7 @@ impl EdgeGlyphs {
     /// `next`: in a box of more than one item, the marker of its first item.
     fn start_overstrike(&mut self, device: &Device, x: Length, next: Option<&Piece>) {
         self.start_guide(device, x, ShiftsInside::GoOn);
+        self.items.counted = self.counted;
         if let Some(Piece::ScriptPart(crate::lines::ScriptPart::FirstItem(item))) = next {
             self.items.first = Some(*item);
         }
@@ -6886,8 +6899,10 @@ impl EdgeGlyphs {
         {
             self.edge.tab();
             self.edge.with_stop_nudge(at - exact);
-            if let (Some(item), Some(after)) = (self.items.next.take(), self.items.after) {
-                self.move_item(device, item, Some(after));
+            if let Some(item) = self.items.next.take()
+                && self.items.placed
+            {
+                self.move_item(device, item);
             }
         }
     }
@@ -6907,15 +6922,8 @@ impl EdgeGlyphs {
 
     /// Moves the glyphs of the item `item` of the overstrike that the steps stand in from the
     /// layout's place, the box's dot plus the item's lead in the layout, to where the device puts
-    /// them: the box's dot, or for a later item `after`, where the device goes back to after the
-    /// item before, plus the item's lead from the box's start. Keeps where the device goes back to
-    /// after this item.
-    fn move_item(
-        &mut self,
-        device: &Device,
-        item: crate::lines::OverstrikeItem,
-        after: Option<Length>,
-    ) {
+    /// them ([`ItemSteps`]), and keeps what the items so far add up to.
+    fn move_item(&mut self, device: &Device, item: crate::lines::OverstrikeItem) {
         let Some(GuideSteps {
             first: Some((start, at)),
             ..
@@ -6923,21 +6931,33 @@ impl EdgeGlyphs {
         else {
             return;
         };
-        let counted = |width| device.snap(start + width) - device.snap(start);
-        let (own, widest) = (counted(item.width), counted(item.widest));
+        let ItemSteps {
+            placed,
+            went,
+            backs,
+            counted,
+            ..
+        } = self.items;
+        let start = start + counted;
+        let whole = |width| device.snap(start + width) - device.snap(start);
+        let (own, widest) = (whole(item.width), whole(item.widest));
         let room = device.count(widest - own, crate::grid::Rounding::HalfUp);
         let lead = device.dots(item.lead_dots(room));
-        let place = after.unwrap_or(at) + lead;
-        self.items.moved = place - at - item.lead;
-        let went = self.items.went;
-        self.items.went = went + item.width;
-        let on = device.snap(went + item.width) - device.snap(went);
+        let place = if placed {
+            let dots = device.count(went - backs + lead, crate::grid::Rounding::HalfAway);
+            at + device.dots(dots)
+        } else {
+            at + lead
+        };
         let back = if item.spread {
             device.snap(item.width)
         } else {
             own
         };
-        self.items.after = Some(place + on - lead - back);
+        self.items.moved = place - at - item.lead;
+        self.items.placed = true;
+        self.items.went = went + item.width;
+        self.items.backs = backs + back;
     }
 
     /// Where `glyph` stands in a phonetic guide or a `w:fitText` span outside one, whose first

@@ -3481,6 +3481,73 @@ fn a_right_aligned_fitted_text_counts_the_font_unit_of_a_bold_made_from_the_regu
     assert_eq!(wider, 2513 - 167);
 }
 
+/// The dots on Word for Windows of the glyphs of one line of `runs`, from its first glyph, in
+/// the fake faces of 256 units per em whose bold is made from the regular face, at 10.5 pt.
+fn synthetic_bold_dots(runs: &str) -> Vec<i64> {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let (device, quirks) = (profile.device(), profile.quirks());
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    let list = crate::layout::testing::pass_on(
+        &format!("<w:p>{runs}</w:p>"),
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&SyntheticBold256 as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    let dot = device.dots(1).units();
+    lines[0]
+        .iter()
+        .map(|x| (x - lines[0][0] + dot / 2).div_euclid(dot))
+        .collect()
+}
+
+/// `count` ideographs and the box `\o\al(甲,乙)` after them, bold where `bold` holds.
+fn boxed_after_ideographs(count: usize, bold: bool) -> String {
+    let look = if bold { "<w:rPr><w:b/></w:rPr>" } else { "" };
+    let before = "一".repeat(count);
+    format!(
+        r#"<w:r>{look}<w:t>{before}</w:t></w:r><w:r>{look}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{look}<w:instrText xml:space="preserve"> eq \o\al(甲,乙)</w:instrText></w:r><w:r>{look}<w:fldChar w:fldCharType="end"/></w:r>"#
+    )
+}
+
+#[test]
+fn a_later_overstrike_item_goes_to_the_nearest_dot_a_half_dot_away_from_the_box_dot() {
+    // Each fake ideograph is an em wide, 87.5 dots of 600 to an inch at 10.5 pt. After ten the
+    // box starts at 875 dots, and its first item counts 88 whole dots from there, to the dot
+    // nearest to 962.5. The second item lands where the first item's 87.5 dots less its 88 whole
+    // dots put it, half a dot left of the box's dot, and goes one dot left. After eleven the box
+    // starts at 962.5, the first item counts 87 dots, to 1,050 from 963, and the second item
+    // goes half a dot right, to one dot right of the box's dot.
+    for (count, moved) in [(10, -1), (11, 1)] {
+        let dots = synthetic_bold_dots(&boxed_after_ideographs(count, false));
+        assert_eq!(dots[count + 1] - dots[count], moved, "{count}");
+    }
+}
+
+#[test]
+fn an_overstrike_counts_the_font_unit_of_a_bold_made_from_the_regular_face() {
+    // In bold each fake ideograph counts one font unit of 87.5/256 dots beside its 87.5 dots,
+    // in the box's exact start and in each item's width. After ten the box starts at 878.42
+    // dots, and its first item of 87.84 dots counts 88 whole dots, to the dot nearest to 966.26
+    // from 878: the second item lands 0.16 dots left of the box's dot and stays on it. After
+    // eleven the box starts at 966.26 and counts 88 dots too, to 1,054 from 966, where the
+    // regular box of the same start goes one dot right.
+    for count in [10, 11] {
+        let dots = synthetic_bold_dots(&boxed_after_ideographs(count, true));
+        assert_eq!(dots[count + 1], dots[count], "{count}");
+    }
+}
+
 #[test]
 fn a_widened_bold_moves_the_glyphs_after_it_and_a_stroked_bold_draws_its_line() {
     use f_office_fonts::{FamilyName, FontId};

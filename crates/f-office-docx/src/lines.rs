@@ -50,10 +50,12 @@ pub enum ScriptPart {
 /// the item on the dots of the box ([`ScriptPart::FirstItem`], [`ScriptPart::NextItem`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverstrikeItem {
-    /// The item's width, with the room between its letters, which is the box's width for an item
-    /// of more letters that [`Self::spread`] spreads over the box.
+    /// The item's width as the device counts it, its glyphs' advances with what the device
+    /// counts beside each, such as a font unit of a bold that the target makes itself, and the
+    /// room between its letters; the box's width for an item of more letters that
+    /// [`Self::spread`] spreads over the box.
     pub width: Length,
-    /// The width of the widest item, which is the box's width.
+    /// The width of the widest item as the device counts it, which is the box's width.
     pub widest: Length,
     /// The room before the item in whole dots, as the layout counted it from both widths in
     /// their own nearest whole dots.

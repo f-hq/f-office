@@ -9203,11 +9203,12 @@ fn an_eq_overstrike_box_starts_at_the_dot_nearest_its_exact_place() {
 fn the_later_items_of_an_eq_overstrike_go_on_from_the_dots_of_the_items_before() {
     // The fake face's letters are 41 2/3 dots wide at 10 pt. After `S` and one `a` the box starts
     // at 83 1/3 dots, on dot 83, and after `S` and three at 166 2/3, on dot 167. Each item's width
-    // and the box's width of 125 dots count from the box's exact start, `C` as 42 and 41 dots and
-    // `EE` as 84 and 83, which leaves `C` 83 and 84 dots of room and `EE` 41 and 42. After each
-    // item the device goes on by the item's own nearest dots, 42 for `C`, and back by its lead
-    // and counted width, so that `DDD` lands 0 and 1 dots right of the box's start and `EE` after
-    // its lead from there. The text after the box goes on 125 dots after its start.
+    // and the box's width of 125 dots count in whole dots from the box's exact start, `C` as 42
+    // and 41 dots and `EE` as 84 and 83, which leaves `C` 83 and 84 dots of room and `EE` 41 and
+    // 42. A later item lands where the widths of the items before it less their whole dots put
+    // it, plus its lead, on the nearest dot: `DDD` 1/3 dot left and 2/3 right of the box's dot,
+    // so 0 and 1 dots right of it, and `EE` as much less the 0 dots that `DDD` leaves out, plus
+    // its lead. The text after the box goes on 125 dots after its start.
     for (count, dots) in [(1, [124, 83, 103, 208]), (3, [209, 168, 189, 292])] {
         let runs = looked_run(20, "", &format!("S{}", "a".repeat(count)))
             + &eq_overstrike_field(" eq \\o\\ac(C,DDD,EE)")
@@ -9217,11 +9218,11 @@ fn the_later_items_of_an_eq_overstrike_go_on_from_the_dots_of_the_items_before()
 }
 
 #[test]
-fn the_device_goes_on_across_the_items_of_an_eq_overstrike_as_across_one_text() {
+fn the_parts_of_a_dot_that_the_items_of_an_eq_overstrike_leave_out_add_up() {
     // After `S` and two `a` the box starts on dot 125, and each fake letter is 41 2/3 dots wide.
-    // The device goes on across `C` to dot 42 and across `C` and `E` to dot 83, the nearest to
-    // their summed 83 1/3, one dot short of the 84 of their own nearest dots, so that `DDD`, after
-    // two shifts back of a lead and 42 dots each, lands one dot left of the box's start.
+    // `C` and `E` count 42 whole dots each from the box's start, and the parts of a dot that they
+    // leave out add up across the items: `E` lands 1/3 dot left of its lead and stays on it, and
+    // `DDD` lands 2/3 dot left of the box's dot, 83 1/3 dots less 84, and goes one dot left.
     let runs = looked_run(20, "", "Saa")
         + &eq_overstrike_field(" eq \\o\\ac(C,E,DDD)")
         + &looked_run(20, "", "X");
@@ -9229,16 +9230,16 @@ fn the_device_goes_on_across_the_items_of_an_eq_overstrike_as_across_one_text() 
 }
 
 #[test]
-fn a_narrower_item_of_an_eq_overstrike_under_ad_adds_its_own_width_to_the_text_across_the_items() {
+fn a_narrower_item_of_an_eq_overstrike_under_ad_counts_its_own_whole_dots() {
     // After `S` and three `a` the box starts at 166 2/3 dots, on dot 167. `C` counts 41 dots from
-    // there and has 42 of its own. Under `\ad` it spreads over the box with its room after it,
-    // adds its own 42 dots to the text across the items and goes back by them, so that `DD` stands
-    // on the box's dot and not one dot left of it.
+    // there and has 42 of its own. Under `\ad` it spreads over the box with its room after it and
+    // counts its own 42 whole dots, so that `DD` lands 1/3 dot left of the box's dot and stays on
+    // it, where the 41 dots from the box's start would put it one dot right.
     let runs = looked_run(20, "", "Saaa") + &eq_overstrike_field(" eq \\o\\ad(C,DD)");
     assert_eq!(dots_on_word_win(&runs, 'S', "CD"), [167, 167]);
-    // After `S` and two `a` the box starts on dot 125. The lone letters `C` and `E` add their own
-    // widths to the text across the items, 42 and then 41 dots as the nearest to 83 1/3, but each
-    // goes back by its own 42, so that `DDD` lands one dot left of the box's start.
+    // After `S` and two `a` the box starts on dot 125. The lone letters `C` and `E` count their own
+    // 42 whole dots each, so that `DDD` lands 2/3 dot left of the box's dot, 83 1/3 dots less 84,
+    // and goes one dot left.
     let runs = looked_run(20, "", "Saa") + &eq_overstrike_field(" eq \\o\\ad(C,E,DDD)");
     assert_eq!(dots_on_word_win(&runs, 'S', "CED"), [125, 125, 124]);
 }

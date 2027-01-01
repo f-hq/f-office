@@ -149,6 +149,11 @@ fn build_placed(
         .map(|slice| slice.iter().map(advance).sum::<Length>())
         .collect();
     let total_width = widths.iter().copied().max().unwrap_or(Length::ZERO);
+    let counted_widest = slices
+        .iter()
+        .map(|slice| slice.iter().map(counted_advance).sum::<Length>())
+        .max()
+        .unwrap_or(Length::ZERO);
     let mut placed =
         Vec::with_capacity(slices.iter().map(|s| s.len() * 2).sum::<usize>() + slices.len() + 2);
     let mut item_starts = Vec::with_capacity(slices.len());
@@ -166,7 +171,12 @@ fn build_placed(
             guide_align(align, letters),
         );
         let item = rubies::spaced(slice, gap);
-        let told = told_item(&item, (align, letters), (item_width, total_width), lead);
+        let told = told_item(
+            &item,
+            (align, letters),
+            (item_width, total_width, counted_widest),
+            lead,
+        );
         if placed.is_empty() {
             rubies::lay(&item, (lead, Length::ZERO), (&mut placed, &mut pen));
             if marked {
@@ -192,27 +202,38 @@ fn build_placed(
 }
 
 /// What the device learns of the item `item` of `letters` letters of an overstrike box `widest`
-/// wide under `align`, whose letters alone are `width` wide and which stands after `lead`. A
-/// narrower item under `\ad` spreads over the whole box: an item of more letters with the room
-/// between them, which then counts as wide as the box, and a lone letter with the room after it,
-/// which counts as wide as the letter.
+/// wide under `align`, whose letters alone are `width` wide and which stands after `lead`. The
+/// device counts each width with what it counts beside the advances of its glyphs, such as a font
+/// unit of each glyph of a bold that the target makes itself, so that the box's widest item is
+/// `counted_widest` wide to it. A narrower item under `\ad` spreads over the whole box: an item of
+/// more letters with the room between them, which then counts as wide as the box, and a lone
+/// letter with the room after it, which counts as wide as the letter.
 fn told_item(
     item: &[Piece],
     (align, letters): (OverstrikeAlign, i64),
-    (width, widest): (Length, Length),
+    (width, widest, counted_widest): (Length, Length, Length),
     lead: Length,
 ) -> OverstrikeItem {
     let spread = matches!(align, OverstrikeAlign::Distribute) && width < widest;
     OverstrikeItem {
         width: if spread && letters > 1 {
-            widest
+            counted_widest
         } else {
-            item.iter().map(advance).sum()
+            item.iter().map(counted_advance).sum()
         },
-        widest,
+        widest: counted_widest,
         lead,
         align,
         spread,
+    }
+}
+
+/// The advance of `piece` with what the device counts beside the advance of a glyph, such as a
+/// font unit of a bold that the target makes itself.
+fn counted_advance(piece: &Piece) -> Length {
+    match piece {
+        Piece::Glyph(glyph) => advance(piece) + glyph.counted,
+        _ => advance(piece),
     }
 }
 
