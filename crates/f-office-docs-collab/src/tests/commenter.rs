@@ -1845,7 +1845,10 @@ impl Session {
             .is_none_or(|edit| joins_equals(client.source(), edit));
         let others = holds_formatting_of_others(client.source(), "Bo");
         let structural = edit.as_ref().is_some_and(changes_a_table);
+        let before = structural.then(|| dump(client.source()));
         let refused = run(client, edit.as_ref(), kind == 0, tracked);
+        let after = structural.then(|| dump(client.source()));
+        let update = self.shared.room.take(from).pop();
         // Every suggestion that the edit engine takes is one that the room takes, but for a
         // change of a table's structure, which the room refuses a commenter.
         let makes_story = edit.as_ref().is_some_and(is_no_suggestion);
@@ -1854,11 +1857,14 @@ impl Session {
             !suggests || !joins || others || structural || refused != Some(EditRefusal::NotAllowed),
             "refused {edit:?}"
         );
+        // The commenter's editor takes such a change only when it changes nothing, such as the
+        // deletion of a row that is deleted already, and sends nothing then.
+        let idle = before == after && update.is_none();
         assert!(
-            !suggests || !structural || refused.is_some(),
+            !suggests || !structural || refused.is_some() || idle,
             "took {edit:?}"
         );
-        if let Some(update) = self.shared.room.take(from).pop() {
+        if let Some(update) = update {
             self.send(from, update, seeded.chance(70), edit.as_ref());
         }
     }
@@ -1928,6 +1934,60 @@ proptest! {
         session.deliver();
         session.shared.room.check();
     }
+}
+
+/// The editor suggests that all rows go, and the commenter then deletes one of them, which is
+/// deleted already: the steps that the random test above once found.
+#[test]
+fn a_session_whose_commenter_deletes_a_deleted_row_agrees() {
+    let mut session = Session::new(false);
+    for seed in [17_795_866_350_157_397_754, 13_193_235_070_481_939_518] {
+        session.step(&mut Seeded(seed));
+    }
+    session.deliver();
+    session.shared.room.check();
+}
+
+/// A commenter's deletion of a row whose deletion the editor suggested changes nothing and sends
+/// nothing. With a row that is not deleted yet, or untracked, it is refused.
+#[test]
+fn a_commenter_deletes_no_row_beside_or_within_a_suggested_deletion() {
+    let mut shared = Shared::of(&document(&["one"], Some((2, 2))));
+    let rows = |client: &Client| {
+        let source = client.source();
+        let rows = source.table_elements(tables(source)[0]).unwrap().rows;
+        (rows[0].cells[0].cell, rows[1].cells[0].cell)
+    };
+    let (first, _) = rows(&shared.room.clients[0]);
+    let gone = Edit::DeleteRows { first, last: first };
+    suggest(shared.room.client(0), gone);
+    assert_eq!(
+        shared.send(0),
+        Some(false),
+        "Ada's deletion is no commenter's"
+    );
+
+    let before = dump(shared.room.clients[1].source());
+    let (first, _) = rows(&shared.room.clients[1]);
+    let again = Edit::DeleteRows { first, last: first };
+    attempt(shared.room.client(1), &again).unwrap();
+    assert_eq!(dump(shared.room.clients[1].source()), before);
+    assert_eq!(shared.send(1), None);
+
+    shared.refused(|client| {
+        let (first, last) = rows(client);
+        Edit::DeleteRows { first, last }
+    });
+    // Untracked, the row would leave the document: the editor and the room refuse that.
+    let done = SourceHost::apply(shared.room.client(1), &[again], None, HistoryMode::New);
+    assert_eq!(done.unwrap_err(), refusal());
+    let mut other = join(&shared.server.export_snapshot().unwrap(), 9);
+    sign_in(&mut other, "Bo", Some(BO));
+    let (first, _) = rows(&other);
+    edit(&mut other, Edit::DeleteRows { first, last: first });
+    let update = other.take_update().unwrap().unwrap();
+    assert_eq!(shared.verdict(&update), Some(false));
+    shared.room.check();
 }
 
 /// The commenter clears the color that the editor suggested, on text that they themselves then
