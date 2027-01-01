@@ -2592,16 +2592,14 @@ impl Layout<'_> {
         holds_glyph_besides_white_space(line) || !Self::holds_body_object(line)
     }
 
-    /// Whether `line` holds only body inline objects (at least one) and optional picture bullets /
-    /// ASCII spaces / tabs (no text glyphs — including non-breaking spaces `\u{00A0}`, which Word
-    /// treats as text — and no struts, rules, check boxes, notes, or equation pieces).
+    /// Whether `line` holds only body inline objects (at least one) and optional picture bullets,
+    /// collapsible spaces, or tabs (no text glyphs, non-breaking spaces `\u{00A0}`, symbol glyphs,
+    /// struts, rules, check boxes, notes, or equation pieces).
     fn holds_only_objects_and_space(line: &Line) -> bool {
         Self::holds_body_object(line)
+            && !holds_glyph_besides_white_space(line)
             && !line.placed.iter().any(|p| {
                 matches!(
-                    p.piece,
-                    Piece::Glyph(g) if g.ch != ' '
-                ) || matches!(
                     p.piece,
                     Piece::Strut(_)
                         | Piece::MathStrut(_)

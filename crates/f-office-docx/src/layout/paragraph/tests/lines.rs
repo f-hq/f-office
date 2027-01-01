@@ -658,6 +658,50 @@ fn places_object_enlarged_text_lines_on_document_grid_from_single_extent() {
 }
 
 #[test]
+fn treats_ideographic_space_beside_inline_object_on_grid_as_object_alone() {
+    // On a document line grid, U+3000 ideographic spaces beside an inline object must take the
+    // same object-alone placement as ASCII spaces (even with w:after > 0), whereas U+00A0 NBSP
+    // counts as text and shifts the object up by font descent.
+    fn first_box_y(items: &[Item]) -> Option<Length> {
+        items.iter().find_map(|item| match item {
+            Item::Rect(rect) => Some(rect.y),
+            Item::Path(path) => path.commands.iter().find_map(|cmd| match cmd {
+                f_office_paint::PathCommand::MoveTo(p) => Some(p.y),
+                _ => None,
+            }),
+            Item::Group(group) => first_box_y(&group.items),
+            _ => None,
+        })
+    }
+
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let obj_y = |prefix: &str, after: u32| {
+        let obj = inline_box_run(r#"<w:sz w:val="24"/>"#, 254_000, 100 * 12_700).replace(
+            r#"<a:prstGeom prst="rect"/>"#,
+            r#"<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="CC3344"/></a:solidFill>"#,
+        );
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:after="{after}" w:line="240" w:lineRule="auto"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{prefix}</w:t></w:r>"#,
+                r#"{obj}</w:p>"#,
+                r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>"#,
+            ),
+            after = after,
+            prefix = prefix,
+            obj = obj,
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        first_box_y(list.pages()[0].items()).expect("inline drawing box")
+    };
+
+    let ascii_y = obj_y("  ", 100);
+    assert_eq!(obj_y("\u{3000}\u{3000}", 0), ascii_y);
+    assert_eq!(obj_y("\u{3000}\u{3000}", 100), ascii_y);
+    assert!(obj_y("\u{00A0}", 100) < ascii_y);
+}
+
+#[test]
 fn centers_at_least_grid_text_between_its_exact_top_and_bottom_dots() {
     // At 300 dpi on pitch = 312 twips (65 dots), a line of at least `min` without space after,
     // whose minimum is taller than its one grid step. The text's exact top lies at
