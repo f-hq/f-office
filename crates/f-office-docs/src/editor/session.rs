@@ -702,6 +702,8 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::OpenIndentation => view.active_dialog = Some(UiDialog::Indentation),
             EditorCommand::OpenSpacing => view.active_dialog = Some(UiDialog::CustomSpacing),
+            EditorCommand::OpenFont => view.active_dialog = Some(UiDialog::Font),
+            EditorCommand::OpenParagraph => view.active_dialog = Some(UiDialog::Paragraph),
             EditorCommand::OpenWordCount => view.active_dialog = Some(UiDialog::WordCount),
             EditorCommand::OpenMenuSearch => view.active_dialog = Some(UiDialog::MenuSearch),
             EditorCommand::OpenShortcuts => {

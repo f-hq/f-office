@@ -117,6 +117,7 @@ fn table_menu(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Stri
                     !matches!(
                         item,
                         PageMenuItem::Cut
+                            | PageMenuItem::Font
                             | PageMenuItem::InsertLink
                             | PageMenuItem::NewComment
                             | PageMenuItem::ClearFormatting

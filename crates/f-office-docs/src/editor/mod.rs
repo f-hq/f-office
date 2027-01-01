@@ -22,9 +22,10 @@ mod words;
 
 pub use commands::{
     BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, EditingAccess, EditingMode,
-    EditorCommand, EditorCommandKind, EditorViewState, ImeComposition, LineSpacingPreset,
-    MarkupDisplay, MeasurementUnit, NumberingChoice, ObjectAction, ObjectChange, PaginationFlag,
-    PaintFormat, ReviewPanelMode, TableEdit, ThemeMode, UiDialog, ZoomLevel,
+    EditorCommand, EditorCommandKind, EditorViewState, FontChanges, ImeComposition,
+    LineSpacingPreset, MarkupDisplay, MeasurementUnit, NumberingChoice, ObjectAction, ObjectChange,
+    PaginationFlag, PaintFormat, ParagraphChanges, ReviewPanelMode, TableEdit, ThemeMode, UiDialog,
+    ZoomLevel,
 };
 pub use document::{DocumentEditor, SaveError};
 pub use f_office::Underline;

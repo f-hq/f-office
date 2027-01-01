@@ -1,13 +1,16 @@
-//! The scenes of the controls and the drags on the pages: the mini toolbar, the page menus, the
-//! paste options, the drag of selected text, and the selected picture with its handles, its
-//! layout options, its crop mode, its menu, and its line after a tracked deletion.
+//! The scenes of the controls and the drags on the pages: the mini toolbar, the page menus with
+//! their search field, the paste options, Word's Font and Paragraph dialogs, the drag of selected
+//! text, and the selected picture with its handles, its layout options, its crop mode, its menu,
+//! and its line after a tracked deletion.
 
 use std::io::Cursor;
 
-use f_office_editor::contract::{EditingMode, EditorCommand, ObjectAction, ObjectWrap, UiDialog};
+use f_office_editor::contract::{
+    EditingMode, EditorCommand, ObjectAction, ObjectWrap, TriState, UiDialog,
+};
 use gpui::{
-    AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Point, point, px,
+    AppContext as _, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, Point, point, px,
 };
 
 use super::{AppState, OpenApp, ThemeMode, offset, run, select, settle, state, suggest};
@@ -271,6 +274,168 @@ pub(super) fn press(
 ) {
     down(cx, app, at, (button, Modifiers::none()));
     up(cx, app, at, (button, Modifiers::none()));
+}
+
+/// Presses `name`, a key of GPUI's notation.
+pub(super) fn key(cx: &mut HeadlessAppContext, app: &OpenApp, name: &'static str) {
+    let keystroke = Keystroke::parse(name).expect("a key");
+    cx.update_window(app.handle, |_, window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+    })
+    .expect("the window takes the key");
+    settle(cx, app.handle);
+}
+
+/// A right click at the caret in "goals", with nothing selected: the page menu opens, with the
+/// keyboard in its search field.
+fn open_menu_at_goals(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let at = text_point(cx, app, offset(1, "goals") + 2);
+    press(cx, app, at, MouseButton::Right);
+    let open = cx.read_entity(&app.view, |view, _| view.page_menu_open());
+    assert!(open, "the page menu is open");
+}
+
+/// The words in the search field of the open page menu.
+fn menu_search_words(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    cx.read_entity(&app.view, |view, cx| view.page_menu_search_words(cx))
+        .expect("the page menu has its search field")
+        .to_string()
+}
+
+/// A scene of the pages at 1280 pixels in the dark theme.
+const fn dark_scene(
+    name: &'static str,
+    shows: &'static str,
+    act: fn(&mut HeadlessAppContext, &OpenApp) -> String,
+) -> AppState {
+    AppState {
+        theme: ThemeMode::Dark,
+        ..scene(name, shows, act)
+    }
+}
+
+/// Opens Word's Font dialog for "goals of the next".
+fn open_font_at_goals(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    select(cx, app, offset(1, "goals"), offset(1, "of the next"));
+    run(cx, app, EditorCommand::OpenFont);
+    let dialog = state(cx, app).view.active_dialog;
+    assert_eq!(dialog, Some(UiDialog::Font));
+    "the dialog starts from the selection's formats".to_owned()
+}
+
+/// Opens Word's Paragraph dialog for the paragraph of "goals".
+fn open_paragraph_at_goals(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    let at = offset(1, "goals");
+    select(cx, app, at, at);
+    run(cx, app, EditorCommand::OpenParagraph);
+    let dialog = state(cx, app).view.active_dialog;
+    assert_eq!(dialog, Some(UiDialog::Paragraph));
+    "the dialog starts from the paragraph's formats".to_owned()
+}
+
+/// The scenes of the page menu's search field and of Word's Font and Paragraph dialogs, with the
+/// states after them.
+pub(super) fn menu_and_dialog_states() -> Vec<AppState> {
+    vec![
+        dark_scene(
+            "menu-dark",
+            "The page menu in the dark theme, with its search field and the row of paste icons",
+            |cx, app| {
+                open_menu_at_goals(cx, app);
+                assert_eq!(menu_search_words(cx, app), "");
+                "the search field is empty".to_owned()
+            },
+        ),
+        scene(
+            "menu-search",
+            "The page menu searched for \"para\": only Paragraph… is left",
+            |cx, app| {
+                open_menu_at_goals(cx, app);
+                super::type_text(cx, app.handle, "para");
+                assert_eq!(menu_search_words(cx, app), "para");
+                "the search field has the keyboard".to_owned()
+            },
+        ),
+        dark_scene(
+            "menu-search-dark",
+            "The searched page menu in the dark theme",
+            |cx, app| {
+                open_menu_at_goals(cx, app);
+                super::type_text(cx, app.handle, "para");
+                "the menu takes the theme's colors".to_owned()
+            },
+        ),
+        scene(
+            "menu-search-empty",
+            "The page menu searched for words that no item has: its line that nothing matches",
+            |cx, app| {
+                open_menu_at_goals(cx, app);
+                super::type_text(cx, app.handle, "zzz");
+                let open = cx.read_entity(&app.view, |view, _| view.page_menu_open());
+                assert!(open, "the menu stays open");
+                "no item matches".to_owned()
+            },
+        ),
+        scene(
+            "menu-search-enter",
+            "Enter in the searched page menu: the Paragraph dialog that its item opens",
+            |cx, app| {
+                open_menu_at_goals(cx, app);
+                super::type_text(cx, app.handle, "para");
+                key(cx, app, "enter");
+                let open = cx.read_entity(&app.view, |view, _| view.page_menu_open());
+                assert!(!open, "the menu is closed");
+                let dialog = state(cx, app).view.active_dialog;
+                assert_eq!(dialog, Some(UiDialog::Paragraph));
+                "the item runs".to_owned()
+            },
+        ),
+        scene(
+            "font-dialog",
+            "Word's Font dialog for selected words",
+            open_font_at_goals,
+        ),
+        dark_scene(
+            "font-dialog-dark",
+            "The Font dialog in the dark theme",
+            open_font_at_goals,
+        ),
+        scene(
+            "font-dialog-closed",
+            "After Escape in the Font dialog: the selection again, with no change",
+            |cx, app| {
+                open_font_at_goals(cx, app);
+                key(cx, app, "escape");
+                let after = state(cx, app);
+                assert_eq!(after.view.active_dialog, None);
+                assert_eq!(after.format.small_caps, TriState::Off, "nothing changed");
+                "the selection stays".to_owned()
+            },
+        ),
+        scene(
+            "paragraph-dialog",
+            "Word's Paragraph dialog for the paragraph at the caret",
+            open_paragraph_at_goals,
+        ),
+        dark_scene(
+            "paragraph-dialog-dark",
+            "The Paragraph dialog in the dark theme",
+            open_paragraph_at_goals,
+        ),
+        scene(
+            "paragraph-dialog-applied",
+            "After a left indent of 1\" and Enter in the Paragraph dialog: the paragraph moves right",
+            |cx, app| {
+                open_paragraph_at_goals(cx, app);
+                super::type_text(cx, app.handle, "1");
+                key(cx, app, "enter");
+                let after = state(cx, app);
+                assert_eq!(after.view.active_dialog, None);
+                assert_eq!(after.format.indent_start_twips, Some(1440));
+                "the indent is 1 inch".to_owned()
+            },
+        ),
+    ]
 }
 
 /// A press at `from` and the way to `to`, without the release.

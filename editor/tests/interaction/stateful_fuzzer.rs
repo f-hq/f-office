@@ -4,9 +4,10 @@
 //! Drives realistic mixed user workflows (typing, editing/navigation keys, Shift-selections,
 //! single/double/triple clicks and drag selections, moves of the pointer over text and tables,
 //! clicks on pictures and their wrap, toolbar clicks, menu commands, right-click `PageMenuItem`
-//! actions, `Shift+F10`, dialogs/popovers + `Escape`, zoom, table-cell `Tab`, markup display,
-//! editing mode, Accept All and Reject All, undo/redo, the lists of Undo and Redo, typing in
-//! Overtype, copy/cut/paste) from 6 varied initial
+//! actions, the page menu's search, `Shift+F10`, dialogs/popovers + `Escape`, Word's Font and
+//! Paragraph dialogs with OK or `Escape` and the keyboard's return to the document after them,
+//! zoom, table-cell `Tab`, markup display, editing mode, Accept All and Reject All, undo/redo,
+//! the lists of Undo and Redo, typing in Overtype, copy/cut/paste) from 6 varied initial
 //! document archetypes.
 //!
 //! Asserts strict invariants on EVERY tick:
@@ -34,15 +35,17 @@ use f_office_docx::TextStory;
 use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
+use f_office_editor::chrome::dialogs::{Effect, pagination_box_id};
 use f_office_editor::chrome::step_list::{STEPS_MOST, StepsOf};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _,
-    EditPosition, EditStep, EditingMode, EditorCommand, EditorSession, FindQuery, HighlightColor,
-    HostAction, HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit,
-    NullHost, ObjectAction, ObjectWrap, Rect, Selection, TableEdit, ThemeMode, ZoomLevel,
+    EditPosition, EditStep, EditingMode, EditorCommand, EditorSession, FindQuery, FontChanges,
+    HighlightColor, HostAction, HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay,
+    MeasurementUnit, NullHost, ObjectAction, ObjectWrap, PaginationFlag, ParagraphChanges, Rect,
+    Selection, TableEdit, ThemeMode, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -245,6 +248,25 @@ enum Step {
     RightClickAndEscape {
         offset: usize,
     },
+    /// A right click at `offset`, the words typed into the page menu's field Search the menus,
+    /// Down, then Enter, which runs the chosen item, or Escape.
+    PageMenuSearch {
+        offset: usize,
+        words: &'static str,
+        run: bool,
+    },
+    /// Word's Font dialog: a click on the box of the `effect`th effect, then OK or Escape.
+    FontDialogCycle {
+        effect: usize,
+        apply: bool,
+    },
+    /// Word's Paragraph dialog: the `alignment`th alignment from its list and a click on the
+    /// `flag`th pagination box, then OK or Escape.
+    ParagraphDialogCycle {
+        alignment: usize,
+        flag: usize,
+        apply: bool,
+    },
     ShiftF10AndEscape,
     OpenMenuAndEscape(TopMenu),
     RulerMarginDrag {
@@ -299,7 +321,28 @@ struct SweepStats {
     table_flyouts: usize,
     ime_runs: usize,
     table_edits: usize,
+    menu_searches: usize,
+    dialog_cycles: usize,
 }
+
+/// The boxes of the Font dialog's effects.
+const FONT_EFFECTS: [Effect; 7] = [
+    Effect::Strikethrough,
+    Effect::DoubleStrikethrough,
+    Effect::Superscript,
+    Effect::Subscript,
+    Effect::SmallCaps,
+    Effect::AllCaps,
+    Effect::Hidden,
+];
+
+/// The boxes of the Paragraph dialog's pagination.
+const PAGINATION_BOXES: [PaginationFlag; 4] = [
+    PaginationFlag::WidowOrphanControl,
+    PaginationFlag::KeepWithNext,
+    PaginationFlag::KeepLinesTogether,
+    PaginationFlag::PageBreakBefore,
+];
 
 struct FuzzRig {
     shell: Entity<EditorShell>,
@@ -1004,6 +1047,10 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 Command::Editor(E::OpenPageSetup),
                 Command::Editor(E::OpenIndentation),
                 Command::Editor(E::OpenSpacing),
+                Command::Editor(E::OpenFont),
+                Command::Editor(E::OpenParagraph),
+                Command::Editor(E::ChangeFont(font_changes())),
+                Command::Editor(E::ChangeParagraph(paragraph_changes())),
                 Command::Editor(E::OpenWordCount),
                 Command::Editor(E::OpenMenuSearch),
                 Command::Editor(E::OpenShortcuts),
@@ -1032,13 +1079,28 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             let &(group, dx) = rng.pick(&choices);
             Step::ToolbarClick(group, dx)
         }
-        // Right-click PageMenuItem, real right-click mouse event, Shift+F10, or TopMenu (7%)
-        88..=94 => match rng.usize(4) {
+        // Right-click PageMenuItem, real right-click mouse event, the page menu's search,
+        // Shift+F10, TopMenu, or the Font and Paragraph dialogs (7%)
+        88..=94 => match rng.usize(7) {
             0 => Step::ShiftF10AndEscape,
             1 => Step::RightClickAndEscape {
                 offset: random_char_offset(rng, &flat),
             },
             2 => Step::OpenMenuAndEscape(*rng.pick(&TopMenu::ALL)),
+            3 => Step::PageMenuSearch {
+                offset: random_char_offset(rng, &flat),
+                words: rng.pick(&["copy", "font", "para", "link", "clear", "insert row", "zzz"]),
+                run: rng.usize(2) == 0,
+            },
+            4 => Step::FontDialogCycle {
+                effect: rng.usize(FONT_EFFECTS.len()),
+                apply: rng.usize(2) == 0,
+            },
+            5 => Step::ParagraphDialogCycle {
+                alignment: rng.usize(4),
+                flag: rng.usize(PAGINATION_BOXES.len()),
+                apply: rng.usize(2) == 0,
+            },
             _ => {
                 let enabled: Vec<PageMenuItem> = rig.view.read_with(cx, |v, _| {
                     v.page_menu()
@@ -1193,6 +1255,70 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 cx.run_until_parked();
                 stats.right_clicks += 1;
             }
+        }
+        Step::PageMenuSearch { offset, words, run } => {
+            if let Some(pt) = point_for_offset(&rig.view, cx, *offset) {
+                cx.simulate_mouse_down(pt, MouseButton::Right, Modifiers::none());
+                cx.simulate_mouse_up(pt, MouseButton::Right, Modifiers::none());
+                cx.run_until_parked();
+                if rig.view.read_with(cx, |v, _| v.page_menu_open()) {
+                    cx.simulate_input(words);
+                    cx.run_until_parked();
+                    let found = cx.update(|_, cx| {
+                        let view = rig.view.read(cx);
+                        view.page_menu_search_words(cx)
+                            .is_some_and(|typed| !view.page_menu_found(&typed, cx).is_empty())
+                    });
+                    if *run {
+                        // Enter runs the chosen item; with no item found, it runs nothing and
+                        // the menu stays open with its line that says so.
+                        cx.simulate_keystrokes("down enter");
+                        cx.run_until_parked();
+                        assert_eq!(
+                            rig.view.read_with(cx, |v, _| v.page_menu_open()),
+                            !found,
+                            "{step:?}: Enter closes the page menu only when an item was found"
+                        );
+                    }
+                    if rig.view.read_with(cx, |v, _| v.page_menu_open()) {
+                        cx.simulate_keystrokes("escape");
+                        cx.run_until_parked();
+                    }
+                    assert!(
+                        !rig.view.read_with(cx, |v, _| v.page_menu_open()),
+                        "{step:?} closes the page menu"
+                    );
+                    assert_keys_back(rig, cx, step);
+                    stats.menu_searches += 1;
+                }
+            }
+        }
+        Step::FontDialogCycle { effect, apply } => {
+            run_shell(rig, cx, EditorCommand::OpenFont);
+            if let Some(effect) = FONT_EFFECTS.get(*effect) {
+                click_part(cx, effect.id());
+            }
+            close_dialog(rig, cx, *apply, step);
+            stats.dialog_cycles += 1;
+        }
+        Step::ParagraphDialogCycle {
+            alignment,
+            flag,
+            apply,
+        } => {
+            run_shell(rig, cx, EditorCommand::OpenParagraph);
+            if click_part(cx, "paragraph-alignment") {
+                for _ in 0..=*alignment {
+                    cx.simulate_keystrokes("down");
+                }
+                cx.simulate_keystrokes("enter");
+                cx.run_until_parked();
+            }
+            if let Some(flag) = PAGINATION_BOXES.get(*flag) {
+                click_part(cx, pagination_box_id(*flag));
+            }
+            close_dialog(rig, cx, *apply, step);
+            stats.dialog_cycles += 1;
         }
         Step::ShiftF10AndEscape => {
             cx.update(|window, cx| {
@@ -1504,6 +1630,70 @@ fn run_overtype(rig: &FuzzRig, cx: &mut VisualTestContext, typed: &str, stats: &
     }
 }
 
+/// Runs a command of the editor through the shell, as a menu item does.
+fn run_shell(rig: &FuzzRig, cx: &mut VisualTestContext, command: EditorCommand) {
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(Command::Editor(command), window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// A click on the middle of the part of the chrome that `selector` names, when it is drawn.
+fn click_part(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    let Some(bounds) = cx.debug_bounds(selector) else {
+        return false;
+    };
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    true
+}
+
+fn dialog_open(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
+    rig.shell
+        .read_with(cx, |s, cx| s.state(cx).view.active_dialog.is_some())
+}
+
+/// The document has the keyboard again after a dialog or the page menu closed, unless a dialog
+/// is open, such as one that an item of the menu opened.
+fn assert_keys_back(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step) {
+    if dialog_open(rig, cx) {
+        return;
+    }
+    assert!(
+        document_has_focus(rig, cx),
+        "the document has the keyboard after {step:?}"
+    );
+}
+
+/// Closes the open dialog with OK or with Escape. An OK that the document refuses, as in
+/// Viewing, keeps the dialog open with the refusal's words, and Escape then closes it.
+fn close_dialog(rig: &FuzzRig, cx: &mut VisualTestContext, apply: bool, step: &Step) {
+    if !apply || (click_part(cx, "dialog-ok") && dialog_open(rig, cx)) {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    assert!(!dialog_open(rig, cx), "{step:?} closes the dialog");
+    assert_keys_back(rig, cx, step);
+}
+
+/// The changes of one apply of the Font dialog: bold and small caps.
+fn font_changes() -> FontChanges {
+    let mut changes = FontChanges::default();
+    changes.bold = Some(true);
+    changes.small_caps = Some(true);
+    changes
+}
+
+/// The changes of one apply of the Paragraph dialog: centered, and kept with the next.
+fn paragraph_changes() -> ParagraphChanges {
+    let mut changes = ParagraphChanges::default();
+    changes.alignment = Some(Alignment::Center);
+    changes.keep_with_next = Some(true);
+    changes
+}
+
 /// Runs undo until `can_undo == false`, then redoes the exact same number of steps back to
 /// `end_text` (preserving any pre-existing redo entries from earlier `Ctrl+Z` steps), asserting
 /// invariants at every step and exact text parity on return.
@@ -1640,6 +1830,14 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
         "expected undos and redos from the lists: {stats:?}"
     );
     assert!(stats.overtyped > 0, "expected typing over: {stats:?}");
+    assert!(
+        stats.menu_searches > 0,
+        "expected searches of the page menu: {stats:?}"
+    );
+    assert!(
+        stats.dialog_cycles > 0,
+        "expected Font and Paragraph dialogs: {stats:?}"
+    );
 }
 
 /// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 30 steps + full
@@ -1727,7 +1925,8 @@ fn assert_desktop_invariants(
             let sel = s.selection();
             (
                 v.selection_format(),
-                !sel.is_collapsed(),
+                // A selected picture counts as a selection, as in the shell's check.
+                !sel.is_collapsed() || v.page_controls().object.is_some(),
                 s.source().cell_of(sel.focus.paragraph).is_some(),
                 s.can_undo(),
                 s.can_redo(),

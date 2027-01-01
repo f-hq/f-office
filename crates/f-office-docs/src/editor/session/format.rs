@@ -6,12 +6,12 @@ use f_office::transaction::{
     ListDefinition, ListKind, ListPlace, NodeKey, ParagraphProperty, RunProperty, SelectionFormat,
     TabStopKind, TriState,
 };
-use f_office::{Underline, VerticalAlign};
+use f_office::{LineSpacing, Strike, Underline, VerticalAlign};
 
 use super::{EditorSession, Painter, is_empty};
 use crate::editor::commands::{
-    BulletChoice, CommandOutcome, EditorCommand, EditorCommandKind, LineSpacingPreset,
-    NumberingChoice, PaginationFlag, PaintFormat,
+    BulletChoice, CommandOutcome, EditorCommand, EditorCommandKind, FontChanges, LineSpacingPreset,
+    NumberingChoice, PaginationFlag, PaintFormat, ParagraphChanges,
 };
 use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, SourceHost, words};
@@ -72,6 +72,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::ShrinkFontOnePoint
             | EditorCommand::SetTextColor(_)
             | EditorCommand::SetHighlight(_)
+            | EditorCommand::ChangeFont(_)
             | EditorCommand::ResetCharacterFormatting
             | EditorCommand::ResetParagraphFormatting
             | EditorCommand::ClearFormatting
@@ -91,6 +92,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::ToggleSpaceBefore
             | EditorCommand::ToggleSpaceAfter
             | EditorCommand::TogglePagination(_)
+            | EditorCommand::ChangeParagraph(_)
             | EditorCommand::ToggleBulletedList
             | EditorCommand::ToggleNumberedList
             | EditorCommand::ApplyBullets(_)
@@ -122,6 +124,113 @@ pub(in crate::editor) fn font_size(half_points: u32) -> Vec<RunProperty> {
     ]
 }
 
+/// The properties that turn bold on or off, also of complex script text.
+const fn bold(on: bool) -> [RunProperty; 2] {
+    [
+        RunProperty::Bold(Some(on)),
+        RunProperty::BoldComplexScript(Some(on)),
+    ]
+}
+
+/// The properties that turn italic on or off, also of complex script text.
+const fn italic(on: bool) -> [RunProperty; 2] {
+    [
+        RunProperty::Italic(Some(on)),
+        RunProperty::ItalicComplexScript(Some(on)),
+    ]
+}
+
+/// The refusal of a font size that Word does not take.
+fn size_refusal() -> EditRefusal {
+    EditRefusal::InvalidArgument("The font size must be between 1 and 1638 points.".to_owned())
+}
+
+/// The properties of the Font dialog's `changes` other than its font: a size also of complex
+/// script text, bold and italic also of complex script text, and one or two lines through the
+/// text, which turn the other kind off.
+fn font_changes(changes: &FontChanges) -> Vec<RunProperty> {
+    let mut properties = changes.size_half_pt.map_or_default(font_size);
+    properties.extend(changes.bold.map(bold).into_iter().flatten());
+    properties.extend(changes.italic.map(italic).into_iter().flatten());
+    properties.extend(
+        [
+            changes
+                .underline
+                .map(|line| RunProperty::Underline(Some(line))),
+            changes.strike.map(|on| RunProperty::Strike(Some(on))),
+            changes
+                .double_strike
+                .map(|on| RunProperty::DoubleStrike(Some(on))),
+            changes
+                .vertical_align
+                .map(|place| RunProperty::VerticalAlign(Some(place))),
+            changes
+                .small_caps
+                .map(|on| RunProperty::SmallCaps(Some(on))),
+            changes.caps.map(|on| RunProperty::Caps(Some(on))),
+            changes.hidden.map(|on| RunProperty::Hidden(Some(on))),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    properties
+}
+
+/// The properties of the Paragraph dialog's `changes`.
+fn paragraph_changes(changes: &ParagraphChanges) -> Vec<ParagraphProperty> {
+    let mut properties: Vec<ParagraphProperty> = changes
+        .alignment
+        .map(|alignment| ParagraphProperty::Alignment(Some(alignment)))
+        .into_iter()
+        .collect();
+    properties.extend(indents(
+        changes.left_twips,
+        changes.right_twips,
+        changes.first_line_twips,
+    ));
+    properties.extend(spacing(
+        changes.line_spacing,
+        changes.space_before_twips,
+        changes.space_after_twips,
+    ));
+    properties.extend(
+        [
+            changes
+                .keep_with_next
+                .map(|on| ParagraphProperty::KeepNext(Some(on))),
+            changes
+                .keep_lines_together
+                .map(|on| ParagraphProperty::KeepLines(Some(on))),
+            changes
+                .widow_control
+                .map(|on| ParagraphProperty::WidowControl(Some(on))),
+            changes
+                .page_break_before
+                .map(|on| ParagraphProperty::PageBreakBefore(Some(on))),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    properties
+}
+
+/// The properties of a line spacing and of the space before and after paragraphs, each that is
+/// given.
+fn spacing(
+    line_spacing: Option<LineSpacing>,
+    space_before_twips: Option<u32>,
+    space_after_twips: Option<u32>,
+) -> Vec<ParagraphProperty> {
+    [
+        line_spacing.map(|spacing| ParagraphProperty::LineSpacing(Some(spacing))),
+        space_before_twips.map(|space| ParagraphProperty::SpaceBefore(Some(space))),
+        space_after_twips.map(|space| ParagraphProperty::SpaceAfter(Some(space))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Puts the formatting `pending`, which the next typed text takes, on top of `shown`.
 pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
     let state = |on: Option<bool>| {
@@ -135,7 +244,11 @@ pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
         match property {
             RunProperty::Bold(on) => shown.bold = state(*on),
             RunProperty::Italic(on) => shown.italic = state(*on),
-            RunProperty::Strike(on) => shown.strike = state(*on),
+            RunProperty::Strike(on) => overlay_strike(shown, Strike::Single, *on),
+            RunProperty::DoubleStrike(on) => overlay_strike(shown, Strike::Double, *on),
+            RunProperty::SmallCaps(on) => shown.small_caps = state(*on),
+            RunProperty::Caps(on) => shown.caps = state(*on),
+            RunProperty::Hidden(on) => shown.hidden = state(*on),
             RunProperty::Underline(line) => {
                 shown.underline = state(line.map(|line| line != Underline::None));
                 shown.underline_kind = Some(line.unwrap_or_default());
@@ -148,6 +261,21 @@ pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
             _ => {}
         }
     }
+}
+
+/// Puts one or two lines through the text, `kind`, on top of `shown`, or for `on` of `false`
+/// takes that kind away.
+fn overlay_strike(shown: &mut SelectionFormat, kind: Strike, on: Option<bool>) {
+    if on == Some(true) {
+        shown.strike_kind = Some(kind);
+    } else if shown.strike_kind.is_none_or(|shown| shown == kind) {
+        shown.strike_kind = Some(Strike::None);
+    }
+    shown.strike = if shown.strike_kind == Some(Strike::None) {
+        TriState::Off
+    } else {
+        TriState::On
+    };
 }
 
 /// Whether `targets` are the caret alone, which the next typed text stands for.
@@ -191,17 +319,11 @@ impl<H: SourceHost> EditorSession<H> {
         match cmd {
             EditorCommand::ToggleBold => {
                 let on = self.selection_format().bold != TriState::On;
-                self.format_characters(vec![
-                    RunProperty::Bold(Some(on)),
-                    RunProperty::BoldComplexScript(Some(on)),
-                ])
+                self.format_characters(bold(on).to_vec())
             }
             EditorCommand::ToggleItalic => {
                 let on = self.selection_format().italic != TriState::On;
-                self.format_characters(vec![
-                    RunProperty::Italic(Some(on)),
-                    RunProperty::ItalicComplexScript(Some(on)),
-                ])
+                self.format_characters(italic(on).to_vec())
             }
             EditorCommand::ToggleUnderline => {
                 let on = self.selection_format().underline != TriState::On;
@@ -220,9 +342,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::ToggleSubscript => self.toggle_place(VerticalAlign::Subscript),
             EditorCommand::SetFontFamily(family) => self.set_font_family(&family),
             EditorCommand::SetFontSize(size) if !FONT_SIZE_RANGE.contains(&size) => {
-                Err(EditRefusal::InvalidArgument(
-                    "The font size must be between 1 and 1638 points.".to_owned(),
-                ))
+                Err(size_refusal())
             }
             EditorCommand::SetFontSize(size) => self.set_font_size(size),
             EditorCommand::GrowFont => self.set_font_size(ladder_step(self.font_size(), true)),
@@ -244,6 +364,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::SetHighlight(color) => {
                 self.format_characters(vec![RunProperty::Highlight(color)])
             }
+            EditorCommand::ChangeFont(changes) => self.change_font(changes),
             EditorCommand::ResetCharacterFormatting => self.reset_characters(),
             EditorCommand::ResetParagraphFormatting => {
                 let edits = self.on_each_range(|range| Edit::ClearParagraphProperties { range });
@@ -302,14 +423,7 @@ impl<H: SourceHost> EditorSession<H> {
                 line_spacing,
                 space_before_twips,
                 space_after_twips,
-            } => [
-                line_spacing.map(|spacing| ParagraphProperty::LineSpacing(Some(spacing))),
-                space_before_twips.map(|space| ParagraphProperty::SpaceBefore(Some(space))),
-                space_after_twips.map(|space| ParagraphProperty::SpaceAfter(Some(space))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            } => spacing(line_spacing, space_before_twips, space_after_twips),
             EditorCommand::ToggleSpaceBefore => vec![ParagraphProperty::SpaceBefore(Some(
                 if format.has_space_before {
                     0
@@ -338,6 +452,7 @@ impl<H: SourceHost> EditorSession<H> {
                     ParagraphProperty::PageBreakBefore(Some(!format.page_break_before))
                 }
             }],
+            EditorCommand::ChangeParagraph(changes) => paragraph_changes(&changes),
             cmd => return self.dispatch_lists_and_tabs(&cmd, &format),
         };
         if properties.is_empty() {
@@ -437,9 +552,38 @@ impl<H: SourceHost> EditorSession<H> {
     /// Latin slots and, for an East Asian font, the East Asian slot too, as Word gives it; a
     /// font that the host has no face for yet waits for one ([`WaitingFont`]).
     fn set_font_family(&mut self, family: &str) -> Result<CommandOutcome, EditRefusal> {
+        self.format_with_family(family, Vec::new())
+    }
+
+    /// Sets the character formats of an apply of the Font dialog, `changes`, in one step: its
+    /// font as [`Self::set_font_family`] sets it, with its other formats.
+    fn change_font(&mut self, changes: FontChanges) -> Result<CommandOutcome, EditRefusal> {
+        if changes
+            .size_half_pt
+            .is_some_and(|size| !FONT_SIZE_RANGE.contains(&size))
+        {
+            return Err(size_refusal());
+        }
+        let properties = font_changes(&changes);
+        match changes.family {
+            Some(family) => self.format_with_family(&family, properties),
+            None if properties.is_empty() => Ok(CommandOutcome::NoOp),
+            None => self.format_characters(properties),
+        }
+    }
+
+    /// Sets the font `family` with the character formats `others` in one step, as
+    /// [`Self::set_font_family`] says.
+    fn format_with_family(
+        &mut self,
+        family: &str,
+        others: Vec<RunProperty>,
+    ) -> Result<CommandOutcome, EditRefusal> {
         let east_asian = self.document.host.east_asian_family(family);
         let targets = self.character_targets(true);
-        let outcome = self.format_characters(font_family(family, east_asian == Some(true)))?;
+        let mut properties = font_family(family, east_asian == Some(true));
+        properties.extend(others);
+        let outcome = self.format_characters(properties)?;
         for target in targets.into_iter().filter(|_| east_asian.is_none()) {
             // The text that took the font keeps its ends; at a caret, the place takes the text
             // typed there.

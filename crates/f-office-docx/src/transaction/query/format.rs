@@ -119,8 +119,16 @@ pub struct SelectionFormat {
     pub underline_kind: Option<Underline>,
     /// One or two lines through the text.
     pub strike: TriState,
+    /// The lines through the text, which can be none (`None` when mixed).
+    pub strike_kind: Option<Strike>,
     /// Superscript, subscript or the baseline (`None` when mixed).
     pub vertical_align: Option<VerticalAlign>,
+    /// Small capitals.
+    pub small_caps: TriState,
+    /// All capitals.
+    pub caps: TriState,
+    /// Hidden text.
+    pub hidden: TriState,
     /// The requested family of the Latin font slot (`w:ascii`, or the theme font that it
     /// names), as Word's font box shows it: the font that the document asks for, not a face
     /// that the host draws in its place (`None` when mixed or unset).
@@ -848,7 +856,11 @@ fn selection_format(
         underline: on(|look| look.underline != Underline::None),
         underline_kind: uniform(texts, |text| Some(text.look.underline)),
         strike: on(|look| look.strike != Strike::None),
+        strike_kind: uniform(texts, |text| Some(text.look.strike)),
         vertical_align: uniform(texts, |text| Some(text.look.vertical)),
+        small_caps: on(|look| look.small_caps),
+        caps: on(|look| look.caps),
+        hidden: on(|look| look.hidden),
         font_family: uniform(texts, |text| text.look.name.clone()),
         east_asian_font_family: uniform(texts, |text| text.east_asian_family.clone()),
         complex_font_family: uniform(texts, |text| text.complex_family.clone()),

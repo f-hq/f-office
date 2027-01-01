@@ -373,7 +373,10 @@ pub fn select(view: &Entity<EditorView>, cx: &mut VisualTestContext, anchor: usi
 /// The enabled items of the open page menu in the order in which Down reaches them: the
 /// three items that paste are one row of icons, for which Paste stands, as Enter on the row
 /// pastes.
-pub fn page_menu_reached(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<PageMenuItem> {
+pub fn page_menu_reached(
+    view: &Entity<EditorView>,
+    cx: &mut VisualTestContext,
+) -> Vec<PageMenuItem> {
     view.read_with(cx, |view, _| {
         let mut reached = Vec::new();
         for group in view.page_menu() {
@@ -397,7 +400,11 @@ pub fn page_menu_reached(view: &Entity<EditorView>, cx: &mut VisualTestContext) 
 }
 
 /// How many presses of Down choose the item named `label` of the open page menu.
-pub fn page_menu_downs(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) -> usize {
+pub fn page_menu_downs(
+    view: &Entity<EditorView>,
+    cx: &mut VisualTestContext,
+    label: &str,
+) -> usize {
     let reached = page_menu_reached(view, cx);
     let names: Vec<&str> = reached.iter().map(PageMenuItem::label).collect();
     1 + names

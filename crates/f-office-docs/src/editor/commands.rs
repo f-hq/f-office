@@ -7,7 +7,7 @@ use f_office::transaction::{
 };
 use f_office::{
     Alignment, BorderLine, BorderStyle, Edges, HighlightColor, Length, LineSpacing, LineStyle,
-    MarkupMode,
+    MarkupMode, Underline, VerticalAlign,
 };
 
 use super::Selection;
@@ -326,6 +326,10 @@ pub enum UiDialog {
     Indentation,
     /// Custom line & paragraph spacing dialog.
     CustomSpacing,
+    /// Word's Font dialog: the font, its style and size, the underline and the effects.
+    Font,
+    /// Word's Paragraph dialog: the alignment, the indents, the spacing and the breaks.
+    Paragraph,
     /// Word count dialog.
     WordCount,
     /// Search-the-menus command palette.
@@ -728,6 +732,9 @@ pub enum EditorCommand {
     SetTextColor(Option<String>),
     /// Set text highlight color or `None` for No Color.
     SetHighlight(Option<HighlightColor>),
+    /// Set in one undo step the character formats that an apply of Word's Font dialog
+    /// changes, and no other ([`FontChanges`]).
+    ChangeFont(FontChanges),
     /// Reset direct character formatting (`Ctrl+Space`).
     ResetCharacterFormatting,
     /// Reset paragraph formatting (`Ctrl+Q`).
@@ -791,6 +798,9 @@ pub enum EditorCommand {
     ToggleSpaceAfter,
     /// Toggle a paragraph pagination flag.
     TogglePagination(PaginationFlag),
+    /// Set in one undo step the paragraph formats that an apply of Word's Paragraph dialog
+    /// changes, and no other ([`ParagraphChanges`]).
+    ChangeParagraph(ParagraphChanges),
     /// Toggle bulleted list membership on the active paragraphs (`Ctrl+Shift+8`).
     ToggleBulletedList,
     /// Toggle numbered list membership on the active paragraphs (`Ctrl+Shift+7`).
@@ -994,6 +1004,10 @@ pub enum EditorCommand {
     OpenIndentation,
     /// Open the Custom Spacing dialog.
     OpenSpacing,
+    /// Open Word's Font dialog.
+    OpenFont,
+    /// Open Word's Paragraph dialog.
+    OpenParagraph,
     /// Open the Word Count dialog (`Ctrl+Shift+G`).
     OpenWordCount,
     /// Open Search the Menus (`Alt+Q`).
@@ -1051,12 +1065,13 @@ command_kinds! {
     OpenAltText,
     ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, ToggleSuperscript,
     ToggleSubscript, SetFontFamily, SetFontSize, GrowFont, ShrinkFont, GrowFontOnePoint,
-    ShrinkFontOnePoint, SetTextColor, SetHighlight, ResetCharacterFormatting,
+    ShrinkFontOnePoint, SetTextColor, SetHighlight, ChangeFont, ResetCharacterFormatting,
     ResetParagraphFormatting, ClearFormatting, CopyFormatting, PasteFormatting, TogglePaintFormat,
     LockPaintFormat,
     CancelPaintFormat, ApplyStyle, Align, IncreaseIndent, DecreaseIndent, SetIndents,
     SetLineSpacing, SetCustomSpacing, SetParagraphSpacing, ToggleSpaceBefore, ToggleSpaceAfter,
-    TogglePagination, ToggleBulletedList, ToggleNumberedList, ApplyBullets, ApplyNumbering,
+    TogglePagination, ChangeParagraph, ToggleBulletedList, ToggleNumberedList, ApplyBullets,
+    ApplyNumbering,
     AddTabStop, MoveTabStop, RemoveTabStop, InsertOrEditLink, ApplyLink, RemoveLink, CopyLink,
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
     ReplaceAll, CloseFind, SetEditingMode, SetMarkupDisplay,
@@ -1066,7 +1081,8 @@ command_kinds! {
     ToggleWordCountPill, ToggleOvertype, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,
-    OpenTableProperties, OpenInsertImage, OpenIndentation, OpenSpacing, OpenWordCount, OpenMenuSearch, OpenShortcuts,
+    OpenTableProperties, OpenInsertImage, OpenIndentation, OpenSpacing, OpenFont, OpenParagraph,
+    OpenWordCount, OpenMenuSearch, OpenShortcuts,
     CloseDialog,
 }
 
@@ -1082,6 +1098,68 @@ pub enum PaginationFlag {
     WidowOrphanControl,
     /// Start the paragraph on a new page (`w:pageBreakBefore`).
     PageBreakBefore,
+}
+
+/// The character formats that one apply of Word's Font dialog sets (**Font changes**): each
+/// format that is `Some` becomes that value on the text that the selection formats, and each
+/// that is `None` stays as the text has it, as the dialog leaves a format that the person did not
+/// change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FontChanges {
+    /// The font family of the Latin slots, and of the East Asian slot for an East Asian font, as
+    /// [`EditorCommand::SetFontFamily`] gives it.
+    pub family: Option<String>,
+    /// The size in half points (`2..=3276`).
+    pub size_half_pt: Option<u32>,
+    /// Bold.
+    pub bold: Option<bool>,
+    /// Italic.
+    pub italic: Option<bool>,
+    /// The kind of the underline, [`Underline::None`] for none.
+    pub underline: Option<Underline>,
+    /// One line through the text (`w:strike`).
+    pub strike: Option<bool>,
+    /// Two lines through the text (`w:dstrike`).
+    pub double_strike: Option<bool>,
+    /// Superscript, subscript or the baseline.
+    pub vertical_align: Option<VerticalAlign>,
+    /// Small capitals (`w:smallCaps`).
+    pub small_caps: Option<bool>,
+    /// All capitals (`w:caps`).
+    pub caps: Option<bool>,
+    /// Hidden text (`w:vanish`).
+    pub hidden: Option<bool>,
+}
+
+/// The paragraph formats that one apply of Word's Paragraph dialog sets (**Paragraph
+/// changes**): each format that is `Some` becomes that value on the selected paragraphs, and
+/// each that is `None` stays as the paragraphs have it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParagraphChanges {
+    /// The alignment.
+    pub alignment: Option<Alignment>,
+    /// The left indent in twips.
+    pub left_twips: Option<i32>,
+    /// The right indent in twips.
+    pub right_twips: Option<i32>,
+    /// The first-line (more than zero) or hanging (less than zero) indent in twips.
+    pub first_line_twips: Option<i32>,
+    /// The spacing of the lines.
+    pub line_spacing: Option<LineSpacing>,
+    /// The space before the paragraphs in twips.
+    pub space_before_twips: Option<u32>,
+    /// The space after the paragraphs in twips.
+    pub space_after_twips: Option<u32>,
+    /// Keep with next (`w:keepNext`).
+    pub keep_with_next: Option<bool>,
+    /// Keep lines together (`w:keepLines`).
+    pub keep_lines_together: Option<bool>,
+    /// Widow and orphan control (`w:widowControl`).
+    pub widow_control: Option<bool>,
+    /// Page break before (`w:pageBreakBefore`).
+    pub page_break_before: Option<bool>,
 }
 
 /// The bullets of Word's bullet library that a command applies.

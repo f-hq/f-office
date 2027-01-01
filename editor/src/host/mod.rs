@@ -1321,6 +1321,8 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::TableProperties => Some(EditorCommand::OpenTableProperties),
         UiDialog::Indentation => Some(EditorCommand::OpenIndentation),
         UiDialog::CustomSpacing => Some(EditorCommand::OpenSpacing),
+        UiDialog::Font => Some(EditorCommand::OpenFont),
+        UiDialog::Paragraph => Some(EditorCommand::OpenParagraph),
         UiDialog::WordCount => Some(EditorCommand::OpenWordCount),
         UiDialog::MenuSearch => Some(EditorCommand::OpenMenuSearch),
         UiDialog::KeyboardShortcuts => Some(EditorCommand::OpenShortcuts),

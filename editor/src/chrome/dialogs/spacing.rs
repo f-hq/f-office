@@ -133,10 +133,37 @@ impl SpacingForm {
             after,
         }
     }
+
+    /// The line spacing and the space before and after of the fields, each `None` that keeps
+    /// the paragraphs' own; an error for a field whose text is no spacing.
+    pub(super) fn spacing(&self, cx: &gpui::App) -> Result<Spacing, ()> {
+        let line = match self.choice {
+            None => None,
+            Some(choice) => Some(line_spacing(choice, &text_of(&self.at, cx)).ok_or(())?),
+        };
+        let before = optional_points(&text_of(&self.before, cx))?;
+        let after = optional_points(&text_of(&self.after, cx))?;
+        Ok((line, before, after))
+    }
 }
+
+/// The line spacing and the space before and after of the fields, in twips.
+pub(super) type Spacing = (Option<LineSpacing>, Option<u32>, Option<u32>);
 
 impl EditorShell {
     pub(super) fn open_spacing(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fill_spacing(state, window, cx);
+        focus_field(&self.dialogs.spacing.before, window, cx);
+    }
+
+    /// Fills the spacing's fields from the paragraphs' spacing, for Custom spacing and for the
+    /// Paragraph dialog.
+    pub(super) fn fill_spacing(
         &mut self,
         state: &ChromeState,
         window: &mut Window,
@@ -162,7 +189,6 @@ impl EditorShell {
             window,
             cx,
         );
-        focus_field(&form.before, window, cx);
     }
 
     fn pick_spacing(&mut self, choice: SpacingChoice, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,17 +203,8 @@ impl EditorShell {
     }
 
     pub(super) fn apply_spacing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = &self.dialogs.spacing;
-        let spacing = match form.choice {
-            None => Ok(None),
-            Some(choice) => line_spacing(choice, &text_of(&form.at, cx))
-                .map(Some)
-                .ok_or(()),
-        };
-        let before = optional_points(&text_of(&form.before, cx));
-        let after = optional_points(&text_of(&form.after, cx));
-        let (Ok(line_spacing), Ok(space_before_twips), Ok(space_after_twips)) =
-            (spacing, before, after)
+        let Ok((line_spacing, space_before_twips, space_after_twips)) =
+            self.dialogs.spacing.spacing(cx)
         else {
             self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;

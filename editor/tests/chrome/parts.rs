@@ -16,7 +16,7 @@ use f_office_editor::chrome::{
 use f_office_editor::contract::{
     Affinity, Alignment, CommandOutcome, CommentThread, EditPosition, EditRefusal, EditingAccess,
     EditingMode, EditorCommand, EditorSession, HostAction, HostCapabilities, MarkupDisplay,
-    MeasurementUnit, NodeKey, PageSetup, Selection, SourceDocument, TrackedChange,
+    MeasurementUnit, NodeKey, PageSetup, Selection, SourceDocument, Strike, TrackedChange,
     TrackedChangeKind, TriState, UiDialog,
 };
 use f_office_editor::doc::editing_options;
@@ -616,6 +616,147 @@ fn indentation_and_spacing_apply_to_the_paragraph(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(dialog(&shell, cx), None);
     assert_eq!(state(&shell, cx).format.space_before_twips, Some(2240));
+}
+
+/// Whether the document has the keyboard.
+fn in_document(doc: &Entity<SessionDoc>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| doc.read(cx).focus.is_focused(window))
+}
+
+/// The Font dialog sets only the formats whose fields and boxes the person changed, as Word's
+/// file has them, in one undo step; a size that Word does not take keeps it open with Word's
+/// message; OK, Enter, Cancel and Escape close it and give the document the keyboard again.
+#[gpui::test]
+fn the_font_dialog_sets_only_the_changed_formats_in_one_step(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "some text");
+    run(&shell, EditorCommand::SelectAll, cx);
+    run(&shell, EditorCommand::OpenFont, cx);
+    assert_eq!(dialog(&shell, cx), Some(UiDialog::Font));
+    click(cx, "font-small-caps");
+    click(cx, "font-strikethrough");
+    click(cx, "dialog-ok");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(in_document(&doc, cx), "OK gives the document the keyboard");
+    let format = state(&shell, cx).format;
+    assert_eq!(
+        (format.small_caps, format.strike, format.bold, format.caps),
+        (TriState::On, TriState::On, TriState::Off, TriState::Off)
+    );
+    let xml = main_xml(&doc, cx);
+    assert!(xml.contains("<w:smallCaps/>") && xml.contains("<w:strike/>"));
+    assert!(
+        ["<w:caps", "<w:dstrike", "<w:b/>", "<w:b "]
+            .iter()
+            .all(|left| !xml.contains(left)),
+        "the boxes that the person left are not written: {xml}"
+    );
+    run(&shell, EditorCommand::Undo, cx);
+    let format = state(&shell, cx).format;
+    assert_eq!(
+        (format.small_caps, format.strike),
+        (TriState::Off, TriState::Off),
+        "one undo step takes the apply back"
+    );
+
+    // Double strikethrough clears strikethrough, as in Word; the size and the style apply too.
+    run(&shell, EditorCommand::Redo, cx);
+    run(&shell, EditorCommand::OpenFont, cx);
+    click(cx, "font-double-strikethrough");
+    retype(cx, "font-size", "14");
+    pick(cx, "font-style", 3);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(
+        in_document(&doc, cx),
+        "Enter gives the document the keyboard"
+    );
+    let format = state(&shell, cx).format;
+    assert_eq!(format.strike_kind, Some(Strike::Double));
+    assert_eq!(format.font_size_half_pt, Some(28));
+    assert_eq!((format.bold, format.italic), (TriState::On, TriState::Off));
+
+    // A size of 0 points keeps the dialog open with Word's message and changes nothing.
+    let before = main_xml(&doc, cx);
+    run(&shell, EditorCommand::OpenFont, cx);
+    retype(cx, "font-size", "0");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(dialog(&shell, cx), Some(UiDialog::Font));
+    assert!(cx.debug_bounds("dialog-message").is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(
+        in_document(&doc, cx),
+        "Escape gives the document the keyboard"
+    );
+    assert_eq!(main_xml(&doc, cx), before);
+
+    run(&shell, EditorCommand::OpenFont, cx);
+    click(cx, "font-hidden");
+    click(cx, "dialog-cancel");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(
+        in_document(&doc, cx),
+        "Cancel gives the document the keyboard"
+    );
+    assert_eq!(main_xml(&doc, cx), before, "Cancel changes nothing");
+}
+
+/// The Paragraph dialog sets the alignment, the indents, the spacing and the pagination that the
+/// person changed, in one undo step, and writes none of the formats that the person left.
+#[gpui::test]
+fn the_paragraph_dialog_sets_only_the_changed_formats_in_one_step(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "a paragraph");
+    let before = main_xml(&doc, cx);
+    run(&shell, EditorCommand::OpenParagraph, cx);
+    assert_eq!(dialog(&shell, cx), Some(UiDialog::Paragraph));
+    click(cx, "dialog-ok");
+    assert_eq!(
+        (dialog(&shell, cx), main_xml(&doc, cx) == before),
+        (None, true),
+        "an OK without a change closes and changes nothing"
+    );
+
+    run(&shell, EditorCommand::OpenParagraph, cx);
+    pick(cx, "paragraph-alignment", 2);
+    retype(cx, "indent-left", "1");
+    retype(cx, "spacing-after", "24");
+    click(cx, "paragraph-keep-with-next");
+    click(cx, "dialog-ok");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(in_document(&doc, cx), "OK gives the document the keyboard");
+    let format = state(&shell, cx).format;
+    assert_eq!(format.alignment, Some(Alignment::Center));
+    assert_eq!(format.indent_start_twips, Some(1440));
+    assert_eq!(format.space_after_twips, Some(480));
+    assert!(format.keep_with_next && format.widow_control);
+    let xml = main_xml(&doc, cx);
+    let indent = xml
+        .split("<w:ind ")
+        .nth(1)
+        .and_then(|rest| rest.split("/>").next())
+        .expect("the paragraph has its indent");
+    assert!(
+        !xml.contains("<w:widowControl")
+            && !xml.contains("w:before=")
+            && ["right", "end", "hanging", "firstLine"]
+                .iter()
+                .all(|side| !indent.contains(&format!("w:{side}="))),
+        "the formats that the person left are not written: {xml}"
+    );
+    run(&shell, EditorCommand::Undo, cx);
+    assert_eq!(
+        main_xml(&doc, cx),
+        before,
+        "one undo step takes the apply back"
+    );
+
+    run(&shell, EditorCommand::OpenParagraph, cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(
+        in_document(&doc, cx),
+        "Escape gives the document the keyboard"
+    );
 }
 
 /// Ctrl+/ lists the keys; Alt+/ searches the menus, Down moves to the next item and Enter runs

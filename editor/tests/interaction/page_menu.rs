@@ -115,7 +115,11 @@ fn the_icons_of_the_page_menu_s_paste_options_paste_each_their_way(cx: &mut Test
     assert_eq!(bold_runs(&view, cx), ["two", "two"], "with its bold");
     assert!(!view.read_with(cx, |view, _| view.page_menu_open()));
     cx.simulate_input("!");
-    assert_eq!(text(&view, cx), "one two\nend two!", "the caret has the keys");
+    assert_eq!(
+        text(&view, cx),
+        "one two\nend two!",
+        "the caret has the keys"
+    );
 
     let after_all = caret_point(&view, cx, 16);
     right_click(cx, after_all);
@@ -125,7 +129,9 @@ fn the_icons_of_the_page_menu_s_paste_options_paste_each_their_way(cx: &mut Test
         3,
         "Enter on the row pastes as Paste does"
     );
-    assert_eq!(bold_runs(&view, cx).len(), 3, "with its bold");
+    // The "!" typed after the second copy takes its bold, so the last two copies are one run.
+    let bold = bold_runs(&view, cx).concat();
+    assert_eq!(bold.matches("two").count(), 3, "with its bold: {bold:?}");
 }
 
 /// While the document is only shown, the items that change it are disabled: the icons of the
@@ -146,6 +152,7 @@ fn the_page_menu_of_a_shown_document_disables_the_items_that_edit(cx: &mut TestA
         labels(&view, cx),
         [
             "[Cut], Copy, [Paste], [Merge formatting], [Paste without formatting], [Delete]",
+            "[Font…], [Paragraph…]",
             "[Insert link], [New comment]",
             "[Clear formatting]"
         ]
@@ -167,6 +174,7 @@ fn a_right_click_inside_the_selection_keeps_it(cx: &mut TestAppContext) {
         labels(&view, cx),
         [
             "Cut, Copy, Paste, Merge formatting, Paste without formatting, Delete",
+            "Font…, Paragraph…",
             "Insert link, New comment",
             "Clear formatting"
         ]
@@ -191,6 +199,7 @@ fn a_right_click_outside_the_selection_places_the_caret(cx: &mut TestAppContext)
         labels(&view, cx),
         [
             "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Font…, Paragraph…",
             "Insert link, New comment",
             "Clear formatting"
         ],
@@ -266,6 +275,7 @@ fn the_page_menu_over_a_link_opens_copies_and_removes_it(cx: &mut TestAppContext
         labels(&view, cx),
         [
             "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Font…, Paragraph…",
             "Open link, Copy link, Edit link, Remove link, New comment",
             "Clear formatting"
         ]
@@ -311,6 +321,7 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
         labels(&view, cx),
         [
             "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Font…, Paragraph…",
             "Insert link, New comment",
             "Insert",
             "Delete row, Delete column, Delete table",
@@ -355,6 +366,7 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
         labels(&view, cx),
         [
             "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Font…, Paragraph…",
             "Insert link, New comment",
             "Clear formatting"
         ],

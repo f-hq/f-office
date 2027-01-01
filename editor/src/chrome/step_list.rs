@@ -336,6 +336,8 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         K::ShrinkFont | K::ShrinkFontOnePoint => M::EditorCmdDecreaseFontSize,
         K::SetTextColor => M::EditorToolbarTextColor,
         K::SetHighlight => M::EditorToolbarHighlightColor,
+        K::ChangeFont => M::EditorDialogFontTitle,
+        K::ChangeParagraph => M::EditorDialogParagraphTitle,
         K::ResetCharacterFormatting | K::ResetParagraphFormatting | K::ClearFormatting => {
             M::EditorCmdClearFormatting
         }
@@ -422,6 +424,8 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         | K::OpenInsertImage
         | K::OpenIndentation
         | K::OpenSpacing
+        | K::OpenFont
+        | K::OpenParagraph
         | K::OpenWordCount
         | K::OpenMenuSearch
         | K::OpenShortcuts

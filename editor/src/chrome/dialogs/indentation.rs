@@ -73,10 +73,40 @@ impl IndentationForm {
             by: LengthField::new(window, cx),
         }
     }
+
+    /// The left, right and first-line indents of the fields in twips, each `None` that keeps
+    /// the paragraphs' own; an error for a field whose text is no length.
+    pub(super) fn indents(&self, cx: &gpui::App) -> Result<Indents, ()> {
+        let left = self.left.length(self.unit, cx)?;
+        let right = self.right.length(self.unit, cx)?;
+        let by = self.by.length(self.unit, cx)?;
+        let first_line = match self.special {
+            None => None,
+            Some(Special::None) => Some(0),
+            Some(Special::FirstLine) => Some(by.ok_or(())?),
+            Some(Special::Hanging) => Some(-by.ok_or(())?),
+        };
+        Ok((left, right, first_line))
+    }
 }
+
+/// The left, right and first-line indents of the fields in twips.
+pub(super) type Indents = (Option<i32>, Option<i32>, Option<i32>);
 
 impl EditorShell {
     pub(super) fn open_indentation(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fill_indentation(state, window, cx);
+        focus_field(&self.dialogs.indentation.left.input, window, cx);
+    }
+
+    /// Fills the indentation's fields from the paragraphs' indents, for Indentation options and
+    /// for the Paragraph dialog.
+    pub(super) fn fill_indentation(
         &mut self,
         state: &ChromeState,
         window: &mut Window,
@@ -95,7 +125,6 @@ impl EditorShell {
         form.left.show(format.indent_start_twips, unit, window, cx);
         form.right.show(format.indent_end_twips, unit, window, cx);
         form.by.show(by, unit, window, cx);
-        focus_field(&form.left.input, window, cx);
     }
 
     fn pick_special(&mut self, special: Special, window: &mut Window, cx: &mut Context<Self>) {
@@ -110,18 +139,7 @@ impl EditorShell {
     }
 
     pub(super) fn apply_indentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = &self.dialogs.indentation;
-        let left = form.left.length(form.unit, cx);
-        let right = form.right.length(form.unit, cx);
-        let by = form.by.length(form.unit, cx);
-        let first_line = match (form.special, by) {
-            (_, Err(())) => Err(()),
-            (None, _) => Ok(None),
-            (Some(Special::None), _) => Ok(Some(0)),
-            (Some(Special::FirstLine), Ok(by)) => by.map(Some).ok_or(()),
-            (Some(Special::Hanging), Ok(by)) => by.map(|by| Some(-by)).ok_or(()),
-        };
-        let (Ok(left_twips), Ok(right_twips), Ok(first_line_twips)) = (left, right, first_line)
+        let Ok((left_twips, right_twips, first_line_twips)) = self.dialogs.indentation.indents(cx)
         else {
             self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;

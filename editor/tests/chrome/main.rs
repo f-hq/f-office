@@ -930,7 +930,9 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
         ),
         UiDialog::TableProperties => (DIALOG, Some(UiDialog::Indentation)),
         UiDialog::Indentation => (DIALOG, Some(UiDialog::CustomSpacing)),
-        UiDialog::CustomSpacing => (DIALOG, Some(UiDialog::WordCount)),
+        UiDialog::CustomSpacing => (DIALOG, Some(UiDialog::Font)),
+        UiDialog::Font => (DIALOG, Some(UiDialog::Paragraph)),
+        UiDialog::Paragraph => (DIALOG, Some(UiDialog::WordCount)),
         UiDialog::WordCount => (DIALOG, Some(UiDialog::MenuSearch)),
         UiDialog::MenuSearch => (DIALOG, Some(UiDialog::KeyboardShortcuts)),
         UiDialog::KeyboardShortcuts => (DIALOG, Some(UiDialog::CommentDraft)),
@@ -1439,6 +1441,37 @@ fn every_menu_fits_the_small_windows(cx: &mut TestAppContext) {
             );
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
+        }
+    }
+}
+
+/// Every dialog of the view that draws over the document, which the walk of `closing` names,
+/// opens whole inside a small window and a common one, and Escape gives the document the
+/// keyboard again.
+#[gpui::test]
+fn every_dialog_fits_the_small_windows(cx: &mut TestAppContext) {
+    let (_, doc, cx) = open(cx, 768.0, ALL_HOST);
+    for (width, height) in [(768.0, 600.0), (1280.0, 720.0)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let mut next = Some(UiDialog::FocusTitle);
+        while let Some(dialog) = next {
+            let (closes, after) = closing(dialog);
+            next = after;
+            let Closing::OutsideOrEscape(selector) = closes else {
+                continue;
+            };
+            show(&doc, dialog, cx);
+            let surface = bounds(cx, selector);
+            assert!(
+                surface.left() >= px(0.0)
+                    && surface.top() >= px(0.0)
+                    && surface.right() <= px(width)
+                    && surface.bottom() <= px(height),
+                "{dialog:?} at {width} by {height}: {surface:?}"
+            );
+            cx.simulate_keystrokes("escape");
+            assert_closed(&doc, selector, &format!("Escape in {dialog:?}"), cx);
         }
     }
 }

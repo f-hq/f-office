@@ -6,7 +6,7 @@
 //! formatting of the source, never the values that they resolve to.
 
 use f_office::transaction::{BuiltInStyle, EditRange, ListKind, TabStopKind};
-use f_office::{Alignment, LineSpacing};
+use f_office::{Alignment, LineSpacing, Strike};
 
 use super::*;
 
@@ -671,4 +671,100 @@ fn the_word_count_counts_the_selection_or_the_body_at_a_caret() {
     assert_eq!(session.word_count().words, 1);
     select(&mut session, 0, 5, 5);
     assert_eq!(session.word_count(), three);
+}
+
+#[test]
+fn the_font_dialog_s_changes_write_only_their_own_properties_in_one_step() {
+    let mut session = styled("<w:p><w:r><w:t>Some text</w:t></w:r></w:p>");
+    select(&mut session, 0, 0, 4);
+    let changes = FontChanges {
+        strike: Some(true),
+        small_caps: Some(true),
+        size_half_pt: Some(28),
+        ..FontChanges::default()
+    };
+    run(&mut session, EditorCommand::ChangeFont(changes));
+    let xml = paragraph_xml(&session, 0);
+    assert!(
+        xml.contains("<w:strike/>")
+            && xml.contains("<w:smallCaps/>")
+            && xml.contains(r#"<w:sz w:val="28"/>"#),
+        "{xml}"
+    );
+    assert!(
+        ["w:dstrike", "<w:caps", "<w:b/>", "<w:b "]
+            .iter()
+            .all(|left| !xml.contains(left)),
+        "the formats that the person left are not written: {xml}"
+    );
+    let format = session.selection_format();
+    assert_eq!(
+        (
+            format.strike_kind,
+            format.small_caps,
+            format.font_size_half_pt
+        ),
+        (Some(Strike::Single), TriState::On, Some(28))
+    );
+    run(&mut session, EditorCommand::Undo);
+    assert!(
+        !paragraph_xml(&session, 0).contains("w:strike"),
+        "one undo step takes the apply back"
+    );
+
+    let too_large = FontChanges {
+        size_half_pt: Some(3278),
+        ..FontChanges::default()
+    };
+    assert!(
+        session
+            .dispatch(EditorCommand::ChangeFont(too_large))
+            .is_err(),
+        "a size above 1638 points is refused"
+    );
+    assert_eq!(
+        session.dispatch(EditorCommand::ChangeFont(FontChanges::default())),
+        Ok(CommandOutcome::NoOp)
+    );
+}
+
+#[test]
+fn the_paragraph_dialog_s_changes_write_only_their_own_properties_in_one_step() {
+    let mut session = styled("<w:p><w:r><w:t>Text</w:t></w:r></w:p>");
+    select(&mut session, 0, 1, 1);
+    let changes = ParagraphChanges {
+        alignment: Some(Alignment::Center),
+        left_twips: Some(720),
+        space_after_twips: Some(480),
+        keep_with_next: Some(true),
+        ..ParagraphChanges::default()
+    };
+    run(&mut session, EditorCommand::ChangeParagraph(changes));
+    let xml = paragraph_xml(&session, 0);
+    assert!(
+        xml.contains(r#"<w:jc w:val="center"/>"#)
+            && xml.contains("<w:keepNext/>")
+            && xml.contains(r#"w:after="480""#),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("w:before=") && !xml.contains("widowControl"),
+        "the formats that the person left are not written: {xml}"
+    );
+    let format = session.selection_format();
+    assert_eq!(
+        (
+            format.alignment,
+            format.indent_start_twips,
+            format.keep_with_next
+        ),
+        (Some(Alignment::Center), Some(720), true)
+    );
+    run(&mut session, EditorCommand::Undo);
+    let format = session.selection_format();
+    assert_eq!(
+        (format.alignment, format.keep_with_next),
+        (Some(Alignment::Start), false),
+        "one undo step takes the apply back"
+    );
 }

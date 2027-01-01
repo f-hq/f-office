@@ -1,6 +1,7 @@
 //! What the view shows over and between the pages: the formatting marks, and the pages without
 //! the white space between them. Each leaves the document as it is, reads a page only once for
-//! a layout, and keeps the keyboard in the document.
+//! a layout, and keeps the keyboard in the document. The matrix of the modes and the roles checks
+//! the style box, the commands that edit, and the page menu with the dialogs that it opens.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,19 +10,19 @@ use std::time::Duration;
 use f_office_docs::{FormattingMark, FormattingMarkKind};
 use f_office_editor::contract::{
     DocHost, EditingAccess, EditingMode, EditorCommand, EditorViewState, HeaderPages, HostAction,
-    HostCapabilities, NullHost, Rect, StoryKey, SyncStatus, ZoomLevel,
+    HostCapabilities, NullHost, Rect, StoryKey, SyncStatus, UiDialog, ZoomLevel,
 };
 use f_office_editor::host::AppHost;
-use f_office_editor::view::EditorView;
+use f_office_editor::view::{EditorView, PageMenuItem};
 use f_office_editor::work::view_work;
 use gpui::{
-    App, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px,
+    App, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    Point, TestAppContext, VisualTestContext, point, px, size,
 };
 
 use crate::support::{
-    ShellRig, built, can_undo, dispatch, open_shell, open_shell_of, place_caret, secondary_key,
-    text, typed,
+    ShellRig, built, can_undo, dispatch, open_shell, open_shell_of, place_caret, plain,
+    secondary_key, select, text, typed,
 };
 
 /// A host whose room gives the person the role that the test sets.
@@ -344,6 +345,114 @@ fn the_style_box_names_the_style_in_every_story_and_mode(cx: &mut TestAppContext
                 if bold {
                     dispatch(view, cx, EditorCommand::ToggleBold);
                 }
+            }
+        }
+    }
+}
+
+/// Whether `bounds` lie whole inside a window of `width` by `height` pixels.
+fn inside(bounds: gpui::Bounds<Pixels>, (width, height): (f32, f32)) -> bool {
+    bounds.left() >= px(0.0)
+        && bounds.top() >= px(0.0)
+        && bounds.right() <= px(width)
+        && bounds.bottom() <= px(height)
+}
+
+/// Whether the document has the keyboard.
+fn in_document(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window))
+}
+
+/// The state and role matrix of the page menu and of the dialogs that it opens: in each mode and
+/// role, in a small window and a common one, Shift+F10's menu opens whole inside the window with
+/// its search field at its top, its items that change the document are on exactly where the mode
+/// allows edits while Copy stays on, the Font and Paragraph dialogs that its searched items open
+/// fit the window, and Escape gives the document the keyboard after each of them.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_page_menu_and_its_dialogs_fit_in_every_mode_and_role(cx: &mut TestAppContext) {
+    let host = RoleHost::default();
+    let role = host.access.clone();
+    let (rig, cx) = open_shell_of(cx, &plain(&["one two three"]), host);
+    let view = &rig.view;
+    for window in [(768.0, 600.0), (1280.0, 720.0)] {
+        cx.simulate_resize(size(px(window.0), px(window.1)));
+        cx.run_until_parked();
+        for (access, mode) in [
+            (EditingAccess::Edit, EditingMode::Editing),
+            (EditingAccess::Edit, EditingMode::Suggesting),
+            (EditingAccess::Edit, EditingMode::Viewing),
+            (EditingAccess::Comment, EditingMode::Suggesting),
+            (EditingAccess::View, EditingMode::Viewing),
+        ] {
+            let take_role = |access, cx: &mut VisualTestContext| {
+                role.set(access);
+                rig.hosted.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            };
+            take_role(EditingAccess::Edit, cx);
+            dispatch(
+                view,
+                cx,
+                EditorCommand::SetEditingMode(EditingMode::Editing),
+            );
+            take_role(access, cx);
+            dispatch(view, cx, EditorCommand::SetEditingMode(mode));
+            let cell = format!("{access:?}, {mode:?}, {window:?}");
+            select(view, cx, 4, 7);
+            cx.simulate_keystrokes("shift-f10");
+            cx.run_until_parked();
+            let menu = cx.debug_bounds("keyboard-page-menu");
+            let menu = menu.unwrap_or_else(|| panic!("{cell}: the menu opens"));
+            assert!(inside(menu, window), "{cell}: the menu at {menu:?}");
+            let field = cx.debug_bounds("page-menu-search");
+            let field = field.unwrap_or_else(|| panic!("{cell}: the menu has its field"));
+            assert!(
+                field.top() >= menu.top() && field.bottom() <= menu.bottom(),
+                "{cell}: the field at {field:?} in the menu at {menu:?}"
+            );
+            let edits = mode != EditingMode::Viewing;
+            let items: Vec<(PageMenuItem, bool)> = view.read_with(cx, |view, _| {
+                view.page_menu().into_iter().flatten().collect()
+            });
+            assert!(
+                items.iter().any(|(item, _)| *item == PageMenuItem::Font),
+                "{cell}: {items:?}"
+            );
+            for (item, on) in &items {
+                let expected = *item == PageMenuItem::Copy || edits;
+                assert_eq!(*on, expected, "{cell}: {item:?}");
+            }
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(
+                !view.read_with(cx, |view, _| view.page_menu_open()),
+                "{cell}"
+            );
+            assert!(in_document(view, cx), "{cell}: Escape in the menu");
+            if !edits {
+                continue;
+            }
+            for (words, dialog) in [("font", UiDialog::Font), ("para", UiDialog::Paragraph)] {
+                cx.simulate_keystrokes("shift-f10");
+                cx.run_until_parked();
+                cx.simulate_input(words);
+                cx.simulate_keystrokes("enter");
+                cx.run_until_parked();
+                let open = rig
+                    .shell
+                    .read_with(cx, |shell, cx| shell.state(cx).view.active_dialog);
+                assert_eq!(open, Some(dialog), "{cell}: {words:?} and Enter");
+                let surface = cx.debug_bounds("dialog");
+                let surface = surface.unwrap_or_else(|| panic!("{cell}: {dialog:?} is drawn"));
+                assert!(inside(surface, window), "{cell}: {dialog:?} at {surface:?}");
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+                let open = rig
+                    .shell
+                    .read_with(cx, |shell, cx| shell.state(cx).view.active_dialog);
+                assert_eq!(open, None, "{cell}: Escape in {dialog:?}");
+                assert!(in_document(view, cx), "{cell}: Escape in {dialog:?}");
             }
         }
     }

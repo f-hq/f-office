@@ -1,5 +1,5 @@
-//! The dialogs: Page setup, Word count, Indentation options, Custom spacing, Table properties,
-//! Keyboard shortcuts and Search the menus.
+//! The dialogs: Page setup, Word count, Indentation options, Custom spacing, Word's Font and
+//! Paragraph dialogs, Table properties, Keyboard shortcuts and Search the menus.
 //!
 //! The view's state says which dialog is open ([`UiDialog`]); the chrome draws it over the
 //! window. Each dialog is modal: it takes the focus into its first field, closes with Escape,
@@ -9,16 +9,20 @@
 //! message and keeps the dialog open.
 
 mod alt_text;
+mod font;
 mod indentation;
 mod menu_search;
 mod page_setup;
+mod paragraph;
 mod shortcuts;
 mod spacing;
 mod table_properties;
 mod word_count;
 
+pub use font::{Effect, FontStyle};
 pub use menu_search::{menu_matches, menu_matches_for, menu_path_for};
 pub use page_setup::{PAPER_SIZES, PaperSize, paper_size_of};
+pub use paragraph::pagination_box_id;
 pub use shortcuts::{ShortcutLine, matches_words, shortcut_sections, shortcut_sections_for};
 pub use spacing::{SpacingChoice, spacing_choice};
 
@@ -56,6 +60,8 @@ pub(super) fn is_modal(dialog: Option<UiDialog>) -> bool {
                 | UiDialog::WordCount
                 | UiDialog::Indentation
                 | UiDialog::CustomSpacing
+                | UiDialog::Font
+                | UiDialog::Paragraph
                 | UiDialog::TableProperties
                 | UiDialog::KeyboardShortcuts
                 | UiDialog::MenuSearch
@@ -71,6 +77,8 @@ pub(super) struct DialogsState {
     page_setup: page_setup::PageSetupForm,
     indentation: indentation::IndentationForm,
     spacing: spacing::SpacingForm,
+    font: font::FontForm,
+    paragraph: paragraph::ParagraphForm,
     table_properties: table_properties::TablePropertiesForm,
     shortcuts: shortcuts::ShortcutsForm,
     menu_search: menu_search::MenuSearchForm,
@@ -89,6 +97,8 @@ impl DialogsState {
             page_setup: page_setup::PageSetupForm::new(window, cx),
             indentation: indentation::IndentationForm::new(window, cx),
             spacing: spacing::SpacingForm::new(window, cx),
+            font: font::FontForm::new(window, cx),
+            paragraph: paragraph::ParagraphForm::default(),
             table_properties: table_properties::TablePropertiesForm::new(window, cx),
             shortcuts: shortcuts::ShortcutsForm::new(window, cx),
             menu_search: menu_search::MenuSearchForm::new(window, cx),
@@ -204,6 +214,13 @@ fn focus_field(input: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// The value of a format that the person changed in a dialog, which an apply sets: `shown` when
+/// it differs from `opened`, the value that the dialog opened with; none when it is equal, or
+/// when the field is empty and so keeps the text's own.
+fn changed<T: PartialEq>(opened: Option<T>, shown: Option<T>) -> Option<T> {
+    if opened == shown { None } else { shown }
+}
+
 /// A field's text.
 fn text_of(input: &Entity<InputState>, cx: &App) -> SharedString {
     input.read(cx).value()
@@ -297,6 +314,8 @@ impl EditorShell {
             UiDialog::PageSetup => self.open_page_setup(state, window, cx),
             UiDialog::Indentation => self.open_indentation(state, window, cx),
             UiDialog::CustomSpacing => self.open_spacing(state, window, cx),
+            UiDialog::Font => self.open_font(state, window, cx),
+            UiDialog::Paragraph => self.open_paragraph(state, window, cx),
             UiDialog::TableProperties => self.open_table_properties(state, window, cx),
             UiDialog::KeyboardShortcuts => self.open_shortcuts(window, cx),
             UiDialog::MenuSearch => self.open_menu_search(window, cx),
@@ -317,6 +336,8 @@ impl EditorShell {
             Some(UiDialog::PageSetup) => self.apply_page_setup(window, cx),
             Some(UiDialog::Indentation) => self.apply_indentation(window, cx),
             Some(UiDialog::CustomSpacing) => self.apply_spacing(window, cx),
+            Some(UiDialog::Font) => self.apply_font(window, cx),
+            Some(UiDialog::Paragraph) => self.apply_paragraph(window, cx),
             Some(UiDialog::TableProperties) => self.apply_table_properties(window, cx),
             Some(UiDialog::MenuSearch) => self.run_menu_search_row(None, window, cx),
             Some(UiDialog::AltText) => self.apply_alt_text(window, cx),
@@ -379,6 +400,18 @@ impl EditorShell {
                 400.0,
                 self.render_spacing(cx),
                 self.ok_cancel(t(cx, MessageKey::CommonApply), cx),
+            ),
+            UiDialog::Font => (
+                t(cx, MessageKey::EditorDialogFontTitle),
+                460.0,
+                self.render_font(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::Paragraph => (
+                t(cx, MessageKey::EditorDialogParagraphTitle),
+                680.0,
+                self.render_paragraph(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::TableProperties => (
                 t(cx, MessageKey::EditorDialogTablePropertiesTitle),

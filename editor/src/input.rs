@@ -67,6 +67,10 @@ pub enum PageMenuItem {
     PasteWithoutFormatting,
     /// Deletes the selection.
     Delete,
+    /// Opens Word's Font dialog for the text that the selection formats.
+    Font,
+    /// Opens Word's Paragraph dialog for the selected paragraphs.
+    Paragraph,
     /// Opens the link popover to link the selection or the word at the caret.
     InsertLink,
     /// Hands the host the address of the link at the caret to open.
@@ -165,6 +169,8 @@ impl PageMenuItem {
             Self::MergeFormatting => MessageKey::EditorPasteMerge,
             Self::PasteWithoutFormatting => MessageKey::EditorCmdPasteWithoutFormatting,
             Self::Delete => MessageKey::CommonDelete,
+            Self::Font => MessageKey::EditorCmdFontDialog,
+            Self::Paragraph => MessageKey::EditorCmdParagraphDialog,
             Self::InsertLink => MessageKey::EditorLinkInsert,
             Self::OpenLink(_) => MessageKey::CommonOpenLink,
             Self::CopyLink => MessageKey::CommonCopyLink,
@@ -933,7 +939,13 @@ impl EditorView {
         if selected && session.selection().cells.is_none() {
             clipboard_group.push((PageMenuItem::Delete, edits));
         }
-        let mut groups = vec![clipboard_group];
+        let mut groups = vec![
+            clipboard_group,
+            vec![
+                (PageMenuItem::Font, edits),
+                (PageMenuItem::Paragraph, edits),
+            ],
+        ];
         groups.extend(self.review_menu(edits));
         let mut link = link;
         link.push((PageMenuItem::NewComment, edits));
@@ -1120,6 +1132,8 @@ impl EditorView {
             PageMenuItem::FixedColumnWidth => EditorCommand::EditTable(TableEdit::FixedColumnWidth),
             PageMenuItem::Border(item) => border_command(item),
             PageMenuItem::TableProperties => EditorCommand::OpenTableProperties,
+            PageMenuItem::Font => EditorCommand::OpenFont,
+            PageMenuItem::Paragraph => EditorCommand::OpenParagraph,
             PageMenuItem::GoToFootnote | PageMenuItem::GoToEndnote => EditorCommand::LeaveStory,
         };
         if self.dispatch(command, cx).is_ok() {

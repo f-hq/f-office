@@ -1710,6 +1710,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
     for app_state in states()
         .into_iter()
         .chain(on_page::states())
+        .chain(on_page::menu_and_dialog_states())
         .chain(page_view::states())
         .chain(word_gestures::states())
         .chain(steps::states())

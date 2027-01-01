@@ -5,12 +5,12 @@
 
 use f_office_editor::contract::{EditingMode, EditorCommand, TableEdit, TablePart};
 use gpui::{
-    AppContext as _, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseMoveEvent,
-    PlatformInput, Point, point, px,
+    AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseMoveEvent, PlatformInput,
+    Point, point, px,
 };
 
-use super::on_page::{dispatch, drag, in_window, press};
-use super::{AppState, OpenApp, PARAGRAPHS, ThemeMode, offset, run, select, settle, state};
+use super::on_page::{dispatch, drag, in_window, key, press};
+use super::{AppState, OpenApp, PARAGRAPHS, ThemeMode, offset, run, select, state};
 
 /// The texts of the table's cells, a row to a line.
 const CELLS: [[&str; 3]; 3] = [
@@ -160,16 +160,6 @@ fn insert_table(cx: &mut HeadlessAppContext, app: &OpenApp) {
         "the table holds its text"
     );
     assert!(body.contains(PARAGRAPHS[2]), "the rest of the plan follows");
-}
-
-/// Presses `name`, a key of GPUI's notation.
-fn key(cx: &mut HeadlessAppContext, app: &OpenApp, name: &'static str) {
-    let keystroke = Keystroke::parse(name).expect("a key");
-    cx.update_window(app.handle, |_, window, cx| {
-        window.dispatch_keystroke(keystroke, cx);
-    })
-    .expect("the window takes the key");
-    settle(cx, app.handle);
 }
 
 /// Moves the pointer to `at` with no button held.
