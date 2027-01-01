@@ -440,17 +440,18 @@ pub(super) fn dump_stories(source: &SourceDocument) -> String {
     writeln!(out, "last section {section}").unwrap();
     out.push_str(&dump_moves(source));
     out.push_str(&dump_fields(source));
+    // Two copies may hold the drawings beside one paragraph in another order, which no page shows.
+    let mut boxes = Vec::new();
     for story in source.stories() {
         if matches!(story, StoryKey::TextBox(_)) && seen.insert(story) {
-            out.push_str("text box\n");
-            dump_blocks(
-                source,
-                &source.story_blocks(story),
-                1,
-                (&mut out, &mut seen),
-            );
+            let mut own = String::from("text box\n");
+            let blocks = source.story_blocks(story);
+            dump_blocks(source, &blocks, 1, (&mut own, &mut seen));
+            boxes.push(own);
         }
     }
+    boxes.sort();
+    out.push_str(&boxes.concat());
     out
 }
 
