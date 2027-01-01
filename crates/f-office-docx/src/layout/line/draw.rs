@@ -3313,7 +3313,7 @@ impl Layout<'_> {
         };
         let bold_half = if bold_shift > Length::ZERO {
             let em = i64::from(face.metrics.units_per_em.max(1));
-            face.scale((em / crate::params::SYNTHETIC_BOLD_PARTS) / 2)
+            face.scale_to((em / crate::params::SYNTHETIC_BOLD_PARTS) / 2, glyphs.size)
         } else {
             Length::ZERO
         };
@@ -3324,7 +3324,7 @@ impl Layout<'_> {
             .ideograph_frame(face.font)
             .map(|(bottom, top)| face.scale(i64::midpoint(i64::from(bottom), i64::from(top))));
         let across =
-            decisions::upright_across(quirks, device, (face.size, axis, middle), bold_half);
+            decisions::upright_across(quirks, device, (glyphs.size, axis, middle), bold_half);
         let shift = kind.shift();
         upright_east_asian(glyphs, across, turn, |glyph, index| {
             let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));

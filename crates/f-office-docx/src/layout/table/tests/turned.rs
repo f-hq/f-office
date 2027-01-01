@@ -1063,8 +1063,8 @@ fn measure_turned_across_dots(dir: &str, font: &ConfigurableVertFont, hp: u32, b
 }
 
 #[test]
-fn stand_upright_uses_nominal_size_and_synthetic_bold_across_shift() {
-    // SimSun 10.5 pt (87.5 -> 88 dots): regular R(88/2) - R(88*92/256) = 12, bold 13 (+1);
+fn stand_upright_applies_synthetic_bold_across_shift() {
+    // SimSun 12 pt (100 dots): regular R(100/2) - R(100*92/256) = 14, bold R(100*130/256) - 36 = 15 (+1);
     // 36 pt (300 dots): regular 42, bold 44 (+2).
     let simsun = ConfigurableVertFont {
         upm: 256,
@@ -1084,8 +1084,8 @@ fn stand_upright_uses_nominal_size_and_synthetic_bold_across_shift() {
         strokes: false,
     };
     for dir in ["tbRlV", "lrTbV"] {
-        assert_eq!(measure_turned_across_dots(dir, &simsun, 21, false), 12);
-        assert_eq!(measure_turned_across_dots(dir, &simsun, 21, true), 13);
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 24, false), 14);
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 24, true), 15);
         assert_eq!(measure_turned_across_dots(dir, &simsun, 72, false), 42);
         assert_eq!(measure_turned_across_dots(dir, &simsun, 72, true), 44);
         assert_eq!(measure_turned_across_dots(dir, &biz_ud, 72, false), 36);
@@ -1113,7 +1113,7 @@ fn stand_upright_uses_integer_design_unit_midpoints() {
         16
     );
 
-    // Microsoft YaHei win (2167, 536) -> (2167-536)/2 = 815 (gives 12 at 14 pt, 26 at 30 pt).
+    // Microsoft YaHei win (2167, 536) -> (2167-536)/2 = 815 (gives 26 at 30 pt, 29 at 33 pt).
     let yahei = ConfigurableVertFont {
         upm: 2048,
         script_top: 2167,
@@ -1122,8 +1122,8 @@ fn stand_upright_uses_integer_design_unit_midpoints() {
         widens: false,
         strokes: false,
     };
-    assert_eq!(measure_turned_across_dots("tbRlV", &yahei, 28, false), 12);
     assert_eq!(measure_turned_across_dots("tbRlV", &yahei, 60, false), 26);
+    assert_eq!(measure_turned_across_dots("tbRlV", &yahei, 66, false), 29);
 }
 
 struct ProportionalVertFont;
