@@ -5339,6 +5339,14 @@ fn stretches_the_picture_of_a_part_and_keeps_the_height_of_a_stretched_box() {
         (drawn.width, drawn.height, drawn.fits_text),
         (pt(60), pt(40), false)
     );
+    // A group of 200.5 pt whose box has the whole points of its extent: its parts stretch to the
+    // box, and a box still fits its text.
+    let exact = Floating {
+        exact_extent: Some((pt(200) + Length::from_half_points(1).unwrap(), pt(100))),
+        ..group.clone()
+    };
+    let (place, fitting) = super::PartStretch::of(&exact, written).part((pt(401), pt(50)), &part);
+    assert_eq!((place, fitting.fits_text), ((pt(400), pt(50)), true));
     let picture = drawn.picture.as_ref().unwrap();
     assert_eq!(
         (picture.left, picture.top, picture.width, picture.height),

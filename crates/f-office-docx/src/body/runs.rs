@@ -1799,7 +1799,9 @@ fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
     // A shape takes the same room, and shows its look and its text box in its box.
     let shape = picture
         .is_none()
-        .then(|| crate::floating::read_inline_shape(reader, inline, cx, cy))
+        .then(|| {
+            crate::floating::read_inline_shape(reader, inline, (cx, cy), (raw_width, raw_height))
+        })
         .flatten()
         .map(|shape| InlineDrawing {
             width,

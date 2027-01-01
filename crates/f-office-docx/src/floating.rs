@@ -1204,12 +1204,13 @@ fn keep_text_flow_of_shapes(floating: &mut Floating) {
 }
 
 /// Reads the shape (`wps:wsp`) of an inline drawing (`wp:inline`) as a drawing of `width` by
-/// `height` without a place of its own, or gives `None` when the drawing holds no shape.
+/// `height`, the whole twips of its extent `exact`, without a place of its own, or gives `None`
+/// when the drawing holds no shape.
 pub(crate) fn read_inline_shape(
     reader: &mut PartReader,
     inline: NodeId,
-    width: Length,
-    height: Length,
+    (width, height): (Length, Length),
+    exact: (Length, Length),
 ) -> Option<Floating> {
     let doc = reader.doc;
     let data = doc
@@ -1218,6 +1219,7 @@ pub(crate) fn read_inline_shape(
     let mut floating = Floating {
         width,
         height,
+        exact_extent: Some(exact),
         alt: crate::picture::alternative_text(doc, inline),
         ..Floating::in_part(reader.part())
     };
@@ -2151,7 +2153,8 @@ mod tests {
         let doc = drawing("inline", CANVAS);
         let mut reader = PartReader::new(&doc);
         let node = doc.child(doc.root().unwrap(), WP, "inline").unwrap();
-        let shape = super::read_inline_shape(&mut reader, node, Length::ZERO, Length::ZERO);
+        let shape =
+            super::read_inline_shape(&mut reader, node, Default::default(), Default::default());
         assert!(shape.is_none());
         assert_eq!(reader.skipped_drawings(), skipped);
     }
@@ -2359,9 +2362,13 @@ mod tests {
         );
         let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
         let node = doc.child(doc.root().unwrap(), WP, "inline").unwrap();
-        let group =
-            super::read_inline_shape(&mut PartReader::new(&doc), node, inches(2000), inches(1000))
-                .unwrap();
+        let group = super::read_inline_shape(
+            &mut PartReader::new(&doc),
+            node,
+            (inches(2000), inches(1000)),
+            (inches(2000), inches(1000)),
+        )
+        .unwrap();
         assert_eq!(group.parts.len(), 3);
         let (left, top, text_box) = &group.parts[0];
         assert_eq!((*left, *top), (inches(500), Length::ZERO));
@@ -2411,9 +2418,13 @@ mod tests {
         let inline = anchored.replace("wp:anchor", "wp:inline");
         let doc = Document::parse(inline.as_bytes(), &Limits::default()).unwrap();
         let node = doc.child(doc.root().unwrap(), WP, "inline").unwrap();
-        let inline_drawing =
-            super::read_inline_shape(&mut PartReader::new(&doc), node, inches(2000), inches(1000))
-                .unwrap();
+        let inline_drawing = super::read_inline_shape(
+            &mut PartReader::new(&doc),
+            node,
+            (inches(2000), inches(1000)),
+            (inches(2000), inches(1000)),
+        )
+        .unwrap();
         assert_eq!(inline_drawing.parts.len(), 4);
     }
 

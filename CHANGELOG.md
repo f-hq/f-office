@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Stretch the shapes, pictures and text boxes inside a drawing group or canvas to its relative size (`wp14:sizeRelH`, `wp14:sizeRelV`), as Word for Windows does (#21, thanks @siongkong).
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
