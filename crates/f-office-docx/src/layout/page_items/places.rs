@@ -108,16 +108,21 @@ impl ItemPlaces {
             .map(|cell| cell.finished.clone())
     }
 
-    /// The range among the finished page's items of the flat items `range`, when each of its
-    /// places and its end lie in one stretch outside every cell group; `None` when a cell's
-    /// group holds any.
+    /// The range among the finished page's items of the flat items `range`, when `range` is not
+    /// inverted and each of its places and its end lie in one stretch outside every cell group;
+    /// `None` when `range` is inverted or a cell's group holds any of its places.
     pub(in crate::layout) fn finished(&self, range: Range<usize>) -> Option<Range<usize>> {
+        if range.start > range.end {
+            return None;
+        }
         let at = self
             .stretches
             .partition_point(|stretch| stretch.last < range.start);
         let stretch = self.stretches.get(at)?;
-        (stretch.first <= range.start && range.end <= stretch.last)
-            .then(|| range.start - stretch.fewer..range.end - stretch.fewer)
+        if stretch.first > range.start || range.end > stretch.last {
+            return None;
+        }
+        Some(range.start.checked_sub(stretch.fewer)?..range.end.checked_sub(stretch.fewer)?)
     }
 }
 
@@ -222,5 +227,16 @@ mod tests {
         let body = BodyPlaces::new(3, places);
         assert_eq!(body.range(4..6), Some(5..7));
         assert_eq!(body.range(1..2), None);
+    }
+
+    #[test]
+    fn an_inverted_range_after_a_cell_has_no_place() {
+        let places = around_a_cell();
+        for (start, end) in [(5, 0), (7, 1), (6, 5)] {
+            assert_eq!(places.finished(start..end), None);
+        }
+        let body = BodyPlaces::new(3, places);
+        let inverted = 5;
+        assert_eq!(body.range(inverted..0), None);
     }
 }

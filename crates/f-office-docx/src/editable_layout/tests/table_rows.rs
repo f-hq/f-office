@@ -880,3 +880,62 @@ fn an_edit_that_moves_a_vertically_aligned_page_matches_a_layout_from_scratch() 
         assert_first_pages_match(&engine, &fresh, fresh.list.pages().len());
     }
 }
+
+/// An inline page or column break in a paragraph after a table splits that paragraph across
+/// pages while the first page holds clipped table cells: both opening and updating the paragraph
+/// keep the pages matching a layout from scratch.
+#[test]
+fn a_page_or_column_break_after_a_table_matches_a_layout_from_scratch() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let table = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc>"#,
+        r#"<w:p><w:r><w:t>Cell line one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Cell line two</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Cell line three</w:t></w:r></w:p>"#,
+        r#"</w:tc></w:tr></w:tbl>"#,
+    );
+    for kind in ["page", "column"] {
+        for broken_para in [
+            format!(r#"<w:p><w:r><w:t>Before</w:t><w:br w:type="{kind}"/></w:r></w:p>"#),
+            format!(
+                r#"<w:p><w:r><w:t>Before</w:t><w:br w:type="{kind}"/><w:t>After</w:t></w:r></w:p>"#
+            ),
+        ] {
+            let plain_para = "<w:p><w:r><w:t>Before after</w:t></w:r></w:p>";
+            let initial_docx = docx_of_main(
+                crate::testing::word_2013_document(&format!("{table}{plain_para}")),
+                "",
+            );
+            let broken_docx = docx_of_main(
+                crate::testing::word_2013_document(&format!("{table}{broken_para}")),
+                "",
+            );
+            let fresh = cold_layout_of(&broken_docx, &fonts, &art);
+
+            let opened = EditableLayoutEngine::open_bytes(
+                &broken_docx,
+                Options::default(),
+                (&fonts, &art),
+                None,
+            )
+            .unwrap();
+            assert_first_pages_match(&opened, &fresh, fresh.list.pages().len());
+
+            let mut engine = EditableLayoutEngine::open_bytes(
+                &initial_docx,
+                Options::default(),
+                (&fonts, &art),
+                None,
+            )
+            .unwrap();
+            let update = engine
+                .update_paragraph(1, &broken_para, (&fonts, &art))
+                .unwrap();
+            assert!(!update.fast_path, "{kind}: {update:?}");
+            assert_first_pages_match(&engine, &fresh, fresh.list.pages().len());
+        }
+    }
+}

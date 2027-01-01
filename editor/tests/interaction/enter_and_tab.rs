@@ -417,3 +417,49 @@ fn tab_moves_through_table_cells_and_adds_a_row_after_the_last(cx: &mut TestAppC
         "after the tab and the typing, one Undo takes the row away and gives back the caret in the last cell"
     );
 }
+
+/// Inserting a page break or column break inside a paragraph after a table (whose clipped cells
+/// shrink the first page's finished item count) lays out cleanly and undoes back to one page.
+#[gpui::test]
+fn page_and_column_breaks_after_table_do_not_panic_and_undo_cleanly(cx: &mut TestAppContext) {
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc>"#,
+        r#"<w:p><w:r><w:t>Row one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Row two</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Row three</w:t></w:r></w:p>"#,
+        r#"</w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t>Before after</w:t></w:r></w:p>"#,
+    );
+    let (view, cx) = open(cx, &crate::support::with_body(body));
+    let after_table = text(&view, cx)
+        .find("Before after")
+        .expect("trailing paragraph after table");
+
+    for command in [
+        EditorCommand::InsertPageBreak,
+        EditorCommand::InsertColumnBreak,
+    ] {
+        place_caret(&view, cx, after_table + "Before".len());
+        dispatch(&view, cx, command);
+        let (layout_error, pages) = view.read_with(cx, |view, _| {
+            (
+                view.doc().layout_error().map(str::to_owned),
+                view.viewport().page_count(),
+            )
+        });
+        assert_eq!(layout_error, None);
+        assert_eq!(pages, 2);
+
+        dispatch(&view, cx, EditorCommand::Undo);
+        let (layout_error, pages) = view.read_with(cx, |view, _| {
+            (
+                view.doc().layout_error().map(str::to_owned),
+                view.viewport().page_count(),
+            )
+        });
+        assert_eq!(layout_error, None);
+        assert_eq!(pages, 1);
+    }
+}

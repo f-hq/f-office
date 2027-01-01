@@ -3278,7 +3278,7 @@ impl Layout<'_> {
         );
         let (start_local_page, base_local_page, items_start, y_start, at_page_top) =
             self.slot_origin_coords(moved_wholly, breaks_before_items, &snap, page_after);
-        let flat_range = self.items.flat_range(items_start..items_end);
+        let flat_range = self.slot_flat_range(base_local_page, page_after, items_start..items_end);
         let (slot_notes, notes_ok) =
             self.build_slot_notes(para, section_index, &snap, breaks_before_items);
         let multipage = if page_after > snap.page && !moved_wholly && !breaks_before_items {
@@ -3355,7 +3355,7 @@ impl Layout<'_> {
             numbering,
             notes: slot_notes,
             multipage,
-            items_range: flat_range.unwrap_or(items_start..items_end),
+            items_range: flat_range.unwrap_or_default(),
             lines_range: (rec.line_offset + lines_start)..(rec.line_offset + lines_end),
             visual_top,
             visual_bottom,
@@ -3366,6 +3366,17 @@ impl Layout<'_> {
             div,
         };
         rec.slots.put(block_idx, slot);
+    }
+
+    fn slot_flat_range(
+        &self,
+        base_local_page: usize,
+        page_after: usize,
+        entries: Range<usize>,
+    ) -> Option<Range<usize>> {
+        (base_local_page == page_after)
+            .then(|| self.items.flat_range(entries))
+            .flatten()
     }
 
     fn classify_paragraph_break(
