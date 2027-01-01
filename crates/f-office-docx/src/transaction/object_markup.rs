@@ -186,7 +186,7 @@ type Cut = (Range<usize>, String);
 
 /// The reading of the markup of a drawing into its parts.
 struct Reading<'r, 'm> {
-    markup: &'r MarkupText<'m>,
+    reader: &'r MarkupText<'m>,
     number: String,
     values: [String; ObjectPart::ALL.len()],
     /// The stretches of the markup that give way in the shell, with what takes their place.
@@ -198,7 +198,7 @@ struct Reading<'r, 'm> {
 impl<'r, 'm> Reading<'r, 'm> {
     fn new(markup: &'r MarkupText<'m>) -> Self {
         Self {
-            markup,
+            reader: markup,
             number: String::new(),
             values: Default::default(),
             cuts: Vec::new(),
@@ -209,14 +209,14 @@ impl<'r, 'm> Reading<'r, 'm> {
     /// The attributes of the element `node` by their names, with their values as the markup holds
     /// them.
     fn attributes(&self, node: NodeId) -> Vec<(&'m str, &'m str)> {
-        let own = self.markup.attributes(node).into_iter();
+        let own = self.reader.attributes(node).into_iter();
         own.map(|own| (own.name, own.value)).collect()
     }
 
     /// The first child of `node` whose local name is one of `locals`.
     fn child(&self, node: NodeId, locals: &[&str]) -> Option<NodeId> {
-        let mut children = self.markup.children(node).into_iter();
-        children.find(|child| locals.contains(&self.markup.local(*child)))
+        let mut children = self.reader.children(node).into_iter();
+        children.find(|child| locals.contains(&self.reader.local(*child)))
     }
 
     /// Adds `piece` to the value of `part`, after the pieces before it.
@@ -238,8 +238,8 @@ impl<'r, 'm> Reading<'r, 'm> {
     /// `places`.
     fn cut_tag(&mut self, node: NodeId, own: &[(&str, &str)], places: &str) {
         let (name, end) = (
-            self.markup.qualified(node),
-            if self.markup.is_empty(node) {
+            self.reader.qualified(node),
+            if self.reader.is_empty(node) {
                 "/>"
             } else {
                 ">"
@@ -254,18 +254,18 @@ impl<'r, 'm> Reading<'r, 'm> {
             }
             tag + places + end
         };
-        let range = self.markup.tag(node);
+        let range = self.reader.tag(node);
         self.undeclared_cuts.push((range.clone(), write(false)));
         self.cuts.push((range, write(true)));
     }
 
     /// Reads the drawing.
     fn read(mut self) -> Option<ObjectMarkup> {
-        let drawing = self.markup.first("drawing")?;
+        let drawing = self.reader.first("drawing")?;
         let holder = self.child(drawing, &["anchor", "inline"])?;
         self.read_holder(holder)?;
         // Those that stand in another stretch went with it.
-        let mut declarations = self.markup.declarations();
+        let mut declarations = self.reader.declarations();
         declarations.retain(|own| {
             let mut cuts = self.undeclared_cuts.iter();
             !cuts.any(|(cut, _)| cut.contains(&own.start))
@@ -273,8 +273,8 @@ impl<'r, 'm> Reading<'r, 'm> {
         let declarations = declarations.into_iter().map(|own| (own, String::new()));
         self.undeclared_cuts.extend(declarations);
         Some(ObjectMarkup {
-            shell: self.markup.with_cuts(self.cuts),
-            undeclared_shell: self.markup.with_cuts(self.undeclared_cuts),
+            shell: self.reader.with_cuts(self.cuts),
+            undeclared_shell: self.reader.with_cuts(self.undeclared_cuts),
             number: self.number,
             values: self.values,
         })
@@ -283,9 +283,9 @@ impl<'r, 'm> Reading<'r, 'm> {
     /// Reads the inline or the anchor `holder` of the drawing.
     fn read_holder(&mut self, holder: NodeId) -> Option<()> {
         self.read_attributes(holder);
-        let children = self.markup.children(holder);
+        let children = self.reader.children(holder);
         let at = |name: &str| {
-            let mut locals = children.iter().map(|child| self.markup.local(*child));
+            let mut locals = children.iter().map(|child| self.reader.local(*child));
             locals.position(|local| local == name)
         };
         let (extent, own) = (at("extent")?, at("docPr")?);
@@ -303,14 +303,14 @@ impl<'r, 'm> Reading<'r, 'm> {
         // A size relative to an area of the page stands last.
         let mut relative = String::new();
         for child in children {
-            if matches!(self.markup.local(child), "sizeRelH" | "sizeRelV") {
-                let whole = self.markup.whole(child);
-                relative.push_str(self.markup.text(whole.clone()));
+            if matches!(self.reader.local(child), "sizeRelH" | "sizeRelV") {
+                let whole = self.reader.whole(child);
+                relative.push_str(self.reader.text(whole.clone()));
                 self.cut(whole, String::new());
             }
         }
         self.keep(ObjectPart::Size, 2, &relative);
-        let end = self.markup.content(holder).end;
+        let end = self.reader.content(holder).end;
         self.cut(end..end, place('m'));
         Some(())
     }
@@ -344,7 +344,7 @@ impl<'r, 'm> Reading<'r, 'm> {
         (extent, reach): (NodeId, Option<NodeId>),
         own: NodeId,
     ) {
-        let markup = self.markup;
+        let markup = self.reader;
         let start = markup.content(holder).start;
         let size = markup.whole(extent);
         let after = reach.map_or(size.end, |reach| markup.whole(reach).end);
@@ -375,9 +375,9 @@ impl<'r, 'm> Reading<'r, 'm> {
         let Some(content) = data.and_then(|data| self.child(data, &["pic", "wsp", "wgp"])) else {
             return;
         };
-        let is_picture = self.markup.local(content) == "pic";
-        for child in self.markup.children(content) {
-            match self.markup.local(child) {
+        let is_picture = self.reader.local(content) == "pic";
+        for child in self.reader.children(content) {
+            match self.reader.local(child) {
                 "blipFill" if is_picture => self.read_fill(child),
                 "spPr" | "grpSpPr" => self.read_shape(child),
                 _ => {}
@@ -390,14 +390,14 @@ impl<'r, 'm> Reading<'r, 'm> {
         let Some(blip) = self.child(fill, &["blip"]) else {
             return;
         };
-        let whole = self.markup.whole(blip);
-        self.keep(ObjectPart::Picture, 0, self.markup.text(whole.clone()));
+        let whole = self.reader.whole(blip);
+        self.keep(ObjectPart::Picture, 0, self.reader.text(whole.clone()));
         let places: String = ['i', 'j'].into_iter().map(place).collect();
         self.cut(whole, places);
-        for child in self.markup.children(fill) {
-            if self.markup.local(child) == "srcRect" {
-                let whole = self.markup.whole(child);
-                self.keep(ObjectPart::Crop, 0, self.markup.text(whole.clone()));
+        for child in self.reader.children(fill) {
+            if self.reader.local(child) == "srcRect" {
+                let whole = self.reader.whole(child);
+                self.keep(ObjectPart::Crop, 0, self.reader.text(whole.clone()));
                 self.cut(whole, String::new());
             }
         }
@@ -412,8 +412,8 @@ impl<'r, 'm> Reading<'r, 'm> {
         self.keep(ObjectPart::Turn, 0, take(&mut own, "rot").unwrap_or(""));
         self.cut_tag(transform, &own, &place('k'));
         if let Some(size) = self.child(transform, &["ext"]) {
-            let whole = self.markup.whole(size);
-            self.keep(ObjectPart::Size, 1, self.markup.text(whole.clone()));
+            let whole = self.reader.whole(size);
+            self.keep(ObjectPart::Size, 1, self.reader.text(whole.clone()));
             self.cut(whole, place('l'));
         }
     }
