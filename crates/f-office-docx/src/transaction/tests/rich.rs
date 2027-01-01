@@ -9,7 +9,7 @@ use f_office_opc::{Limits, Package};
 use f_office_units::Length;
 
 use super::super::{
-    BlockChange, BreakKind, Edit, EditPosition, EditRange, HistoryMode, PageOrientation,
+    BlockChange, BreakKind, Edit, EditPosition, EditRange, HistoryMode, PageOrientation, Refusal,
     SectionProperty, SectionStart, SourceDocument,
 };
 use super::package::{all_paragraphs, apply_checked, body, open, part_text, section, word_package};
@@ -293,6 +293,50 @@ fn a_picture_stands_in_its_text_line_with_the_caret_after_it() {
             "a\u{FFFC}".len(),
             Affinity::Before
         )))
+    );
+}
+
+/// A paragraph "a" followed by two tabs in Bob's tracked deletion.
+const DELETED_TABS: &str = concat!(
+    "<w:p><w:r><w:t>a</w:t></w:r>",
+    r#"<w:del w:id="3" w:author="Bob"><w:r><w:tab/><w:tab/></w:r></w:del></w:p>"#
+);
+
+#[test]
+fn a_picture_or_text_goes_beside_deleted_elements_only_where_the_document_shows_them() {
+    let original = word_package(DELETED_TABS, |builder| builder);
+    let mut source = open(&original);
+    let before = source.main().to_bytes();
+    let paragraph = all_paragraphs(&source)[0];
+    for offset in [2, 3] {
+        let at = EditPosition::new(paragraph, offset, Affinity::After);
+        let picture = Edit::InsertPicture {
+            at,
+            picture: square(),
+        };
+        let typed = Edit::ReplaceText {
+            range: EditRange::caret(at),
+            text: "x".to_owned(),
+        };
+        for edit in [picture, typed] {
+            let refused = source.apply(&[edit], None, HistoryMode::New);
+            assert_eq!(refused, Err(Refusal::NotEditable), "at {offset}");
+        }
+    }
+    assert_eq!(source.main().to_bytes(), before);
+    let applied = apply_checked(&original, |source| {
+        vec![Edit::InsertPicture {
+            at: EditPosition::new(all_paragraphs(source)[0], 1, Affinity::After),
+            picture: square(),
+        }]
+    });
+    let markup = body(&applied.source);
+    assert!(
+        markup.ends_with(concat!(
+            "</w:drawing></w:r>",
+            r#"<w:del w:id="3" w:author="Bob"><w:r><w:tab/><w:tab/></w:r></w:del></w:p>"#
+        )),
+        "{markup}"
     );
 }
 

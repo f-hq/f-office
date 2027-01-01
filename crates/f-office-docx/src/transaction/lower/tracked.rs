@@ -193,9 +193,9 @@ impl<'d> Work<'d> {
     }
 
     /// Inserts `text` at `at` as a tracked insertion: in the text of a `w:t` element by the
-    /// shared writer, and beside an element, in an empty paragraph or beside text that the
-    /// document does not show as it stands in an insertion of its own, with the properties of
-    /// the run there or of the paragraph's mark.
+    /// shared writer, and beside an element, in an empty paragraph or in or beside content that
+    /// the document does not show as it stands in an insertion of its own, with the properties
+    /// of the run there or of the paragraph's mark.
     fn insert_tracked(
         &mut self,
         map: &TextSourceMap,
@@ -221,9 +221,7 @@ impl<'d> Work<'d> {
                 self.write_cuts(map, at.paragraph, &[cut], stamp)
             }
             SourcePosition::Beside { element, after } => {
-                let container = self.part.parent(element).ok_or(Refusal::NotEditable)?;
-                let index = index_in_parent(&self.part, element).ok_or(Refusal::NotEditable)?;
-                self.insert_beside((container, index + usize::from(after)), text, stamp)
+                self.insert_by_element((element, after), text, stamp)
             }
             SourcePosition::Empty { paragraph } => {
                 let mark = w_child(&self.part, paragraph, "pPr")
@@ -234,9 +232,9 @@ impl<'d> Work<'d> {
         }
     }
 
-    /// Inserts `text` at `at`, a place in text that the document does not show as it stands,
-    /// such as deleted text, as a tracked insertion of its own beside that text: the text's
-    /// element, its run and the tracked change that holds it are split at the place.
+    /// Inserts `text` at `at`, a place in or beside content that the document does not show as
+    /// it stands, such as deleted text, as a tracked insertion of its own beside that content:
+    /// the text's element, its run and the tracked change that holds it are split at the place.
     fn insert_by_hidden(
         &mut self,
         map: &TextSourceMap,
@@ -244,16 +242,36 @@ impl<'d> Work<'d> {
         text: &str,
         stamp: RevisionStamp<'_>,
     ) -> Result<(), Refusal> {
-        let Some(SourcePosition::Text { node, .. }) = map.position(at.offset, at.affinity) else {
-            return Err(Refusal::NotEditable);
-        };
-        let (index, piece) = piece_of(map, node)?;
-        let element = piece.node;
-        let local = at.offset - piece.start;
-        check_unlocked(&self.part, element)?;
+        match map.position(at.offset, at.affinity) {
+            Some(SourcePosition::Text { node, .. }) => {
+                let (index, piece) = piece_of(map, node)?;
+                let element = piece.node;
+                let local = at.offset - piece.start;
+                check_unlocked(&self.part, element)?;
+                let container = self.part.parent(element).ok_or(Refusal::NotEditable)?;
+                let inner = self.split_piece(map, index, local)?;
+                self.insert_beside((container, inner), text, stamp)
+            }
+            Some(SourcePosition::Beside { element, after }) => {
+                check_unlocked(&self.part, element)?;
+                self.insert_by_element((element, after), text, stamp)
+            }
+            _ => Err(Refusal::NotEditable),
+        }
+    }
+
+    /// Inserts `text` before the element `element`, or after it when `after` holds, as a
+    /// tracked insertion of its own: the run and the tracked changes that hold the element are
+    /// split there.
+    fn insert_by_element(
+        &mut self,
+        (element, after): (NodeKey, bool),
+        text: &str,
+        stamp: RevisionStamp<'_>,
+    ) -> Result<(), Refusal> {
         let container = self.part.parent(element).ok_or(Refusal::NotEditable)?;
-        let inner = self.split_piece(map, index, local)?;
-        self.insert_beside((container, inner), text, stamp)
+        let index = index_in_parent(&self.part, element).ok_or(Refusal::NotEditable)?;
+        self.insert_beside((container, index + usize::from(after)), text, stamp)
     }
 
     /// Inserts `text` among the children of `container` at `index` as a tracked insertion of

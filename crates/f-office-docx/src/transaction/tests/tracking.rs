@@ -436,6 +436,28 @@ fn text_typed_at_the_end_of_deleted_text_goes_after_its_deletion() {
 }
 
 #[test]
+fn tracked_typing_between_deleted_elements_splits_the_deletion() {
+    let original = tracking(concat!(
+        "<w:p><w:r><w:t>a</w:t></w:r>",
+        r#"<w:del w:id="3" w:author="Bob"><w:r><w:tab/><w:tab/></w:r></w:del></w:p>"#
+    ));
+    let (body, text, caret) = tracked(&original, |source| Edit::ReplaceText {
+        range: EditRange::caret(EditPosition::new(
+            all_paragraphs(source)[0],
+            2,
+            Affinity::After,
+        )),
+        text: "x".to_owned(),
+    });
+    assert!(
+        body.contains("<w:r><w:tab/></w:r></w:del><w:ins "),
+        "{body}"
+    );
+    assert!(body.contains("<w:t>x</w:t></w:r></w:ins><w:del "), "{body}");
+    assert_eq!((text.as_str(), caret), ("a\tx\t", 3));
+}
+
+#[test]
 fn a_tracked_edit_refuses_deleted_text_and_elements_in_its_range() {
     let original = tracking(concat!(
         r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r>"#,

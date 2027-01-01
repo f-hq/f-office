@@ -931,8 +931,8 @@ impl<'d> Work<'d> {
         Err(Refusal::NotEditable)
     }
 
-    /// Whether an insertion may go at `place`: in the text of a `w:t` element that the
-    /// document shows as it stands, beside an element or at the end of an empty paragraph,
+    /// Whether an insertion may go at `place`: in the text of a `w:t` element or beside an
+    /// element that the document shows as it stands, or at the end of an empty paragraph,
     /// outside locked content.
     fn editable_place(&self, map: &TextSourceMap, place: SourcePosition) -> Result<bool, Refusal> {
         let node = match place {
@@ -943,7 +943,12 @@ impl<'d> Work<'d> {
                 }
                 element
             }
-            SourcePosition::Beside { element, .. } => element,
+            SourcePosition::Beside { element, .. } => {
+                if !self.is_shown(element) {
+                    return Ok(false);
+                }
+                element
+            }
             SourcePosition::Empty { paragraph } => paragraph,
         };
         check_unlocked(&self.part, node)?;
@@ -953,9 +958,12 @@ impl<'d> Work<'d> {
     /// Whether the text element `node` holds text that the document shows as it stands: a
     /// `w:t` element outside a deletion and outside text that a move took away.
     fn is_live(&self, node: NodeKey) -> bool {
-        if !self.part.is(node, W, "t") {
-            return false;
-        }
+        self.part.is(node, W, "t") && self.is_shown(node)
+    }
+
+    /// Whether the document shows the element `node` of a paragraph as it stands: it is
+    /// outside a deletion and outside content that a move took away.
+    fn is_shown(&self, node: NodeKey) -> bool {
         let mut at = self.part.parent(node);
         while let Some(parent) = at.filter(|parent| !self.part.is(*parent, W, "p")) {
             if self.part.is(parent, W, "del") || self.part.is(parent, W, "moveFrom") {
