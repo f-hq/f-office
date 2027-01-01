@@ -122,6 +122,7 @@ impl Work<'_> {
         let sequence = caption.sequence().ok_or(Refusal::InvalidValue)?;
         check_no_paragraph_break(&caption.text)?;
         let style = self.style_id(BuiltInStyle::Caption)?;
+        self.numbers.note_field();
         let text = |w: &str, keeps: bool| caption_markup(w, (&style, keeps), &sequence, caption);
         let paragraph = match caption.place {
             CaptionPlace::Above(block) => self.caption_paragraph(block, 0, &|w| text(w, true))?,

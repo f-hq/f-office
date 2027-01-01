@@ -56,6 +56,7 @@ impl Work<'_> {
                 if instruction.trim().is_empty() || fields.iter().any(|held| touched(&held.runs)) {
                     return Err(Refusal::InvalidValue);
                 }
+                self.numbers.note_field();
                 self.begin_field(*first, instruction)?;
                 self.end_field(*last)?;
             }
@@ -68,6 +69,9 @@ impl Work<'_> {
     /// Takes away each field that an edit made and whose result, or one of whose marks, the edits of
     /// the transaction removed from a paragraph.
     pub(super) fn drop_emptied_fields(&mut self) -> Result<(), Refusal> {
+        if !self.numbers.has_new_field() {
+            return Ok(());
+        }
         let number = self.part.number();
         let blocks = self.changes.blocks.iter().map(|change| change.node());
         let texts = self.changes.text.iter().map(|one| one.paragraph);

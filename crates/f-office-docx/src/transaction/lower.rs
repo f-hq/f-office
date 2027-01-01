@@ -1508,7 +1508,11 @@ impl<'d> Work<'d> {
             CaretMark::Kept
         };
         let boundary = self.boundary(paragraph, &map, at)?;
-        let fields = fields_of(&self.part, paragraph);
+        let fields = if self.numbers.has_new_field() {
+            fields_of(&self.part, paragraph)
+        } else {
+            Vec::new()
+        };
         let new = self.new_paragraph_after(paragraph, caret, at_end)?;
         let moving: Vec<NodeKey> = self.part.children(paragraph).skip(boundary).collect();
         for child in moving {

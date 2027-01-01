@@ -37,6 +37,8 @@ pub(crate) struct NextNumbers {
     paragraphs: Arc<BTreeSet<u32>>,
     /// The paragraph ID from which the next free one is looked for.
     paragraph: u32,
+    /// Whether an edit made a field since the source was read.
+    field: bool,
 }
 
 /// A paragraph ID that the text `name` gives, always the same one.
@@ -64,6 +66,7 @@ impl NextNumbers {
             annotation: None,
             paragraphs: Arc::default(),
             paragraph: 1,
+            field: false,
         };
         parts.into_iter().fold(numbers, Self::with_part)
     }
@@ -140,6 +143,17 @@ impl NextNumbers {
     /// Notes that an edit put a drawing with its own number into the document.
     pub(crate) fn note_drawing(&mut self) {
         self.drawing.get_or_insert(0);
+    }
+
+    /// Whether an edit may have made a field since the source was read: without one, no edit has a
+    /// field to take away with its result.
+    pub(crate) const fn has_new_field(&self) -> bool {
+        self.field
+    }
+
+    /// Notes that an edit made a field.
+    pub(crate) const fn note_field(&mut self) {
+        self.field = true;
     }
 
     /// The next annotation number: one above the largest, or 0; the numbers then give it no

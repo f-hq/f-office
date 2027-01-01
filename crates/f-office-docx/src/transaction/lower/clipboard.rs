@@ -430,6 +430,9 @@ impl Work<'_> {
             return self.paste_plain(range, &fragment.plain_text);
         }
         let parsed = parse_fragment_input(fragment, self.parts.limits())?;
+        if fragment.ooxml.contains("fldChar") {
+            self.numbers.note_field();
+        }
         self.paste_rich(range, &parsed, format)
     }
 

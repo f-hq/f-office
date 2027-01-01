@@ -8,8 +8,8 @@ use f_office_xml::NodeKey;
 use super::super::{
     AcrossAlign, AcrossFrom, AxisPlace, CaptionPlace, DownAlign, DownFrom, Edit, EditPosition,
     EditRange, GroupMember, HistoryMode, NewCaption, NewShape, NewTable, ObjectKind, ObjectPlace,
-    ObjectPosition, ObjectWrap, PictureBorder, PictureStyle, Refusal, ShapeKind, SourceDocument,
-    WrapPoint, WrapSides,
+    ObjectPosition, ObjectWrap, PasteFormat, PictureBorder, PictureStyle, Refusal, ShapeKind,
+    SourceDocument, WrapPoint, WrapSides,
 };
 use super::objects::{anchor, drawings, inches, inline, package, png, seen};
 use super::package::{
@@ -586,6 +586,52 @@ fn a_caption_goes_above_a_table_and_into_a_box_beside_a_floating_picture() {
         .collect();
     let held = source.object_properties(boxes[0]).unwrap();
     assert_eq!((held.width, held.wrap), (inches(200), ObjectWrap::Square));
+}
+
+/// The number of a caption that is pasted, split or deleted leaves no half of a field.
+#[test]
+fn an_edit_leaves_no_half_of_the_field_of_a_caption() {
+    let applied = apply_checked(&texts(), |source| {
+        let block = all_paragraphs(source)[0];
+        vec![caption("Figure", ": a", CaptionPlace::Below(block))]
+    });
+    // A new source of the file holds the field as its own; the paste brings a new one.
+    let mut source = open(&applied.bytes);
+    let paragraphs = all_paragraphs(&source);
+    let at = |paragraph, offset, side| EditPosition::new(paragraph, offset, side);
+    let whole = EditRange::new(
+        at(paragraphs[1], 0, Affinity::After),
+        at(paragraphs[1], 11, Affinity::Before),
+    );
+    let fragment = source.copy(whole).unwrap();
+    let range = EditRange::caret(at(paragraphs[3], 0, Affinity::After));
+    let format = PasteFormat::KeepSource;
+    let paste = Edit::Paste {
+        range,
+        fragment,
+        format,
+    };
+    apply(&mut source, paste).unwrap();
+    let new = |source: &SourceDocument| {
+        let fields = source.text_fields().into_iter();
+        fields.filter(|(_, field)| field.added).count()
+    };
+    assert_eq!((source.text_fields().len(), new(&source)), (2, 1));
+    let number = EditRange::new(
+        at(paragraphs[3], 7, Affinity::After),
+        at(paragraphs[3], 8, Affinity::Before),
+    );
+    let text = String::new();
+    apply(
+        &mut source,
+        Edit::ReplaceText {
+            range: number,
+            text,
+        },
+    )
+    .unwrap();
+    assert_eq!((source.text_fields().len(), new(&source)), (1, 0));
+    assert_eq!(body(&source).matches(r#"fldCharType="begin""#).count(), 1);
 }
 
 #[test]
