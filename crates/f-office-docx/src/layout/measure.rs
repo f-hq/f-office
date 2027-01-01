@@ -2295,7 +2295,7 @@ impl<'a> Layout<'a> {
         let mut frame = self.frame_with(resolved, dropped_lead);
         // A paragraph that names no East Asian language can break East Asian text in its least
         // width where its lines keep it whole.
-        let run_script = resolved.run.east_asian_script();
+        let run_script = resolved.run.kinsoku_script();
         if self.unnamed_east_asian_breaks(run_script) == decisions::UnnamedBreaks::LeastWidth {
             frame.kinsoku = self.kinsoku_with(
                 &resolved.props,
@@ -2611,7 +2611,7 @@ impl<'a> Layout<'a> {
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
         let word_wrap_off =
-            self.east_asian_word_wrap_off(&resolved.props, resolved.run.east_asian_script());
+            self.east_asian_word_wrap_off(&resolved.props, resolved.run.kinsoku_script());
         let word_wrap_off_balance = word_wrap_off
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice;
         let mut measured = self.with_quotes_of(&resolved.props, |layout| {
@@ -3152,9 +3152,8 @@ impl<'a> Layout<'a> {
         };
         let overflow_punct = self.overflow_punct(props);
         let right_wrap_overflow_punct = self.overflow_punct_at(props, super::line::RightEdge::Wrap);
-        let kinsoku =
-            self.paragraph_kinsoku(props, resolved.run.east_asian_script(), overflow_punct);
-        let word_wrap_off = self.east_asian_word_wrap_off(props, resolved.run.east_asian_script());
+        let kinsoku = self.paragraph_kinsoku(props, &resolved.run, overflow_punct);
+        let word_wrap_off = self.east_asian_word_wrap_off(props, resolved.run.kinsoku_script());
         Frame {
             first_width: column - opening_left - opening_right - opening_first,
             width: column - left - right,
@@ -3466,13 +3465,15 @@ impl<'a> Layout<'a> {
     fn paragraph_kinsoku(
         &self,
         props: &ParaProps,
-        run_script: Option<EastAsianScript>,
+        run: &RunProps,
         overflow_punct: crate::lines::OverflowPunct,
     ) -> Option<Kinsoku<'a>> {
+        let run_script = run.kinsoku_script();
         self.kinsoku_with(
             props,
             run_script,
-            self.settings.east_asian_script.is_some()
+            run.east_asian_script().is_some()
+                || self.settings.east_asian_script.is_some()
                 || self.unnamed_east_asian_breaks(run_script)
                     == decisions::UnnamedBreaks::Everywhere,
             overflow_punct,

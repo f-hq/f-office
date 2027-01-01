@@ -10276,6 +10276,7 @@ fn lacks_punctuation_half_gates_curly_quotes_and_script_brackets() {
     let (ea, hi) = (FontSide::EastAsian, FontSide::HighAnsi);
     let cn = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
     let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+    let neutral_ja = Some(EastAsianLanguage::NeutralJapanese);
     let tw = Some(EastAsianLanguage::Script(EastAsianScript::Traditional));
     let non_ea = Some(EastAsianLanguage::NonEastAsian);
     let cases = [
@@ -10295,9 +10296,11 @@ fn lacks_punctuation_half_gates_curly_quotes_and_script_brackets() {
         ('〞', ea, em, ja, true),
         ('〝', ea, em, None, true),
         ('・', ea, em, ja, false),
+        ('・', ea, em, neutral_ja, false),
         ('・', ea, em, cn, true),
         ('・', ea, em, None, true),
         ('、', ea, em, ja, false),
+        ('、', ea, em, neutral_ja, false),
         ('、', ea, em, non_ea, true),
         ('、', ea, em, None, true),
         ('。', ea, em, None, true),
@@ -10310,6 +10313,25 @@ fn lacks_punctuation_half_gates_curly_quotes_and_script_brackets() {
             want,
             "{ch:?} {side:?} {lang:?}"
         );
+    }
+}
+
+#[test]
+fn neutral_ko_suppresses_east_asian_gap_spread() {
+    use super::{FaceIndex, Glyph};
+    use crate::props::EastAsianLanguage;
+
+    let mut glyph = Glyph::plain(FaceIndex::nth(0), '漢');
+    for (tag, want) in [
+        ("ko-KR", false),
+        ("ko", false),
+        ("ja", true),
+        ("ja-JP", true),
+        ("zh-Hant", true),
+        ("en-US", true),
+    ] {
+        glyph.east_asian_language = Some(EastAsianLanguage::of(tag));
+        assert_eq!(glyph.spreads_east_asian_gap(), want, "tag={tag}");
     }
 }
 

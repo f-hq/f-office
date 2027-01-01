@@ -1100,13 +1100,12 @@ impl MarkSides {
             return Self::None;
         }
         match glyph.east_asian_language {
-            Some(crate::props::EastAsianLanguage::Script(script)) => match script {
-                crate::props::EastAsianScript::Traditional => Self::Centered,
-                crate::props::EastAsianScript::Japanese => Self::Japanese,
-                crate::props::EastAsianScript::Korean => Self::Korean,
-                crate::props::EastAsianScript::Simplified => Self::BlankHalf,
+            Some(lang) => match lang.script() {
+                Some(crate::props::EastAsianScript::Traditional) => Self::Centered,
+                Some(crate::props::EastAsianScript::Japanese) => Self::Japanese,
+                Some(crate::props::EastAsianScript::Korean) => Self::Korean,
+                Some(crate::props::EastAsianScript::Simplified) | None => Self::BlankHalf,
             },
-            Some(crate::props::EastAsianLanguage::NonEastAsian) => Self::BlankHalf,
             None => self,
         }
     }

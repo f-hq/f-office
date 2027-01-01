@@ -1166,10 +1166,12 @@ impl Glyph {
     /// Whether this glyph opens East Asian justified inter-character gap spread on its sides
     /// (`w:jc="both"`): every [`Self::is_east_asian_cell`] glyph plus half-width East Asian forms
     /// and signs (`U+FF61..=U+FFDC`, `U+FFE8..=U+FFEE`) routed to [`FontSide::EastAsian`],
-    /// excluding glyphs whose East Asian run language is Korean (`ko-KR`).
+    /// excluding glyphs whose East Asian run language has Korean script (`ko` or `ko-KR`).
     #[must_use]
     pub(crate) fn spreads_east_asian_gap(&self) -> bool {
-        if self.east_asian_language == Some(EastAsianLanguage::Script(EastAsianScript::Korean)) {
+        if self.east_asian_language.and_then(EastAsianLanguage::script)
+            == Some(EastAsianScript::Korean)
+        {
             return false;
         }
         self.is_east_asian_cell()

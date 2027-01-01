@@ -8365,12 +8365,8 @@ fn lacks_punctuation_half(
     east_asian_language: Option<crate::props::EastAsianLanguage>,
     face_size: Length,
 ) -> bool {
-    use crate::props::EastAsianLanguage::Script;
     use crate::props::EastAsianScript::{Japanese, Simplified, Traditional};
-    let script = match east_asian_language {
-        Some(Script(s)) => Some(s),
-        _ => None,
-    };
+    let script = east_asian_language.and_then(crate::props::EastAsianLanguage::script);
     if script.is_none() && crate::lines::stop_mark(ch) {
         return true;
     }

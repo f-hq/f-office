@@ -291,6 +291,88 @@ fn reads_east_asian_fonts_and_language() {
 }
 
 #[test]
+fn classifies_east_asian_language_tags_by_windows_lcid() {
+    use super::{EastAsianLanguage as Lang, EastAsianScript as Script};
+
+    let check = |tags: &[&str], expected_lang: Lang, expected_script, expected_kinsoku| {
+        for &tag in tags {
+            let lang = Lang::of(tag);
+            assert_eq!(lang, expected_lang, "EastAsianLanguage::of({tag:?})");
+            assert_eq!(lang.script(), expected_script, "script({tag:?})");
+            assert_eq!(Script::of(tag), expected_script, "Script::of({tag:?})");
+            assert_eq!(lang.kinsoku_script(), expected_kinsoku, "kinsoku({tag:?})");
+        }
+    };
+    check(
+        &["ja-JP", "JA-JP", "ja-Jpan-JP"],
+        Lang::Script(Script::Japanese),
+        Some(Script::Japanese),
+        Some(Script::Japanese),
+    );
+    check(
+        &["ja", "JA"],
+        Lang::NeutralJapanese,
+        Some(Script::Japanese),
+        None,
+    );
+    check(
+        &["ko-KR", "ko-Hang-KR"],
+        Lang::Script(Script::Korean),
+        Some(Script::Korean),
+        Some(Script::Korean),
+    );
+    check(&["ko"], Lang::NeutralKorean, Some(Script::Korean), None);
+    check(
+        &[
+            "zh",
+            "zh-CN",
+            "zh-SG",
+            "zh-Hans",
+            "zh-Hans-CN",
+            "zh-Hans-SG",
+            "zh-CHS",
+        ],
+        Lang::Script(Script::Simplified),
+        Some(Script::Simplified),
+        Some(Script::Simplified),
+    );
+    check(
+        &[
+            "zh-TW",
+            "zh-HK",
+            "zh-MO",
+            "zh-Hant",
+            "zh-Hant-TW",
+            "zh-Hant-HK",
+            "zh-Hant-MO",
+            "zh-CHT",
+        ],
+        Lang::Script(Script::Traditional),
+        Some(Script::Traditional),
+        Some(Script::Traditional),
+    );
+    check(
+        &[
+            "ja-Jpan",
+            "ja-US",
+            "ja-JP-x-custom",
+            "ko-KP",
+            "ko-Hang",
+            "zh-Hans-HK",
+            "zh-Hans-TW",
+            "zh-Hant-CN",
+            "zh-Hant-SG",
+            "zh-US",
+            "0411",
+            "en-US",
+        ],
+        Lang::NonEastAsian,
+        None,
+        None,
+    );
+}
+
+#[test]
 fn reads_text_outside_the_theme_fonts_as_missing_so_the_named_font_holds() {
     let doc = parse(
         r#"<w:rFonts w:asciiTheme="majorHAnsi" w:hAnsiTheme="major" w:hAnsi="Cambria" w:cstheme="MinorBidi" w:eastAsiaTheme="minorEastAsia"/>"#,

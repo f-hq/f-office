@@ -731,10 +731,9 @@ impl Layout<'_> {
             return false;
         };
         match mark.east_asian_language {
-            Some(crate::props::EastAsianLanguage::NonEastAsian) => false,
-            Some(crate::props::EastAsianLanguage::Script(script)) => {
-                overflow.hangs_script(script, mark.ch)
-            }
+            Some(lang) => lang
+                .kinsoku_script()
+                .is_some_and(|script| overflow.hangs_script(script, mark.ch)),
             None => self
                 .east_asian_punctuation_script()
                 .is_some_and(|script| overflow.hangs_script(script, mark.ch)),

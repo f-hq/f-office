@@ -156,6 +156,8 @@ impl<'a> Kinsoku<'a> {
         let (no_start, no_end, script) = match language {
             Some(
                 EastAsianLanguage::NonEastAsian
+                | EastAsianLanguage::NeutralJapanese
+                | EastAsianLanguage::NeutralKorean
                 | EastAsianLanguage::Script(EastAsianScript::Korean),
             ) => return Self::FREE,
             Some(EastAsianLanguage::Script(script @ EastAsianScript::Simplified)) => (
@@ -298,14 +300,14 @@ impl<'a> Kinsoku<'a> {
         if !self.restricted {
             return self;
         }
-        let no_end = match before {
-            Some(EastAsianLanguage::Script(script)) => self.sets_of(script).1,
-            Some(EastAsianLanguage::NonEastAsian) => "",
+        let no_end = match before.and_then(EastAsianLanguage::kinsoku_script) {
+            Some(script) => self.sets_of(script).1,
+            None if before.is_some() => "",
             None => self.no_end,
         };
-        let no_start = match after {
-            Some(EastAsianLanguage::Script(script)) => self.sets_of(script).0,
-            Some(EastAsianLanguage::NonEastAsian) => "",
+        let no_start = match after.and_then(EastAsianLanguage::kinsoku_script) {
+            Some(script) => self.sets_of(script).0,
+            None if after.is_some() => "",
             None => self.no_start,
         };
         Self {
@@ -668,5 +670,23 @@ mod tests {
         assert!(!cn.forbids_break_across_spaces(None, '：', None, '戊'));
         assert!(!Kinsoku::FREE.forbids_break_across_spaces(None, '：', None, '。'));
         assert!(!Kinsoku::FREE.forbids_break_across_spaces(None, '（', None, 'h'));
+    }
+
+    #[test]
+    fn neutral_ja_and_ko_clear_kinsoku_in_for_pair() {
+        use crate::props::EastAsianLanguage;
+        let ja = Kinsoku::of(EastAsianScript::Japanese);
+        for (tag, want_comma, want_dot, want_tw_comma) in [
+            ("ja", false, false, false),
+            ("ko", false, false, false),
+            ("ja-JP", true, true, false),
+            ("zh-Hant", true, false, true),
+        ] {
+            let lang = Some(EastAsianLanguage::of(tag));
+            let pair = ja.for_pair(lang, lang);
+            assert_eq!(pair.no_start.contains('、'), want_comma, "{tag}");
+            assert_eq!(pair.no_start.contains('・'), want_dot, "{tag}");
+            assert_eq!(pair.no_start.contains('﹑'), want_tw_comma, "{tag}");
+        }
     }
 }

@@ -634,21 +634,11 @@ pub enum EastAsianScript {
 }
 
 impl EastAsianScript {
-    /// The script of a language tag such as `ja-JP`, if it is East Asian.
+    /// The East Asian script of a Windows `[MS-LCID]` language tag, including neutral tags (`ja`,
+    /// `ko`, `zh`, `zh-Hans`, `zh-Hant`, `zh-CHS`, `zh-CHT`), if it is East Asian.
     #[must_use]
     pub fn of(lang: &str) -> Option<Self> {
-        let lang = lang.to_ascii_lowercase();
-        if lang.starts_with("ja") {
-            Some(Self::Japanese)
-        } else if lang.starts_with("ko") {
-            Some(Self::Korean)
-        } else if matches!(lang.as_str(), "zh-tw" | "zh-hk" | "zh-mo") {
-            Some(Self::Traditional)
-        } else if lang.starts_with("zh") {
-            Some(Self::Simplified)
-        } else {
-            None
-        }
+        EastAsianLanguage::of(lang).script()
     }
 
     /// The name of the script in the theme's `a:font` elements.
@@ -663,30 +653,69 @@ impl EastAsianScript {
     }
 }
 
-/// The East Asian language setting of a run (`w:lang w:eastAsia`), distinguishing an explicit
-/// non-East-Asian language (such as `en-US`, which clears an inherited East Asian script) from an
-/// East Asian script.
+/// The East Asian language setting of a run (`w:lang w:eastAsia`), matching Word's Windows
+/// `[MS-LCID]` classification: distinguishing specific/Chinese East Asian locales (which activate
+/// kinsoku, hanging punctuation, and Korean whole-word ideograph wrapping), neutral Japanese and
+/// Korean tags (`ja` `0x0011`, `ko` `0x0012` — which keep script-level punctuation compression and
+/// theme script lookup but disable kinsoku, hanging punctuation, and Korean word-wrap), and
+/// non-East-Asian or unrecognized tags (which clear any inherited East Asian script).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EastAsianLanguage {
-    /// An East Asian language (`ja-*`, `ko-*`, `zh-*`).
+    /// A full East Asian locale tag (`ja-JP`, `ja-Jpan-JP`, `ko-KR`, `ko-Hang-KR`, or any Windows
+    /// Simplified/Traditional Chinese LCID tag including `zh`, `zh-Hans`, `zh-Hant`, `zh-CHS`,
+    /// `zh-CHT`).
     Script(EastAsianScript),
-    /// A non-East-Asian language (such as `en-US`), overriding any inherited East Asian script.
+    /// Neutral Japanese (`ja`, LCID `0x0011`): keeps Japanese script for theme lookup,
+    /// `docDefaults` Latin routing, and punctuation compression, without kinsoku or hanging.
+    NeutralJapanese,
+    /// Neutral Korean (`ko`, LCID `0x0012`): keeps Korean script for theme lookup, `docDefaults`
+    /// Latin routing, punctuation compression, and gap spread, without Korean whole-ideograph
+    /// word wrapping.
+    NeutralKorean,
+    /// A non-East-Asian or unrecognized language tag (such as `en-US`, `x-none`, `ja-US`,
+    /// `ko-KP`, `zh-Hans-HK`, or hex LCIDs), overriding any inherited East Asian script.
     NonEastAsian,
 }
 
+const _: () = assert!(std::mem::size_of::<Option<EastAsianLanguage>>() == 1);
+
 impl EastAsianLanguage {
-    /// Parses a `w:lang w:eastAsia` tag such as `zh-CN` or `en-US`.
+    /// Parses a `w:lang w:eastAsia` tag such as `ja-JP`, `ja`, `zh-Hant`, or `en-US`.
     #[must_use]
     pub fn of(lang: &str) -> Self {
-        EastAsianScript::of(lang).map_or(Self::NonEastAsian, Self::Script)
+        match lang.to_ascii_lowercase().as_str() {
+            "ja-jp" | "ja-jpan-jp" => Self::Script(EastAsianScript::Japanese),
+            "ja" => Self::NeutralJapanese,
+            "ko-kr" | "ko-hang-kr" => Self::Script(EastAsianScript::Korean),
+            "ko" => Self::NeutralKorean,
+            "zh" | "zh-cn" | "zh-sg" | "zh-hans" | "zh-hans-cn" | "zh-hans-sg" | "zh-chs" => {
+                Self::Script(EastAsianScript::Simplified)
+            }
+            "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant" | "zh-hant-tw" | "zh-hant-hk"
+            | "zh-hant-mo" | "zh-cht" => Self::Script(EastAsianScript::Traditional),
+            _ => Self::NonEastAsian,
+        }
     }
 
-    /// The East Asian script, if this language is East Asian.
+    /// The East Asian script, including neutral `ja` and `ko` tags (used for theme script lookup,
+    /// `docDefaults` Latin-slot routing, and punctuation compression).
     #[must_use]
     pub const fn script(self) -> Option<EastAsianScript> {
         match self {
             Self::Script(script) => Some(script),
+            Self::NeutralJapanese => Some(EastAsianScript::Japanese),
+            Self::NeutralKorean => Some(EastAsianScript::Korean),
             Self::NonEastAsian => None,
+        }
+    }
+
+    /// The East Asian script for kinsoku, hanging punctuation, and Korean ideograph word-wrapping:
+    /// `None` for neutral `ja` / `ko` and non-East-Asian tags.
+    #[must_use]
+    pub const fn kinsoku_script(self) -> Option<EastAsianScript> {
+        match self {
+            Self::Script(script) => Some(script),
+            Self::NeutralJapanese | Self::NeutralKorean | Self::NonEastAsian => None,
         }
     }
 }
@@ -1859,6 +1888,15 @@ impl RunProps {
     #[must_use]
     pub fn east_asian_script(&self) -> Option<EastAsianScript> {
         self.east_asian_language.and_then(EastAsianLanguage::script)
+    }
+
+    /// The resolved East Asian script of this run's `w:lang w:eastAsia` for kinsoku, hanging
+    /// punctuation, and Korean ideograph word-wrapping (`None` for neutral `ja`/`ko` and
+    /// non-East-Asian tags).
+    #[must_use]
+    pub fn kinsoku_script(&self) -> Option<EastAsianScript> {
+        self.east_asian_language
+            .and_then(EastAsianLanguage::kinsoku_script)
     }
 
     /// The resolved line through the text (`w:strike` and `w:dstrike`): double when `w:dstrike`

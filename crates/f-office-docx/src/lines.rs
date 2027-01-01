@@ -1046,8 +1046,8 @@ impl LineStartMark {
                     && opening_mark(g.ch)
                     && CharacterClass::FullWidthCell.contains(g.ch)
                     && g.punctuation_half != crate::text::PunctuationHalf::Absent
-                    && g.east_asian_language
-                        != Some(EastAsianLanguage::Script(EastAsianScript::Korean)) =>
+                    && g.east_asian_language.and_then(EastAsianLanguage::script)
+                        != Some(EastAsianScript::Korean) =>
             {
                 g.punctuation_half.full_em(g.advance).div_toward_zero(2)
             }
@@ -1620,8 +1620,7 @@ impl TrailingTrim {
             return Self::None;
         }
         match glyph.east_asian_language {
-            Some(EastAsianLanguage::Script(script)) => Self::of(script),
-            Some(EastAsianLanguage::NonEastAsian) => Self::Closing,
+            Some(lang) => lang.script().map_or(Self::Closing, Self::of),
             None => self,
         }
     }
@@ -2187,9 +2186,8 @@ fn compressible_auto_space(g: &Glyph, marks: BlankMarks) -> bool {
     !g.label
         && g.trailing_auto_space > Length::ZERO
         && match g.east_asian_language {
-            Some(EastAsianLanguage::Script(EastAsianScript::Korean)) => false,
+            Some(lang) => lang.script() != Some(EastAsianScript::Korean),
             None => marks != BlankMarks::Korean,
-            _ => true,
         }
 }
 
@@ -2883,10 +2881,9 @@ fn glyph_can_hang(piece: &Piece, frame: &Frame) -> bool {
     };
     match mark.east_asian_language {
         _ if mark.fit_text.is_some() => false,
-        Some(EastAsianLanguage::NonEastAsian) => false,
-        Some(EastAsianLanguage::Script(script)) => {
-            frame.overflow_punct.hangs_script(script, mark.ch)
-        }
+        Some(lang) => lang
+            .kinsoku_script()
+            .is_some_and(|script| frame.overflow_punct.hangs_script(script, mark.ch)),
         None => frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
     }
 }
@@ -4572,10 +4569,9 @@ impl Breaker<'_> {
         let hangs = match mark.east_asian_language {
             _ if mark.fit_text.is_some() => false,
             _ if ends_paragraph && !self.hangs_at_paragraph_end(mark) => false,
-            Some(EastAsianLanguage::NonEastAsian) => false,
-            Some(EastAsianLanguage::Script(script)) => {
-                self.frame.overflow_punct.hangs_script(script, mark.ch)
-            }
+            Some(lang) => lang
+                .kinsoku_script()
+                .is_some_and(|script| self.frame.overflow_punct.hangs_script(script, mark.ch)),
             None => self.frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
         };
         hangs.then_some(rest)
@@ -4608,8 +4604,7 @@ impl Breaker<'_> {
             return false;
         }
         let trim = match mark.east_asian_language {
-            Some(EastAsianLanguage::Script(script)) => TrailingTrim::of(script),
-            Some(EastAsianLanguage::NonEastAsian) => TrailingTrim::None,
+            Some(lang) => lang.script().map_or(TrailingTrim::None, TrailingTrim::of),
             None => compression.trailing_trim,
         };
         trim.trims(mark.ch)
