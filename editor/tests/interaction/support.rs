@@ -12,10 +12,12 @@ use f_office_docx::testing::word_2013_document;
 use f_office_editor::chrome::command::first_line_twips;
 use f_office_editor::chrome::{EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
+use f_office_editor::comment_marks::{MarkAction, MarkSupport};
 use f_office_editor::contract::{
-    Affinity, Alignment, DocHost, EditPosition, EditRange, EditorCommand, EditorSession, Fragment,
-    HostAction, HostCapabilities, MeasurementUnit, NodeKey, NullHost, Selection, SourceDocument,
-    StoryOffset, SyncStatus, TextPlace, TextRange, ThemeMode, TriState, ZoomLevel,
+    Affinity, Alignment, DocHost, EditPosition, EditRange, EditingAccess, EditorCommand,
+    EditorSession, Fragment, HostAction, HostCapabilities, MeasurementUnit, NodeKey, NullHost,
+    Selection, SourceDocument, StoryOffset, SyncStatus, TextPlace, TextRange, ThemeMode, TriState,
+    ZoomLevel,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
@@ -69,39 +71,80 @@ pub fn open<'a>(
     crate::window::open(cx, docx, load_test_fonts())
 }
 
-/// The host of the person Ada, whose suggestions and comments carry her name.
+/// The host of the person Ada, whose suggestions and comments carry her name, with the role that
+/// the test sets and, with [`NamedHost::with_marks`], a store of the marks on comments.
 #[derive(Default)]
-pub struct NamedHost(NullHost);
+pub struct NamedHost {
+    host: NullHost,
+    /// The role that the person has now.
+    pub access: Rc<Cell<EditingAccess>>,
+    /// Which marks the host stores.
+    pub marks: MarkSupport,
+    /// What the host heard of the marks.
+    pub told: Rc<RefCell<Vec<MarkAction>>>,
+}
+
+/// The account of the person of [`NamedHost::with_marks`].
+pub const ADA: &str = "user-ada";
+
+impl NamedHost {
+    /// The host that stores the marks on comments, where the person has the account [`ADA`].
+    pub fn with_marks() -> Self {
+        Self {
+            marks: MarkSupport {
+                reactions: true,
+                mentions: true,
+            },
+            ..Self::default()
+        }
+    }
+}
 
 impl DocHost for NamedHost {
     fn capabilities(&self) -> HostCapabilities {
-        self.0.capabilities()
+        self.host.capabilities()
     }
 
     fn document_title(&self) -> &str {
-        self.0.document_title()
+        self.host.document_title()
     }
 
     fn sync_status(&self) -> SyncStatus {
-        self.0.sync_status()
+        self.host.sync_status()
     }
 
     fn connected_agent_count(&self) -> usize {
-        self.0.connected_agent_count()
+        self.host.connected_agent_count()
     }
 
     fn send_action(&mut self, action: HostAction) {
-        self.0.send_action(action);
+        self.host.send_action(action);
     }
 
     fn save_docx(&mut self, docx: &[u8]) -> Result<(), String> {
-        self.0.save_docx(docx)
+        self.host.save_docx(docx)
     }
 }
 
 impl AppHost for NamedHost {
+    fn editing_access(&self) -> EditingAccess {
+        self.access.get()
+    }
+
     fn revision_author(&self, _: &App) -> Option<String> {
         Some("Ada".to_owned())
+    }
+
+    fn account_id(&self, _: &App) -> Option<String> {
+        (self.marks != MarkSupport::default()).then(|| ADA.to_owned())
+    }
+
+    fn mark_support(&self) -> MarkSupport {
+        self.marks
+    }
+
+    fn mark_changed(&mut self, action: &MarkAction) {
+        self.told.borrow_mut().push(action.clone());
     }
 }
 

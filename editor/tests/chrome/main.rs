@@ -20,7 +20,8 @@ use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
     AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, ConnectedAgentInfo, CustomItem,
     EditorShell, FindStatus, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, FontChoices,
-    PageControls, PageStatus, RecentDocument, TableCommands, WordCountStatus, bind_keys,
+    PageControls, PageStatus, RecentDocument, ShownMarks, TableCommands, WordCountStatus,
+    bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -131,6 +132,7 @@ fn sample_state() -> ChromeState {
         author_signed_in: false,
         roster: Rc::default(),
         photos: Rc::default(),
+        marks: ShownMarks::default(),
         replying: Vec::new(),
         own_edits: 0,
         fonts: FontChoices {

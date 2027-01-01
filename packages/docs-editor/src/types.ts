@@ -247,6 +247,28 @@ export interface DocsEditorCollaborator {
   readonly importedAuthors?: readonly string[];
 }
 
+/** One emoji on one comment of the document. */
+export interface DocsEditorReaction {
+  /** What names the comment in every copy of its file: 8 capital hex digits, or `wid:` and a number. */
+  readonly commentKey: string;
+  /** One emoji. */
+  readonly emoji: string;
+  /** The accounts of the people who reacted with it. */
+  readonly userIds: readonly string[];
+  /** How many people reacted with it. */
+  readonly count: number;
+  /** Whether the reader is one of them. */
+  readonly reacted: boolean;
+}
+
+/** A comment of the document that mentions the reader. */
+export interface DocsEditorMention {
+  /** The comment's key, as in {@link DocsEditorReaction}. */
+  readonly commentKey: string;
+  /** Whether the reader has not seen the comment yet. */
+  readonly unread: boolean;
+}
+
 /** The callbacks of the editor, each of which the page may leave out. */
 export interface DocsEditorCallbacks {
   /**
@@ -295,6 +317,26 @@ export interface DocsEditorCallbacks {
     readonly userIds: readonly string[];
     readonly authors?: readonly string[];
   }) => void;
+  /** Hears that the reader put an emoji on a comment (`on`) or took it back. The editor shows it at
+   * once; the page stores it and answers with `setCommentReactions`. Without this callback, and
+   * before the first `setCommentReactions`, the review panel offers no reactions. A reader needs a
+   * `userId`, and reads the reactions without changing them in Viewing mode. */
+  readonly onReaction?: (reaction: {
+    readonly commentKey: string;
+    readonly emoji: string;
+    readonly on: boolean;
+  }) => void;
+  /** Gets the accounts of everyone whom a comment names, when the reader posts one that names
+   * somebody. An `@` in a comment's field opens a list of the accounts of `setCollaborators`, for a
+   * page with this callback and `onMentionsRead` that called `setMentions`. The comment's text
+   * holds the names alone. */
+  readonly onMention?: (mention: {
+    readonly commentKey: string;
+    readonly userIds: readonly string[];
+  }) => void;
+  /** Gets the keys of the comments that mention the reader when the reader opens their card, each
+   * once. */
+  readonly onMentionsRead?: (read: { readonly commentKeys: readonly string[] }) => void;
   /** Stores a picture that the person put into the live room's document where `fetchMedia` of the
    * room's other editors finds it by its `sha256`. The room's document holds the picture's hash,
    * type and size alone. `takeCollabUpdate` gives the update that names the picture once the
@@ -449,6 +491,13 @@ export interface DocsEditor {
    * the cards of an imported author that an account's `importedAuthors` names show the
    * account's name and stay "Imported from Word". */
   setCollaborators(people: readonly DocsEditorCollaborator[]): Promise<void>;
+  /** Shows the reactions to the document's comments in place of the list before. Give an empty list
+   * with another document; the editor leaves out a key that its document does not hold. */
+  setCommentReactions(reactions: readonly DocsEditorReaction[]): Promise<void>;
+  /** Marks the comments that mention the reader in place of the list before, as
+   * `setCommentReactions` does: the review panel shows them in a tab of their own, with the number
+   * of the unread ones. */
+  setMentions(mentions: readonly DocsEditorMention[]): Promise<void>;
   /** What the reader's session shares now, as `onPresenceChange` gives it. */
   getLocalPresence(): Promise<DocsEditorLocalPresence>;
   /** Jumps to the person `actorId`, as a click on their avatar does; resolves to whether the

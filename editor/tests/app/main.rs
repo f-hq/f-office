@@ -10,6 +10,7 @@
 
 #![cfg(not(target_family = "wasm"))]
 
+mod comment_marks;
 #[path = "../common/documents.rs"]
 mod documents;
 #[path = "../chrome/headless.rs"]
@@ -36,6 +37,7 @@ use f_office_docx::testing::text_box;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
+use f_office_editor::comment_marks::MarkSupport;
 use f_office_editor::contract::{
     Affinity, Alignment, BuiltInStyle, ChangeScope, DocHost, EditPosition, EditRange, EditingMode,
     EditorCommand, EditorSession, HeaderPages, HostAction, HostCapabilities, LineSpacing,
@@ -177,6 +179,13 @@ impl AppHost for SheetHost {
 
     fn account_id(&self, _: &App) -> Option<String> {
         Some(PERSON_ID.to_owned())
+    }
+
+    fn mark_support(&self) -> MarkSupport {
+        MarkSupport {
+            reactions: true,
+            mentions: true,
+        }
     }
 
     fn collaborators_needed(&mut self, user_ids: &[String], authors: &[String]) {
@@ -694,9 +703,9 @@ fn states() -> Vec<AppState> {
             embedded: false,
             act: |cx, app| {
                 review_of_three(cx, app);
-                cx.update_window(app.handle, |_, _, cx| {
+                cx.update_window(app.handle, |_, window, cx| {
                     app.shell.update(cx, |shell, cx| {
-                        shell.show_author(Some(WRITER.to_owned()), cx);
+                        shell.show_author(Some(WRITER.to_owned()), window, cx);
                     });
                 })
                 .expect("the window is open");
@@ -1710,6 +1719,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
     let mut header_brightness = Vec::new();
     for app_state in states()
         .into_iter()
+        .chain(comment_marks::states())
         .chain(on_page::states())
         .chain(on_page::menu_and_dialog_states())
         .chain(objects::states())

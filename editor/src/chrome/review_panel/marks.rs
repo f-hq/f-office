@@ -265,6 +265,11 @@ fn stepped(cell: (usize, usize), rows: isize, columns: isize) -> (usize, usize) 
     )
 }
 
+/// The emoji of the picker's cell `cell`.
+fn emoji_at(cell: (usize, usize)) -> Option<&'static str> {
+    REACTION_EMOJI.get(cell.0)?.get(cell.1).copied()
+}
+
 /// The tabs, the emoji and the sight of a mention.
 impl EditorShell {
     /// Shows the cards of `filter`. The open card stays open when it still shows.
@@ -640,7 +645,9 @@ impl EditorShell {
             .on_action(cx.listener(|shell, _: &GridLeft, _, cx| shell.step_picker(0, -1, cx)))
             .on_action(cx.listener(|shell, _: &GridRight, _, cx| shell.step_picker(0, 1, cx)))
             .on_action(cx.listener(move |shell, _: &Confirm, window, cx| {
-                shell.pick_emoji(REACTION_EMOJI[cell.0][cell.1], window, cx);
+                if let Some(emoji) = emoji_at(cell) {
+                    shell.pick_emoji(emoji, window, cx);
+                }
             }))
             .on_action(cx.listener(|shell, _: &Cancel, window, cx| shell.close_picker(window, cx)))
             .on_mouse_down_out(cx.listener(|shell, press: &MouseDownEvent, window, cx| {
@@ -1055,12 +1062,13 @@ pub(super) fn unread_mark(
 
 #[cfg(test)]
 mod tests {
-    use super::stepped;
+    use super::{emoji_at, stepped};
 
     #[test]
     fn the_keys_stay_within_the_picker() {
         assert_eq!(stepped((0, 0), -1, -1), (0, 0));
         assert_eq!(stepped((0, 0), 1, 1), (1, 1));
         assert_eq!(stepped((2, 5), 1, 1), (2, 5));
+        assert!(emoji_at((2, 5)).is_some() && emoji_at((3, 0)).is_none());
     }
 }

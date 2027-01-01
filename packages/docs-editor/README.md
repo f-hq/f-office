@@ -74,6 +74,26 @@ Give the editor the reader's name as `author` and their role in the room as `rol
 editor.setHostState({ author: "Ada Lovelace", role: "commenter" });
 ```
 
+## Reactions and mentions
+
+The review panel can show who reacted to a comment with an emoji, and the comments that mention the reader. The Word file holds none of this, so your server keeps it by the comment's key, which stays the same in every save and copy of the file. Give the reader's account as `userId`, the three callbacks, and both lists, empty ones too, because the panel offers reactions and mentions only after the first list:
+
+```ts
+editor.setHostState({
+  userId: "u1",
+  onReaction: ({ commentKey, emoji, on }) => room.send(JSON.stringify({ commentKey, emoji, on })),
+  onMention: ({ commentKey, userIds }) => room.send(JSON.stringify({ commentKey, userIds })),
+  onMentionsRead: ({ commentKeys }) => room.send(JSON.stringify({ commentKeys })),
+});
+await editor.setCollaborators([{ userId: "u2", displayName: "Grace Hopper", isAgent: false }]);
+await editor.setCommentReactions([
+  { commentKey: "0A1B2C3D", emoji: "👍", userIds: ["u2"], count: 1, reacted: false },
+]);
+await editor.setMentions([{ commentKey: "0A1B2C3D", unread: true }]);
+```
+
+The editor shows what the reader does at once and keeps showing it until your next list. An `@` in a comment's field opens a list of the accounts of `setCollaborators`. The comment's text holds the chosen names, and `onMention` gives their accounts when the reader posts it.
+
 ## Editing together
 
 The editor can also hold its document in the room's shared document, a CRDT that every copy edits, so that several people type in one document at the same time. Your server keeps the room's state and sends each copy the updates of the others. The page joins with the state that the room gives and applies each update that another copy sends. When `onCollabChange` says that the reader made operations, the page takes them as one update and sends it to the room:

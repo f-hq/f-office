@@ -352,6 +352,8 @@ export async function focus_editor() { calls.push(["focus_editor"]); }
 export async function set_locale(locale, messages) { calls.push(["set_locale", locale, messages]); }
 export async function set_remote_presences(list) { calls.push(["set_remote_presences", list]); }
 export async function set_collaborators(list) { calls.push(["set_collaborators", list]); }
+export async function set_comment_reactions(list) { calls.push(["set_comment_reactions", list]); }
+export async function set_mentions(list) { calls.push(["set_mentions", list]); }
 export async function local_presence() { return { selection: { anchor: 3, focus: 7 }, viewTop: 0 }; }
 export async function jump_to_collaborator(actor) { calls.push(["jump_to_collaborator", actor]); return actor === "a"; }
 export async function set_following_collaborator(actor) { calls.push(["set_following_collaborator", actor]); return true; }
@@ -428,6 +430,9 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(given.onFormatChange, undefined, "no format work for a page that does not hear it");
     assert.equal(given.onPresenceChange, undefined, "no presence work for a page that does not hear it");
     assert.equal(typeof given.onFollowChange, "function");
+    for (const name of ["onReaction", "onMention", "onMentionsRead"]) {
+      assert.equal(given[name], undefined, "no marks that the page does not keep");
+    }
     for (const name of ["uploadMedia", "fetchMedia"]) {
       assert.equal(given[name], undefined, "no store of pictures that the page does not have");
     }
@@ -622,6 +627,31 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.deepEqual(fake.calls.at(-1), ["set_collaborators", [person, photo, linked]]);
     editor.setHostState({ userId: null });
     assert.deepEqual(fake.calls.at(-1), ["set_host_state", { userId: null }]);
+  });
+
+  await check("the page keeps the reactions and the mentions of the comments", async () => {
+    const reaction = { commentKey: "0A1B2C3D", emoji: "\u{1f44d}", userIds: ["u2"], count: 1, reacted: false };
+    await editor.setCommentReactions([{ ...reaction, unknown: true }]);
+    assert.deepEqual(fake.calls.at(-1), ["set_comment_reactions", [reaction]]);
+    await editor.setMentions([{ commentKey: "wid:4", unread: true, unknown: true }]);
+    assert.deepEqual(fake.calls.at(-1), ["set_mentions", [{ commentKey: "wid:4", unread: true }]]);
+    const heard = [];
+    editor.setHostState({
+      onReaction: (message) => heard.push(message),
+      onMention: (message) => heard.push(message),
+      onMentionsRead: (message) => heard.push(message),
+    });
+    const [name, fields] = fake.calls.at(-1);
+    assert.equal(name, "set_host_state");
+    const react = { commentKey: "0A1B2C3D", emoji: "\u{1f44d}", on: true };
+    const mention = { commentKey: "0A1B2C3D", userIds: ["u2"] };
+    fields.onReaction(react);
+    fields.onReaction({ ...react, on: "yes" });
+    fields.onMention(mention);
+    fields.onMention({ ...mention, userIds: "u2" });
+    fields.onMentionsRead({ commentKeys: ["wid:4"] });
+    fields.onMentionsRead(null);
+    assert.deepEqual(heard, [react, mention, { commentKeys: ["wid:4"] }]);
   });
 
   await check("the handle carries the live room's shared document both ways", async () => {

@@ -1883,8 +1883,8 @@ fn the_head_filters_accepts_all_and_hides_the_markup(cx: &mut TestAppContext) {
     assert_eq!(changes(&doc, cx).len(), 2);
     assert!(cx.debug_bounds("review-change-1").is_some());
 
-    shell.update(cx, |shell, cx| {
-        shell.show_author(Some("Grace Hopper".to_owned()), cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_author(Some("Grace Hopper".to_owned()), window, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("review-change-0").is_some());

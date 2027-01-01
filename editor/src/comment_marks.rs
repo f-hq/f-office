@@ -476,7 +476,7 @@ mod tests {
             .into_iter()
             .map(|named| named.range)
             .collect();
-        assert_eq!(ranges, [3..7]);
+        assert_eq!(ranges, vec![3..7]);
     }
 
     #[test]

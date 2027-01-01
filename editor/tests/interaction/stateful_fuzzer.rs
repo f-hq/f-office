@@ -6,10 +6,11 @@
 //! clicks on pictures and their wrap, toolbar clicks, menu commands, right-click `PageMenuItem`
 //! actions, the page menu's search, `Shift+F10`, dialogs/popovers + `Escape`, Word's Font and
 //! Paragraph dialogs with OK or `Escape` and the keyboard's return to the document after them,
-//! zoom, table-cell `Tab`, markup display, editing mode, Accept All and Reject All, undo/redo,
-//! the lists of Undo and Redo, typing in Overtype, copy/cut/paste, shapes and text boxes,
-//! several selected objects and their groups, the outline of a wrap, the Layout and the caption
-//! dialog, picture styles and borders) from 6 varied initial document archetypes.
+//! zoom, table-cell `Tab`, markup display, editing mode, Accept All and Reject All, comments with
+//! the tabs of their panel, their emoji and the people whom they name, undo/redo, the lists of
+//! Undo and Redo, typing in Overtype, copy/cut/paste, shapes and text boxes, several selected
+//! objects and their groups, the outline of a wrap, the Layout and the caption dialog, picture
+//! styles and borders) from 6 varied initial document archetypes.
 //!
 //! Asserts strict invariants on EVERY tick:
 //! - zero panics or GPUI re-entrancy errors
@@ -18,6 +19,8 @@
 //! - the table handles that the view keeps for each shown page equal those built again from the
 //!   page's lines, the tracked table rows that the pages mark equal those of the source, and a
 //!   chosen picture lies on a page
+//! - an emoji, a tab and a person taken from a list give the keyboard back to what had it, and
+//!   the host hears of a mark only for a comment that the document holds
 //! - `PackageCheck` (0 findings) + DOCX save -> reopen text parity at checkpoints and end
 //! - full undo -> redo roundtrip stability
 //!
@@ -38,17 +41,19 @@ use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::command::{Command, SHAPES, picture_style_command};
 use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
 use f_office_editor::chrome::dialogs::{Effect, pagination_box_id};
+use f_office_editor::chrome::review_panel::marks::ReviewFilter;
 use f_office_editor::chrome::step_list::{STEPS_MOST, StepsOf};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{
     ChromeTarget as _, EditorShell, TableCommands, bind_keys, command_enabled,
 };
 use f_office_editor::clipboard::PasteKind;
+use f_office_editor::comment_marks::MarkAction;
 use f_office_editor::contract::{
     Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CellDeletion,
     CellTextDirection, DashStyle, DocHost as _, EditPosition, EditStep, EditingMode, EditorCommand,
     EditorSession, FindQuery, FontChanges, HeaderPages, HighlightColor, HostAction, HostActionKind,
-    LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NodeKey, NullHost, ObjectAction,
+    LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NodeKey, ObjectAction,
     ObjectChange, ObjectWrap, PaginationFlag, ParagraphChanges, PictureBorder, PictureStyle, Rect,
     Selection, StoryKey, TableEdit, TablePart, ThemeMode, UiDialog, ZoomLevel,
 };
@@ -56,6 +61,7 @@ use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
 use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
 use f_office_editor::host::{HostedView, font_families, hosted_view, open_document};
+use f_office_editor::roster::Collaborator;
 use f_office_editor::view::{EditorView, HANDLE_SIDE, PageMenuItem};
 use f_office_fonts::FontDb;
 use f_office_units::Length;
@@ -70,8 +76,8 @@ use crate::gesture_container_matrix::{
     assert_contained_in_cell, assert_contained_in_story, click_n, dismiss_overlays, drag_points,
 };
 use crate::support::{
-    built, linked, plain, reset_hosted_document, secondary_key, secondary_modifiers, selection,
-    text, typed, verify_docx_package, with_body, word_key,
+    NamedHost, built, linked, plain, reset_hosted_document, secondary_key, secondary_modifiers,
+    selection, text, typed, verify_docx_package, with_body, word_key,
 };
 use crate::table_controls::TRACKED_ROWS;
 
@@ -356,6 +362,7 @@ enum Step {
         open: EditorCommand,
         end: DialogEnd,
     },
+    Marks(MarksStep),
     Escape,
 }
 
@@ -401,6 +408,23 @@ enum ListEnd {
     Outside,
 }
 
+/// A step on the comments of the document and their marks, as the person does it with the review
+/// panel.
+#[derive(Clone, Copy, Debug)]
+enum MarksStep {
+    /// A click on a tab of the panel.
+    Tab(ReviewFilter),
+    /// A new comment whose text names a person from the list that `take` takes, or that Escape
+    /// leaves; then the post of it, or Escape.
+    Comment { take: &'static str, post: bool },
+    /// A click on the `card`th card of a thread, then its picker and the keys `keys` in it.
+    React { card: usize, keys: &'static str },
+    /// A click on the `card`th card, a reply that names a person, and its post.
+    Reply { card: usize },
+    /// A click on the first emoji that shows.
+    Chip,
+}
+
 #[derive(Default, Debug)]
 struct SweepStats {
     undone_at_once: usize,
@@ -427,6 +451,7 @@ struct SweepStats {
     ctrl_wheel_zooms: usize,
     table_flyouts: usize,
     ime_runs: usize,
+    mark_steps: HashSet<&'static str>,
     table_edits: usize,
     menu_searches: usize,
     dialog_cycles: usize,
@@ -458,9 +483,11 @@ const PAGINATION_BOXES: [PaginationFlag; 4] = [
 
 struct FuzzRig {
     shell: Entity<EditorShell>,
-    hosted: Entity<HostedView<NullHost>>,
+    hosted: Entity<HostedView<NamedHost>>,
     view: Entity<EditorView>,
     shell_notifies: Rc<Cell<usize>>,
+    /// What the host heard of the marks on comments since the last look.
+    told: Rc<RefCell<Vec<MarkAction>>>,
     fonts: FontDb,
     face_count: usize,
     checker: PackageCheck,
@@ -474,10 +501,12 @@ fn open_fuzz_rig<'a>(
     let (fonts, face_count) = load_test_fonts();
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts.clone(), face_count).expect("document opens");
-    let hosted_slot: Rc<RefCell<Option<Entity<HostedView<NullHost>>>>> = Rc::default();
+    let hosted_slot: Rc<RefCell<Option<Entity<HostedView<NamedHost>>>>> = Rc::default();
     let kept = hosted_slot.clone();
+    let host = NamedHost::with_marks();
+    let told = host.told.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
-        let hosted = hosted_view(doc, viewport, NullHost::default(), families, window, cx);
+        let hosted = hosted_view(doc, viewport, host, families, window, cx);
         let _ = bind_keys(&hosted, cx);
         let focus = hosted.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -507,6 +536,7 @@ fn open_fuzz_rig<'a>(
             hosted,
             view,
             shell_notifies,
+            told,
             fonts,
             face_count,
             checker,
@@ -515,8 +545,200 @@ fn open_fuzz_rig<'a>(
     )
 }
 
+/// Opens `docx` in place of the document before, with the people of the room and no marks on its
+/// comments yet.
 fn load_fresh_doc(rig: &FuzzRig, cx: &mut VisualTestContext, docx: &[u8]) {
     reset_hosted_document(&rig.hosted, &rig.view, &rig.fonts, rig.face_count, docx, cx);
+    let people = [("user-grace", "Grace Hopper"), ("user-alan", "Alan Turing")];
+    let people = people.map(|(id, name)| Collaborator {
+        user_id: id.to_owned(),
+        display_name: name.to_owned(),
+        avatar_url: None,
+        email: None,
+        is_agent: false,
+        imported_authors: Vec::new(),
+    });
+    rig.hosted.update(cx, |hosted, cx| {
+        hosted.set_collaborators(people.to_vec(), cx);
+        hosted.set_reactions(Vec::new(), cx);
+        hosted.set_mentions(Vec::new(), cx);
+    });
+    cx.run_until_parked();
+    rig.told.take();
+}
+
+/// A name of the chrome's parts that the test makes.
+fn named(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
+
+/// Clicks the part `name` when it shows within the window and the mini toolbar, which floats over
+/// the panel too, does not cover it. Returns whether it did.
+fn click_part(cx: &mut VisualTestContext, name: &'static str) -> bool {
+    let window = cx.update(|window, _| window.viewport_size());
+    let middle = cx.debug_bounds(name).map(|bounds| bounds.center());
+    let Some(middle) = middle.filter(|at| at.y > px(0.0) && at.y < window.height) else {
+        return false;
+    };
+    let toolbar = cx.debug_bounds("mini-toolbar");
+    if toolbar.is_some_and(|toolbar| toolbar.contains(&middle)) {
+        return false;
+    }
+    cx.simulate_click(middle, Modifiers::none());
+    cx.run_until_parked();
+    true
+}
+
+/// Clicks the `card`th of the cards of open threads that show. Returns whether its reply field
+/// shows then.
+fn open_card(cx: &mut VisualTestContext, card: usize) -> bool {
+    let cards: Vec<&'static str> = (0..24)
+        .map(|index| named(format!("review-thread-{index}")))
+        .filter(|name| cx.debug_bounds(name).is_some())
+        .collect();
+    let card = cards.get(card % cards.len().max(1));
+    card.is_some_and(|name| click_part(cx, name)) && cx.debug_bounds("review-reply-field").is_some()
+}
+
+/// Runs the step `step` on the marks of comments, where the panel shows what it needs, and checks
+/// where the keyboard goes.
+fn execute_marks_step(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    step: MarksStep,
+    stats: &mut SweepStats,
+) {
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    let ids = |cx: &mut VisualTestContext| -> Vec<String> {
+        rig.view.read_with(cx, |view, _| {
+            let threads = view.session().comment_threads();
+            let comments = (threads.iter())
+                .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies));
+            comments.map(|comment| comment.id.clone()).collect()
+        })
+    };
+    match step {
+        MarksStep::Tab(tab) => {
+            let name = match tab {
+                ReviewFilter::All => "review-filter-all",
+                ReviewFilter::Mentions => "review-filter-mentions",
+                ReviewFilter::Active => "review-filter-active",
+                ReviewFilter::Resolved => "review-filter-resolved",
+            };
+            if click_part(cx, name) {
+                let shown = (rig.shell).read_with(cx, |shell, cx| shell.review_filter(cx));
+                assert_eq!(shown, tab, "a click on a tab shows its cards");
+                stats.mark_steps.insert("tab");
+            }
+        }
+        MarksStep::Comment { take, post } => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    let draft = Command::Editor(EditorCommand::OpenCommentDraft);
+                    if shell.available(&draft, cx) {
+                        shell.run(draft, window, cx);
+                    }
+                });
+            });
+            cx.run_until_parked();
+            if cx.debug_bounds("review-draft").is_none() {
+                return;
+            }
+            let field = focused(cx);
+            cx.simulate_input("Ask @g");
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("mention-list").is_some(),
+                "an @ lists people"
+            );
+            cx.simulate_keystrokes(take);
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("mention-list").is_none(),
+                "{take} closes it"
+            );
+            assert!(
+                focused(cx) == field,
+                "{take} leaves the keyboard in the field"
+            );
+            let (before, _) = (ids(cx).len(), rig.told.take());
+            let end = if post { "secondary-enter" } else { "escape" };
+            cx.simulate_keystrokes(&secondary_key(end));
+            cx.run_until_parked();
+            if ids(cx).len() > before {
+                let named = take != "escape";
+                let told = matches!(rig.told.borrow().as_slice(), [MarkAction::Mention { .. }]);
+                assert_eq!(told, named, "the host hears whom the comment names");
+                stats.mark_steps.insert("comment");
+            }
+            // A comment that the document refuses keeps its draft.
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("review-draft").is_none());
+            let on_page =
+                cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window));
+            assert!(on_page, "the keyboard goes back to the document");
+        }
+        MarksStep::React { card, keys } => {
+            if !open_card(cx, card) {
+                return;
+            }
+            let field = focused(cx);
+            let button = (ids(cx).into_iter())
+                .map(|id| named(format!("review-react-{id}")))
+                .find(|name| cx.debug_bounds(name).is_some());
+            if button.is_some_and(|name| click_part(cx, name))
+                && cx.debug_bounds("reaction-picker").is_some()
+            {
+                cx.simulate_keystrokes(keys);
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("reaction-picker").is_none(), "{keys}");
+                assert!(focused(cx) == field, "{keys} gives the keyboard back");
+                stats.mark_steps.insert("react");
+            }
+        }
+        MarksStep::Reply { card } => {
+            if !open_card(cx, card) {
+                return;
+            }
+            let before = ids(cx).len();
+            cx.simulate_input("Yes @al");
+            cx.run_until_parked();
+            cx.simulate_keystrokes(&format!("tab {}", secondary_key("secondary-enter")));
+            cx.run_until_parked();
+            if ids(cx).len() > before {
+                stats.mark_steps.insert("reply");
+            }
+        }
+        MarksStep::Chip => {
+            let chip = (ids(cx).into_iter())
+                .map(|id| named(format!("reaction-{id}-0")))
+                .find(|name| cx.debug_bounds(name).is_some());
+            if chip.is_some_and(|name| click_part(cx, name)) {
+                stats.mark_steps.insert("chip");
+            }
+        }
+    }
+    // The next comments mention the reader, whose cards the next steps open.
+    let keys = comment_keys(rig, cx);
+    let mentions = (keys.iter().step_by(2))
+        .map(|key| f_office_editor::comment_marks::Mention {
+            comment_key: key.clone(),
+            unread: true,
+        })
+        .collect();
+    (rig.hosted).update(cx, |hosted, cx| hosted.set_mentions(mentions, cx));
+    cx.run_until_parked();
+}
+
+/// The keys of the document's comments.
+fn comment_keys(rig: &FuzzRig, cx: &mut VisualTestContext) -> HashSet<String> {
+    rig.view.read_with(cx, |view, _| {
+        let threads = view.session().comment_threads();
+        let comments = (threads.iter())
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies));
+        comments.map(|comment| comment.key()).collect()
+    })
 }
 
 /// Maps a flat UTF-8 byte offset in the body to a visible window point inside the canvas without
@@ -800,7 +1022,27 @@ fn assert_shell_invariants(
         }
     });
 
-    // 3. What the view keeps of its pages agrees with the pages and the source of this tick.
+    // 3. What the host heard of the marks names a comment of the document, or one that this step
+    // took away.
+    let heard = rig.told.take();
+    if !heard.is_empty()
+        && trace
+            .last()
+            .is_some_and(|step| matches!(step, Step::Marks(_)))
+    {
+        let keys = comment_keys(rig, cx);
+        for action in &heard {
+            let known = match action {
+                MarkAction::React { comment_key, .. } | MarkAction::Mention { comment_key, .. } => {
+                    keys.contains(comment_key)
+                }
+                MarkAction::Read(read) => read.iter().all(|key| keys.contains(key)),
+            };
+            assert!(known, "{action:?} names no comment\n{}", ctx());
+        }
+    }
+
+    // 4. What the view keeps of its pages agrees with the pages and the source of this tick.
     assert_view_caches(rig, cx, &ctx);
 }
 
@@ -924,21 +1166,25 @@ fn assert_docx_roundtrip(
     label: &str,
     trace: &[Step],
 ) {
-    let (bytes, live_text) = rig.view.read_with(cx, |v, _| {
+    let (bytes, live_text, markup) = rig.view.read_with(cx, |v, _| {
         let bytes = v
             .session()
             .to_docx_bytes()
             .unwrap_or_else(|e| panic!("to_docx_bytes failed ({label}) seed={seed} doc={doc_kind:?}: {e:?}\ntrace={trace:#?}"));
         let text = v.snapshot().text.to_string();
-        (bytes, text)
+        (bytes, text, v.session().view_state().markup_display)
     });
-    let reopened = verify_docx_package(
+    let mut reopened = verify_docx_package(
         &bytes,
         &rig.checker,
         &rig.fonts,
         rig.face_count,
         &format!("{label} seed={seed} doc={doc_kind:?}\ntrace={trace:#?}"),
     );
+    // The file holds the tracked text whatever the view shows of it.
+    reopened
+        .dispatch(EditorCommand::SetMarkupDisplay(markup))
+        .expect("the reopened file takes the markup display");
     let reopened_flat = reopened.flat_text();
     let reopened_text = reopened_flat
         .get(0..reopened_flat.len())
@@ -1024,6 +1270,50 @@ fn object_step(rng: &mut Rng) -> Step {
             let action = rng.pick(&actions).clone();
             Step::ShellCommand(Command::Editor(E::ChangeSelectedObject(action)))
         }
+    }
+}
+
+/// The steps early in every fourth seed that go through a comment and its marks in turn, so that
+/// the random steps after them find some.
+fn marks_tour(seed: u64, step: usize) -> Option<Step> {
+    let tour = [
+        MarksStep::Comment {
+            take: "enter",
+            post: true,
+        },
+        MarksStep::React {
+            card: 0,
+            keys: "right enter",
+        },
+        MarksStep::Chip,
+        MarksStep::Reply { card: 0 },
+        MarksStep::Tab(ReviewFilter::Active),
+    ];
+    let at = step.checked_sub(3).filter(|_| seed.is_multiple_of(4))?;
+    tour.get(at).copied().map(Step::Marks)
+}
+
+/// A step on the comments and their marks.
+fn generate_marks_step(rng: &mut Rng) -> MarksStep {
+    let card = rng.usize(4);
+    match rng.usize(8) {
+        0..=2 => MarksStep::Comment {
+            take: rng.pick(&["enter", "tab", "down enter", "escape"]),
+            post: rng.usize(5) > 0,
+        },
+        3 => MarksStep::Tab(*rng.pick(&[
+            ReviewFilter::All,
+            ReviewFilter::All,
+            ReviewFilter::Mentions,
+            ReviewFilter::Active,
+            ReviewFilter::Resolved,
+        ])),
+        4..=5 => MarksStep::React {
+            card,
+            keys: rng.pick(&["enter", "right down enter", "left up space", "escape"]),
+        },
+        6 => MarksStep::Reply { card },
+        _ => MarksStep::Chip,
     }
 }
 
@@ -1288,6 +1578,9 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                     E::ChangeSelectedObject(ObjectAction::Wrap(ObjectWrap::TopAndBottom)),
                 ];
                 return Step::ShellCommand(Command::Editor(rng.pick(&object_cmds).clone()));
+            }
+            if rng.usize(3) == 0 {
+                return Step::Marks(generate_marks_step(rng));
             }
             if rng.usize(4) == 0 {
                 let review_cmds = [
@@ -1968,6 +2261,7 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 stats.table_dialogs += 1;
             }
         }
+        Step::Marks(step) => execute_marks_step(rig, cx, *step, stats),
         Step::Escape => {
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
@@ -2701,16 +2995,6 @@ fn run_shell(rig: &FuzzRig, cx: &mut VisualTestContext, command: EditorCommand) 
     cx.run_until_parked();
 }
 
-/// A click on the middle of the part of the chrome that `selector` names, when it is drawn.
-fn click_part(cx: &mut VisualTestContext, selector: &'static str) -> bool {
-    let Some(bounds) = cx.debug_bounds(selector) else {
-        return false;
-    };
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
-    true
-}
-
 fn dialog_open(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
     rig.shell
         .read_with(cx, |s, cx| s.state(cx).view.active_dialog.is_some())
@@ -2836,7 +3120,8 @@ fn run_sweep(
         assert_shell_invariants(&rig, cx, seed, *doc_kind, 0, &trace);
 
         for step_idx in 0..steps_per_seed {
-            let step = generate_step(&mut rng, &rig, cx);
+            let step =
+                marks_tour(seed, step_idx).unwrap_or_else(|| generate_step(&mut rng, &rig, cx));
             // The output of a failed run names the seed and the steps before the failure.
             eprintln!("seed {seed} {doc_kind:?} step {step_idx}: {step:?}");
             trace.push(step.clone());
@@ -2892,6 +3177,12 @@ fn run_sweep(
     );
     assert!(stats.table_flyouts > 0, "expected table flyouts: {stats:?}");
     assert!(stats.ime_runs > 0, "expected IME runs: {stats:?}");
+    for step in ["tab", "comment", "react", "reply", "chip"] {
+        assert!(
+            stats.mark_steps.contains(step),
+            "expected a {step} step: {stats:?}"
+        );
+    }
     assert!(stats.table_edits > 0, "expected table edits: {stats:?}");
     assert!(
         stats.undone_at_once > 1 && stats.redone_at_once > 0 && stats.lists_dismissed > 0,

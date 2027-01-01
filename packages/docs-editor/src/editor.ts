@@ -11,6 +11,11 @@ import {
   callbacksOf,
   chromeFields,
   collaboratorFields,
+  mentionFields,
+  mentionOf,
+  mentionsReadOf,
+  reactionFields,
+  reactionOf,
   compactOf,
   errorOf,
   familiesOf,
@@ -33,6 +38,8 @@ import type {
   DocsEditorAction,
   DocsEditorCallbacks,
   DocsEditorCollaborator,
+  DocsEditorMention,
+  DocsEditorReaction,
   DocsEditorError,
   DocsEditorLocalPresence,
   DocsEditorOptions,
@@ -70,6 +77,8 @@ export const GLUE_FUNCTIONS = [
   "set_locale",
   "set_remote_presences",
   "set_collaborators",
+  "set_comment_reactions",
+  "set_mentions",
   "local_presence",
   "jump_to_collaborator",
   "set_following_collaborator",
@@ -287,9 +296,35 @@ class EditorHandle implements DocsEditor {
       callbacks["onPresenceChange"] = this.#presenceChange;
       this.#hearsPresence = true;
     }
+    Object.assign(callbacks, this.#markCallbacks(this.#callbacks));
     // The editor stores and asks for pictures only with a host that keeps them.
     if (this.#callbacks.uploadMedia !== undefined) callbacks["uploadMedia"] = this.#uploadMedia;
     if (this.#callbacks.fetchMedia !== undefined) callbacks["fetchMedia"] = this.#fetchMedia;
+    return callbacks;
+  }
+
+  /** The callbacks for the marks on the comments that `given` holds: the editor offers reactions
+   * and mentions only to a host that stores them. */
+  #markCallbacks(given: DocsEditorCallbacks): Record<string, (value: unknown) => void> {
+    const callbacks: Record<string, (value: unknown) => void> = {};
+    if (given.onReaction !== undefined) {
+      callbacks["onReaction"] = (value) => {
+        const reaction = reactionOf(value);
+        if (reaction !== null) this.#callbacks.onReaction?.(reaction);
+      };
+    }
+    if (given.onMention !== undefined) {
+      callbacks["onMention"] = (value) => {
+        const mention = mentionOf(value);
+        if (mention !== null) this.#callbacks.onMention?.(mention);
+      };
+    }
+    if (given.onMentionsRead !== undefined) {
+      callbacks["onMentionsRead"] = (value) => {
+        const read = mentionsReadOf(value);
+        if (read !== null) this.#callbacks.onMentionsRead?.(read);
+      };
+    }
     return callbacks;
   }
 
@@ -369,7 +404,7 @@ class EditorHandle implements DocsEditor {
     this.#check();
     const callbacks = callbacksOf(update);
     this.#callbacks = { ...this.#callbacks, ...callbacks };
-    const fields = stateFields(update);
+    const fields = { ...stateFields(update), ...this.#markCallbacks(callbacks) };
     if (callbacks.onFormatChange !== undefined && !this.#hearsFormat) {
       fields["onFormatChange"] = this.#formatChange;
       this.#hearsFormat = true;
@@ -445,6 +480,16 @@ class EditorHandle implements DocsEditor {
   async setCollaborators(people: readonly DocsEditorCollaborator[]): Promise<void> {
     this.#check();
     await settled(this.#glue.set_collaborators(people.map(collaboratorFields)));
+  }
+
+  async setCommentReactions(reactions: readonly DocsEditorReaction[]): Promise<void> {
+    this.#check();
+    await settled(this.#glue.set_comment_reactions(reactions.map(reactionFields)));
+  }
+
+  async setMentions(mentions: readonly DocsEditorMention[]): Promise<void> {
+    this.#check();
+    await settled(this.#glue.set_mentions(mentions.map(mentionFields)));
   }
 
   async getLocalPresence(): Promise<DocsEditorLocalPresence> {

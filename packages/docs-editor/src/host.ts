@@ -10,6 +10,8 @@ import type {
   DocsEditorCallbacks,
   DocsEditorChrome,
   DocsEditorCollaborator,
+  DocsEditorMention,
+  DocsEditorReaction,
   DocsEditorError,
   DocsEditorFileActionType,
   DocsEditorFormat,
@@ -288,6 +290,44 @@ export function neededOf(
   return isTexts(authors) ? { userIds, authors } : null;
 }
 
+/** The editor's `onReaction` message, or null for one that does not read. */
+export function reactionOf(
+  value: unknown,
+): { readonly commentKey: string; readonly emoji: string; readonly on: boolean } | null {
+  if (!isRecord(value)) return null;
+  const { commentKey, emoji, on } = value;
+  return typeof commentKey === "string" && typeof emoji === "string" && typeof on === "boolean"
+    ? { commentKey, emoji, on }
+    : null;
+}
+
+/** The editor's `onMention` message, or null for one that does not read. */
+export function mentionOf(
+  value: unknown,
+): { readonly commentKey: string; readonly userIds: readonly string[] } | null {
+  if (!isRecord(value)) return null;
+  const { commentKey, userIds } = value;
+  return typeof commentKey === "string" && isTexts(userIds) ? { commentKey, userIds } : null;
+}
+
+/** The editor's `onMentionsRead` message, or null for one that does not read. */
+export function mentionsReadOf(value: unknown): { readonly commentKeys: readonly string[] } | null {
+  if (!isRecord(value)) return null;
+  const { commentKeys } = value;
+  return isTexts(commentKeys) ? { commentKeys } : null;
+}
+
+/** The reaction `reaction` by the editor's names, with only the fields that it holds. */
+export function reactionFields(reaction: DocsEditorReaction): Record<string, unknown> {
+  const { commentKey, emoji, userIds, count, reacted } = reaction;
+  return { commentKey, emoji, userIds: [...userIds], count, reacted };
+}
+
+/** The mention `mention` by the editor's names, with only the fields that it holds. */
+export function mentionFields(mention: DocsEditorMention): Record<string, unknown> {
+  return { commentKey: mention.commentKey, unread: mention.unread };
+}
+
 /** The account `person` by the editor's names, with only the fields that it holds. */
 export function collaboratorFields(person: DocsEditorCollaborator): Record<string, unknown> {
   const fields: Record<string, unknown> = {
@@ -408,6 +448,9 @@ export const CALLBACK_NAMES = [
   "onFollowChange",
   "onCollabChange",
   "onCollaboratorsNeeded",
+  "onReaction",
+  "onMention",
+  "onMentionsRead",
   "uploadMedia",
   "fetchMedia",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];

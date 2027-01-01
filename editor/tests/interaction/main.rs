@@ -6,6 +6,7 @@
 
 mod clipboard;
 mod command_contract;
+mod comment_marks;
 mod delete_and_backspace;
 mod desktop_rig;
 #[path = "../common/documents.rs"]

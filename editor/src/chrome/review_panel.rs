@@ -797,8 +797,7 @@ impl EditorShell {
                     }
                     empty = false;
                     panel = panel.child(self.render_change(
-                        index,
-                        (found, writer),
+                        (index, found, writer),
                         (with, &replies),
                         allowed,
                         &colors,
@@ -1248,8 +1247,7 @@ impl EditorShell {
     /// the open card. `index` is the place of the card in the panel.
     fn render_change(
         &self,
-        index: usize,
-        (change, writer): (&TrackedChange, Writer<'_>),
+        (index, change, writer): (usize, &TrackedChange, Writer<'_>),
         (with, replies): (Option<&TrackedChange>, &[&CommentThread]),
         allowed: Allowed<'_>,
         colors: &Colors<'_>,

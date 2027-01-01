@@ -3,70 +3,25 @@
 //! a layout, and keeps the keyboard in the document. The matrix of the modes and the roles checks
 //! the style box, the commands that edit, and the page menu with the dialogs that it opens.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use f_office_docs::{FormattingMark, FormattingMarkKind};
 use f_office_editor::contract::{
-    DocHost, EditingAccess, EditingMode, EditorCommand, EditorViewState, HeaderPages, HostAction,
-    HostCapabilities, NullHost, Rect, StoryKey, SyncStatus, UiDialog, ZoomLevel,
+    EditingAccess, EditingMode, EditorCommand, EditorViewState, HeaderPages, Rect, StoryKey,
+    UiDialog, ZoomLevel,
 };
 use f_office_editor::host::AppHost;
 use f_office_editor::view::{EditorView, PageMenuItem};
 use f_office_editor::work::view_work;
 use gpui::{
-    App, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, TestAppContext, VisualTestContext, point, px, size,
+    Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 
 use crate::support::{
-    ShellRig, built, can_undo, dispatch, open_shell, open_shell_of, place_caret, plain,
+    NamedHost, ShellRig, built, can_undo, dispatch, open_shell, open_shell_of, place_caret, plain,
     secondary_key, select, text, typed,
 };
-
-/// A host whose room gives the person the role that the test sets.
-#[derive(Default)]
-struct RoleHost {
-    host: NullHost,
-    access: Rc<Cell<EditingAccess>>,
-}
-
-impl DocHost for RoleHost {
-    fn capabilities(&self) -> HostCapabilities {
-        self.host.capabilities()
-    }
-
-    fn document_title(&self) -> &str {
-        self.host.document_title()
-    }
-
-    fn sync_status(&self) -> SyncStatus {
-        self.host.sync_status()
-    }
-
-    fn connected_agent_count(&self) -> usize {
-        self.host.connected_agent_count()
-    }
-
-    fn send_action(&mut self, action: HostAction) {
-        self.host.send_action(action);
-    }
-
-    fn save_docx(&mut self, docx: &[u8]) -> Result<(), String> {
-        self.host.save_docx(docx)
-    }
-}
-
-impl AppHost for RoleHost {
-    fn editing_access(&self) -> EditingAccess {
-        self.access.get()
-    }
-
-    fn revision_author(&self, _: &App) -> Option<String> {
-        Some("Ada".to_owned())
-    }
-}
 
 /// A double click at `at`, a moment after the last press.
 fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
@@ -276,7 +231,7 @@ fn the_style_box_names_the_style_in_every_story_and_mode(cx: &mut TestAppContext
         typed("The footer."),
         EditorCommand::LeaveStory,
     ]);
-    let host = RoleHost::default();
+    let host = NamedHost::default();
     let role = host.access.clone();
     let (rig, cx) = open_shell_of(cx, &docx, host);
     let view = &rig.view;
@@ -371,7 +326,7 @@ fn in_document(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> bool {
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_page_menu_and_its_dialogs_fit_in_every_mode_and_role(cx: &mut TestAppContext) {
-    let host = RoleHost::default();
+    let host = NamedHost::default();
     let role = host.access.clone();
     let (rig, cx) = open_shell_of(cx, &plain(&["one two three"]), host);
     let view = &rig.view;
