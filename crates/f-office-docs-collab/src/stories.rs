@@ -527,6 +527,7 @@ impl Bridge {
         self.write_section(doc, source)?;
         let shared = doc.get_map(MARGINS);
         let entries = margin_entries(&shared);
+        let standing = self.standing_margins(source);
         let mut held = BTreeSet::new();
         for margin in source.section_margins() {
             let id = margin
@@ -558,11 +559,33 @@ impl Bridge {
         }
         for (key, entry) in entries {
             let ours = Margin::parse(&key).is_some_and(|margin| self.has_section(margin.section));
-            if ours && !held.contains(&key) {
+            if ours && !held.contains(&key) && !standing.contains(&key) {
                 shared.delete(&entry)?;
             }
         }
-        self.write_switches(&shared, source)
+        self.write_switches(&shared, source, &standing)
+    }
+
+    /// The keys of the margins that the sections of `source` name as the first version did. A
+    /// section has one header and one footer for a kind of pages, so one of the first version
+    /// stands before one that a copy gave the section there, as when a copy gives a section a
+    /// new header while the undo of another brings its first one back: the entry of the new one
+    /// stays, and the section takes it once the first one goes.
+    fn standing_margins(&self, source: &SourceDocument) -> BTreeSet<String> {
+        let mut standing = BTreeSet::new();
+        for margin in source.section_margins() {
+            let known = (margin.story.element()).and_then(|node| self.story_ids.get(&node));
+            let first = known.is_some_and(|id| Margin::parse(id).is_none());
+            if first && let Some(section) = self.section_key(margin.end) {
+                let margin = Margin {
+                    section: &section,
+                    header: matches!(margin.story, StoryKey::Header(_)),
+                    pages: margin.pages,
+                };
+                standing.insert(margin.key());
+            }
+        }
+        standing
     }
 
     /// Writes the switches of the first and the even pages of `source` where they differ from
@@ -570,10 +593,17 @@ impl Bridge {
     /// header or a footer, and the even pages once a copy gave them one, take an entry that says
     /// whether those pages have their own, so that a copy that turns that off, or on again,
     /// reaches the others while the headers and the footers of those pages stay named. Without
-    /// an entry those pages have their own, as the copy that gave them one made them.
-    fn write_switches(&self, shared: &LoroMap, source: &SourceDocument) -> Result<(), CollabError> {
+    /// an entry those pages have their own, as the copy that gave them one made them. A margin
+    /// of `standing`, before which one of the first version stands, says nothing.
+    fn write_switches(
+        &self,
+        shared: &LoroMap,
+        source: &SourceDocument,
+        standing: &BTreeSet<String>,
+    ) -> Result<(), CollabError> {
         let given: Vec<(String, HeaderPages)> = margin_entries(shared)
             .iter()
+            .filter(|(key, _)| !standing.contains(key))
             .filter_map(|(key, _)| {
                 Margin::parse(key).map(|margin| (margin.section.to_owned(), margin.pages))
             })
@@ -699,11 +729,17 @@ impl Bridge {
             margin.section == LAST_SECTION && margin.pages == HeaderPages::First
         };
         // Where a switch says whether the first page has its own, the switch sets it below.
-        let own_page = switch_of(&shared, &first_page_switch(LAST_SECTION)).is_some()
-            || wanted
-                .iter()
-                .any(|key| Margin::parse(key).is_some_and(of_first_page));
-        self.sync_section(doc, host, own_page, commits)?;
+        let switched = switch_of(&shared, &first_page_switch(LAST_SECTION)).is_some();
+        let own_page = |wanted: &BTreeSet<String>| {
+            let mut margins = wanted.iter().filter_map(|key| Margin::parse(key));
+            switched || margins.any(of_first_page)
+        };
+        self.sync_section(doc, host, own_page(&wanted), commits)?;
+        let standing = self.standing_margins(host.source());
+        if !wanted.is_disjoint(&standing) {
+            wanted.retain(|key| !standing.contains(key));
+            self.sync_section(doc, host, own_page(&wanted), commits)?;
+        }
         let made = |bridge: &Self| bridge.stories.keys().any(|id| Margin::parse(id).is_some());
         if wanted.is_empty() && !made(self) {
             return self.sync_switches(&shared, host, commits);

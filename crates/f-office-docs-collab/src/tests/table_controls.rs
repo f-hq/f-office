@@ -4,7 +4,7 @@
 //! rows that a person suggests, which every copy shows marked and which an acceptance keeps and
 //! a rejection takes away; and a table that stands twice, whose twins every copy keeps equal.
 
-use f_office::transaction::TableFit;
+use f_office::transaction::{TableFit, VerticalMerge};
 use loro::{LoroText, LoroValue, TextDelta};
 
 use crate::content::{TABLE_ID, TABLE_MARK};
@@ -162,6 +162,42 @@ fn a_suggested_table_reaches_every_copy_marked_and_a_rejection_takes_it_away() {
     room.check();
     assert_eq!(texts(room.clients[0].source()), before);
     assert_eq!(tables(room.clients[0].source()).len(), 1);
+}
+
+/// The rejection of a suggested row that starts a vertical merge starts the merge in the row
+/// below it, in every copy and in the file.
+#[test]
+fn a_rejected_row_hands_its_merge_to_the_next() {
+    let mut room = review_room(&["one"]);
+    let below = |client: &Client, count| Edit::InsertRows {
+        cell: first_table_cell(client, (0, 0)),
+        below: true,
+        count,
+    };
+    let rows = below(&room.clients[0], 2);
+    edit(room.client(0), rows);
+    let row = below(&room.clients[0], 1);
+    suggest(room.client(0), row);
+    let merge = Edit::MergeCells {
+        first: first_table_cell(&room.clients[0], (1, 0)),
+        last: first_table_cell(&room.clients[0], (3, 0)),
+    };
+    edit(room.client(0), merge);
+    room.sync();
+    room.check();
+    let (author, accept) = (None, false);
+    edit(room.client(1), Edit::ReviewAll { author, accept });
+    room.sync();
+    room.check();
+    let source = room.clients[0].source();
+    let rows = source.table_elements(tables(source)[0]).unwrap().rows;
+    let merges: Vec<VerticalMerge> = rows.iter().map(|row| row.cells[0].merge).collect();
+    let wanted = [
+        VerticalMerge::None,
+        VerticalMerge::Restart,
+        VerticalMerge::Continue,
+    ];
+    assert_eq!(merges, wanted);
 }
 
 #[test]

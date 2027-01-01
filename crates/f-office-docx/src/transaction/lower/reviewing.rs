@@ -947,14 +947,17 @@ impl Work<'_> {
     }
 
     /// Accepts (`accept`) or rejects the revision elements `found` with the shared review of
-    /// tracked changes.
+    /// tracked changes. A vertical merge that loses the row in which it starts goes on from the
+    /// next row, as when that row is deleted.
     fn apply_review(&mut self, found: &BTreeSet<NodeKey>, accept: bool) -> Result<(), Refusal> {
         if found.is_empty() {
             return Ok(());
         }
         let root = self.part.root_element().map_err(Refusal::Xml)?;
+        let merges = self.merges_without(&self.removed_rows(found, accept));
         let rewrites = review_of(&self.part, 0, Targets::Nodes(found), accept, root);
-        rewrite::apply(&mut self.part, rewrites).map_err(|fault| Refusal::Xml(fault.fault))
+        rewrite::apply(&mut self.part, rewrites).map_err(|fault| Refusal::Xml(fault.fault))?;
+        self.hand_merges_on(&merges)
     }
 
     /// Removes the mark of `paragraph` as the review (`accept`) removes it: the paragraph's

@@ -334,6 +334,61 @@ fn copies_share_the_last_section() {
     assert_eq!(dump(room.clients[0].source()), after);
 }
 
+/// The edit that types `text` at `at`.
+fn written(at: EditPosition, text: &str) -> Edit {
+    let (range, text) = (EditRange::caret(at), text.to_owned());
+    Edit::ReplaceText { range, text }
+}
+
+/// A section keeps one header when a copy gives it a new one while another brings the file's
+/// header back: every copy shows the file's, whatever came to it first, and the new one once the
+/// file's goes again.
+#[test]
+fn the_header_of_the_file_stands_before_a_new_one_when_it_comes_back() {
+    let mut room = Room::new(&file(), &[1, 2, 3]);
+    let whole = stories_of(room.clients[0].source());
+    let margins = room.clients[0].source().section_margins().len();
+    let pages = HeaderPages::Default;
+    let client = room.client(0);
+    let at = last(client);
+    edit(client, Edit::RemoveHeader { at, pages });
+    room.sync();
+    room.check();
+    let without = stories_of(room.clients[0].source());
+    assert_eq!(without.len() + 1, whole.len());
+    SourceHost::undo(room.client(0)).unwrap().unwrap();
+    let client = room.client(1);
+    let at = last(client);
+    edit(client, Edit::InsertHeader { at, pages });
+    let start = client.source().shown_margin(at, pages, true).unwrap();
+    edit(client, written(start, "new"));
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        assert_eq!(client.source().section_margins().len(), margins);
+        assert_eq!(stories_of(client.source()), whole);
+    }
+    // An edit of the body leaves the new header's entry as it is.
+    for copy in 0..3 {
+        let client = room.client(copy);
+        let at = client.source().start().unwrap();
+        edit(client, written(at, "x"));
+        room.sync();
+        room.check();
+    }
+    SourceHost::redo(room.client(0)).unwrap();
+    let client = room.client(2);
+    let at = last(client);
+    edit(client, Edit::RemoveHeader { at, pages });
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let start = client.source().shown_margin(last(client), pages, true);
+        let start = start.unwrap().paragraph;
+        assert_eq!(client.source().text(start).unwrap().text(), "new");
+    }
+}
+
 /// A header that another copy made stays the same one through a change of the page setup, with
 /// the caret in it.
 #[test]

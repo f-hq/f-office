@@ -248,6 +248,97 @@ fn width_sum(widths: &[i64], range: (usize, usize)) -> i64 {
         .sum()
 }
 
+/// A cell whose vertical merge lost rows: it starts the merge when `goes_on`, and else takes
+/// part in none.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MergeChange {
+    cell: NodeKey,
+    goes_on: bool,
+}
+
+/// Takes the rows `from` to `to` out of `grid`, whose cells then hold the merges that are left,
+/// and gives what those need.
+fn take_rows(grid: &mut Vec<GridRow>, (from, to): (usize, usize)) -> Vec<MergeChange> {
+    let mut changes = merges_below(grid, (from, to));
+    changes.extend(merges_above(grid, (from, to)));
+    grid.drain(from..=to);
+    for cell in grid.iter_mut().flat_map(|row| &mut row.cells) {
+        if let Some(change) = changes.iter().find(|change| change.cell == cell.node) {
+            cell.merge = if change.goes_on {
+                Merge::Restart
+            } else {
+                Merge::None
+            };
+        }
+    }
+    changes
+}
+
+/// Whether the cell that starts at the column `start` of the row `index` of `grid` goes on with
+/// a vertical merge.
+fn goes_on_at(grid: &[GridRow], index: usize, start: usize) -> bool {
+    grid.get(index)
+        .and_then(|row| row.starting_at(start))
+        .is_some_and(|cell| cell.merge == Merge::Continue)
+}
+
+/// The cells of the row after the rows `from` to `to` of `grid`, which go, that go on with a
+/// vertical merge that starts within those rows, or that no row before them starts: each starts
+/// that merge again, or takes part in none when the row below it does not go on with it.
+fn merges_below(grid: &[GridRow], (from, to): (usize, usize)) -> Vec<MergeChange> {
+    let Some(next) = grid.get(to + 1) else {
+        return Vec::new();
+    };
+    let mut changes = Vec::new();
+    for cell in &next.cells {
+        if cell.merge != Merge::Continue {
+            continue;
+        }
+        let starts_in_gone = (from..=to).rev().find_map(|index| {
+            let above = grid.get(index)?.starting_at(cell.start)?;
+            match above.merge {
+                Merge::Restart => Some(true),
+                Merge::Continue => None,
+                Merge::None => Some(false),
+            }
+        });
+        let starts_before = from > 0
+            && starts_in_gone.is_none()
+            && grid
+                .get(from - 1)
+                .and_then(|above| above.starting_at(cell.start))
+                .is_some_and(|above| above.merge != Merge::None);
+        if starts_in_gone == Some(true) || (starts_in_gone.is_none() && !starts_before) {
+            changes.push(MergeChange {
+                cell: cell.node,
+                goes_on: goes_on_at(grid, to + 2, cell.start),
+            });
+        }
+    }
+    changes
+}
+
+/// The cells of the row before the rows `from` to `to` of `grid`, which go, that start a
+/// vertical merge that goes on only within them: each takes part in none.
+fn merges_above(grid: &[GridRow], (from, to): (usize, usize)) -> Vec<MergeChange> {
+    let Some(above) = from.checked_sub(1).and_then(|index| grid.get(index)) else {
+        return Vec::new();
+    };
+    above
+        .cells
+        .iter()
+        .filter(|cell| {
+            cell.merge == Merge::Restart
+                && goes_on_at(grid, from, cell.start)
+                && !goes_on_at(grid, to + 1, cell.start)
+        })
+        .map(|cell| MergeChange {
+            cell: cell.node,
+            goes_on: false,
+        })
+        .collect()
+}
+
 impl Work<'_> {
     /// Makes one edit of tables, and gives the selection after it.
     pub(super) fn table(&mut self, edit: &Edit) -> Result<EditRange, Refusal> {
@@ -1091,94 +1182,57 @@ impl Work<'_> {
             return Err(Refusal::AcrossContainers);
         }
         let (from, to) = (one.min(other), one.max(other));
-        let grid = self.grid(table);
+        let mut grid = self.grid(table);
         if from == 0 && to + 1 >= grid.len() {
             return self.delete_table(table);
         }
         check_unlocked(&self.part, table)?;
-        let gone = grid.get(from..=to).ok_or(Refusal::NoSuchElement)?;
-        for row in gone {
-            check_removable(&self.part, row.node)?;
+        let gone: Vec<NodeKey> = (grid.get(from..=to).ok_or(Refusal::NoSuchElement)?)
+            .iter()
+            .map(|row| row.node)
+            .collect();
+        for row in &gone {
+            check_removable(&self.part, *row)?;
         }
-        self.restart_merges_below(&grid, (from, to))?;
-        self.end_merges_above(&grid, (from, to))?;
         let caret = grid
             .get(to + 1)
             .or_else(|| from.checked_sub(1).and_then(|index| grid.get(index)))
             .and_then(|row| self.row_paragraph(row))
             .ok_or(Refusal::NoSuchElement)?;
+        self.hand_merges_on(&take_rows(&mut grid, (from, to)))?;
         for row in gone {
-            self.forget_paragraphs(row.node, caret);
-            self.remove(row.node)?;
+            self.forget_paragraphs(row, caret);
+            self.remove(row)?;
         }
         self.changes.record(BlockChange::Changed { node: table });
         Ok(caret)
     }
 
-    /// Makes each cell of the row after the rows `from` to `to` of `grid`, which go, that goes
-    /// on with a vertical merge that starts within those rows, or that no row before them
-    /// starts, start that merge again, or take part in none when the row below it does not go
-    /// on with it.
-    fn restart_merges_below(
-        &mut self,
-        grid: &[GridRow],
-        (from, to): (usize, usize),
-    ) -> Result<(), Refusal> {
-        let Some(next) = grid.get(to + 1) else {
-            return Ok(());
-        };
-        let continues = next
-            .cells
-            .iter()
-            .filter(|cell| cell.merge == Merge::Continue);
-        for cell in continues {
-            let starts_in_gone = (from..=to).rev().find_map(|index| {
-                let above = grid.get(index)?.starting_at(cell.start)?;
-                match above.merge {
-                    Merge::Restart => Some(true),
-                    Merge::Continue => None,
-                    Merge::None => Some(false),
-                }
-            });
-            let starts_before = from > 0
-                && starts_in_gone.is_none()
-                && grid
-                    .get(from - 1)
-                    .and_then(|above| above.starting_at(cell.start))
-                    .is_some_and(|above| above.merge != Merge::None);
-            if starts_in_gone == Some(true) || (starts_in_gone.is_none() && !starts_before) {
-                let goes_on = grid
-                    .get(to + 2)
-                    .and_then(|below| below.starting_at(cell.start))
-                    .is_some_and(|below| below.merge == Merge::Continue);
-                self.restart_merge(cell.node, goes_on)?;
+    /// What the vertical merges of the tables of `rows` need when those rows go, in order.
+    pub(super) fn merges_without(&self, rows: &[NodeKey]) -> Vec<MergeChange> {
+        let mut tables: Vec<NodeKey> = Vec::new();
+        for table in rows.iter().filter_map(|row| self.ancestor(*row, "tbl")) {
+            if !tables.contains(&table) {
+                tables.push(table);
             }
         }
-        Ok(())
+        let mut changes = Vec::new();
+        for table in tables {
+            let mut grid = self.grid(table);
+            let goes = |row: &GridRow| rows.contains(&row.node);
+            while let Some(from) = grid.iter().position(goes) {
+                let count = grid.iter().skip(from).take_while(|row| goes(row)).count();
+                changes.extend(take_rows(&mut grid, (from, from + count - 1)));
+            }
+        }
+        changes
     }
 
-    /// Ends each vertical merge that starts in the row before the rows `from` to `to` of
-    /// `grid`, which go, and goes on only within them.
-    fn end_merges_above(
-        &mut self,
-        grid: &[GridRow],
-        (from, to): (usize, usize),
-    ) -> Result<(), Refusal> {
-        let Some(above) = from.checked_sub(1).and_then(|index| grid.get(index)) else {
-            return Ok(());
-        };
-        let continued = |index: usize, start: usize| {
-            (grid.get(index))
-                .and_then(|row| row.starting_at(start))
-                .is_some_and(|below| below.merge == Merge::Continue)
-        };
-        let restarts = above
-            .cells
-            .iter()
-            .filter(|cell| cell.merge == Merge::Restart);
-        for cell in restarts {
-            if continued(from, cell.start) && !continued(to + 1, cell.start) {
-                self.restart_merge(cell.node, false)?;
+    /// Makes the changes `changes` of the cells that are still in the document.
+    pub(super) fn hand_merges_on(&mut self, changes: &[MergeChange]) -> Result<(), Refusal> {
+        for change in changes {
+            if self.part.parent(change.cell).is_some() {
+                self.restart_merge(change.cell, change.goes_on)?;
             }
         }
         Ok(())

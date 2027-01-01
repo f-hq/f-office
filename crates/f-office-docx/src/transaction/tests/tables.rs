@@ -155,6 +155,51 @@ fn removing_the_first_row_of_a_merge_starts_it_in_the_next() {
     assert_eq!(body(&applied.source), table(2, &kept) + AFTER);
 }
 
+/// A table whose first column is one vertical merge over a row for each of `letters`, which the
+/// second cell of the row holds, or no merge over one row; the rows `marked` hold the
+/// properties `mark`.
+fn merged_rows(letters: &str, marked: &[usize], mark: &str) -> String {
+    let rows: Vec<String> = letters
+        .chars()
+        .enumerate()
+        .map(|(index, letter)| {
+            let merge = match index {
+                _ if letters.len() == 1 => "",
+                0 => r#"<w:vMerge w:val="restart"/>"#,
+                _ => "<w:vMerge/>",
+            };
+            let mark = if marked.contains(&index) { mark } else { "" };
+            format!("{mark}{}{}", cell("", merge), cell(&letter.to_string(), ""))
+        })
+        .collect();
+    table(2, &rows) + AFTER
+}
+
+#[test]
+fn a_review_that_removes_rows_of_a_merge_keeps_the_merge_whole() {
+    // The rows that go, and the letters of those that stay.
+    let cases: [(&[usize], &str); 6] = [
+        (&[0], "BCD"),
+        (&[0, 1, 2], "D"),
+        (&[1, 2], "AD"),
+        (&[0, 2], "BD"),
+        (&[1, 3], "AC"),
+        (&[1, 2, 3], "A"),
+    ];
+    for (accept, local) in [(false, "ins"), (true, "del")] {
+        let mark = format!(r#"<w:trPr><w:{local} w:id="1" w:author="Ada"/></w:trPr>"#);
+        for (marked, left) in cases {
+            let content = merged_rows("ABCD", marked, &mark);
+            let original = word_package(&content, |builder| builder);
+            let author = None;
+            let review = Edit::ReviewAll { author, accept };
+            let applied = apply_checked(&original, |_| vec![review]);
+            let wanted = merged_rows(left, &[], "");
+            assert_eq!(body(&applied.source), wanted, "{local} of {marked:?}");
+        }
+    }
+}
+
 #[test]
 fn removing_a_column_narrows_the_cell_that_spans_it() {
     let rows = [
