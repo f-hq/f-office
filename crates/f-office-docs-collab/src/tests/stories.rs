@@ -340,65 +340,74 @@ fn written(at: EditPosition, text: &str) -> Edit {
     Edit::ReplaceText { range, text }
 }
 
-/// A section keeps one header when a copy gives it a new one while another brings the file's
-/// header back: every copy shows the file's, whatever came to it first. A redo that takes the
-/// file's away again shows the new one, and a person who removes the header removes both.
-#[test]
-fn the_header_of_the_file_stands_before_a_new_one_when_it_comes_back() {
+/// The start of the header that the last section of `client` shows.
+fn shown_header(client: &Client) -> Option<EditPosition> {
+    let source = client.source();
+    source.shown_margin(last(client), HeaderPages::Default, true)
+}
+
+/// Checks that each copy of `room` shows the header of the text `text`, or none.
+fn check_header(room: &mut Room, text: Option<&str>) {
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let shown = shown_header(client).map(|start| {
+            let map = client.source().text(start.paragraph).unwrap();
+            map.text().to_owned()
+        });
+        assert_eq!(shown.as_deref(), text);
+    }
+}
+
+/// A room whose second copy gave the section the header `new` while the first brought the
+/// header of the file back, which it had removed.
+fn with_two_headers() -> Room {
     let mut room = Room::new(&file(), &[1, 2, 3]);
-    let whole = stories_of(room.clients[0].source());
-    let margins = room.clients[0].source().section_margins().len();
     let pages = HeaderPages::Default;
     let client = room.client(0);
     let at = last(client);
     edit(client, Edit::RemoveHeader { at, pages });
-    room.sync();
-    room.check();
-    let without = stories_of(room.clients[0].source());
-    assert_eq!(without.len() + 1, whole.len());
+    check_header(&mut room, None);
     SourceHost::undo(room.client(0)).unwrap().unwrap();
     let client = room.client(1);
     let at = last(client);
     edit(client, Edit::InsertHeader { at, pages });
-    let start = client.source().shown_margin(at, pages, true).unwrap();
+    let start = shown_header(client).unwrap();
     edit(client, written(start, "new"));
-    room.sync();
-    room.check();
-    for client in &room.clients {
-        assert_eq!(client.source().section_margins().len(), margins);
-        assert_eq!(stories_of(client.source()), whole);
-    }
-    // An edit of the body leaves the new header's entry as it is.
+    room
+}
+
+/// A section keeps one header when a copy gives it a new one while another brings the file's
+/// header back: every copy shows the file's, whatever came to it first. An edit of the body
+/// leaves the new one's entry as it is, so that a redo that takes the file's away again shows
+/// the new one.
+#[test]
+fn the_header_of_the_file_stands_before_a_new_one_when_it_comes_back() {
+    let whole = stories_of(Room::new(&file(), &[1]).clients[0].source());
+    let mut room = with_two_headers();
+    check_header(&mut room, Some("The header"));
+    assert_eq!(stories_of(room.clients[1].source()), whole);
     for copy in 1..3 {
         let client = room.client(copy);
         let at = client.source().start().unwrap();
         edit(client, written(at, "x"));
-        room.sync();
-        room.check();
+        check_header(&mut room, Some("The header"));
     }
     SourceHost::redo(room.client(0)).unwrap().unwrap();
-    room.sync();
-    room.check();
-    for client in &room.clients {
-        let start = client.source().shown_margin(last(client), pages, true);
-        let start = start.unwrap().paragraph;
-        assert_eq!(client.source().text(start).unwrap().text(), "new");
-    }
+    check_header(&mut room, Some("new"));
     SourceHost::undo(room.client(0)).unwrap().unwrap();
-    room.sync();
-    room.check();
-    assert_eq!(stories_of(room.clients[2].source()), whole);
+    check_header(&mut room, Some("The header"));
+}
+
+/// A person who removes the header of such a section removes both.
+#[test]
+fn the_removal_of_a_header_takes_the_one_behind_it_too() {
+    let mut room = with_two_headers();
+    check_header(&mut room, Some("The header"));
     let client = room.client(2);
-    let at = last(client);
+    let (at, pages) = (last(client), HeaderPages::Default);
     edit(client, Edit::RemoveHeader { at, pages });
-    room.sync();
-    room.check();
-    for client in &room.clients {
-        assert_eq!(
-            client.source().shown_margin(last(client), pages, true),
-            None
-        );
-    }
+    check_header(&mut room, None);
 }
 
 /// A header that another copy made stays the same one through a change of the page setup, with

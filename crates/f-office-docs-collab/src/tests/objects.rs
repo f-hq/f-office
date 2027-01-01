@@ -331,12 +331,13 @@ fn a_large_picture_of_one_color_comes_back_from_the_written_file() {
     edit(room.client(0), Edit::InsertObject { at, xml, files });
     room.sync();
     room.check();
+    let whole = std::slice::from_ref(&bitmap);
     for client in &room.clients {
         let written = client.doc().export_docx().unwrap();
         super::random::keep_checkpoint("bitmap", 0, 0, &written);
-        assert_eq!(pictures_of(&written), [bitmap.clone()]);
+        assert_eq!(pictures_of(&written), *whole);
         let again = CollabDoc::from_docx(&written).unwrap();
-        assert_eq!(pictures_of(&again.export_docx().unwrap()), [bitmap.clone()]);
+        assert_eq!(pictures_of(&again.export_docx().unwrap()), *whole);
     }
 }
 

@@ -403,14 +403,23 @@ fn stores_a_part_that_its_own_reader_would_refuse_deflated() {
     let replaced = write_package(&small, &changes, &limits).unwrap();
     assert_eq!(entry(&replaced, name), stored);
     assert_eq!(parts(&replaced), [(name.to_owned(), white.clone())]);
-    // The stored part takes its full size of the written package's limit.
+}
+
+#[test]
+fn a_stored_part_takes_its_full_size_of_the_limit_of_the_written_package() {
     let tight = Limits {
         max_written_size: 1 << 20,
-        ..limits
+        ..Limits::default()
     };
-    let refused = write_new_package(&[(name, &white)], &tight);
+    let white = vec![0xff_u8; 9_000_054];
+    let refused = write_new_package(&[("word/media/image1.bmp", &white)], &tight);
     assert_eq!(refused, Err(WriteError::TooLarge));
-    // A large part that the reader takes, and a small one of any ratio, stay deflated.
+}
+
+#[test]
+fn deflates_a_part_that_its_own_reader_takes() {
+    let (name, limits) = ("word/media/image1.bmp", Limits::default());
+    // A large one of a low ratio, and a small one of any ratio.
     let text = b"<w:p>text</w:p>".repeat(200_000);
     let varied: Vec<u8> = (0..text.len())
         .map(|at| text[at] ^ u8::from(at % 997 == 0))
