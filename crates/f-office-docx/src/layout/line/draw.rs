@@ -8376,14 +8376,20 @@ mod tests {
         // A box of a circle of 60.40 dots and a narrower digit inside it, then a mark that gives
         // up 11.77 dots of its left side from the circle's end, which the device steps as 12.
         let start = dot * 200;
-        glyphs.guide = Some(super::GuideSteps::new(&glyphs.edge, super::ShiftsInside::GoOn));
+        glyphs.guide = Some(super::GuideSteps::new(
+            &glyphs.edge,
+            super::ShiftsInside::GoOn,
+        ));
         glyphs.count_gap(&device, start, u(184_100));
         glyphs.count_gap(&device, start + u(2_679), u(178_743));
         glyphs.guide = None;
         glyphs.count_gap(&device, start + u(184_100 - 35_865), u(268_935));
         assert_eq!(glyphs.counted, u(-216 - 711));
         // Glyphs of a phonetic guide end the count of the gaps before them.
-        glyphs.guide = Some(super::GuideSteps::new(&glyphs.edge, super::ShiftsInside::Restart));
+        glyphs.guide = Some(super::GuideSteps::new(
+            &glyphs.edge,
+            super::ShiftsInside::Restart,
+        ));
         glyphs.count_gap(&device, dot * 400, dot * 50);
         glyphs.guide = None;
         glyphs.count_gap(&device, dot * 500 - u(33_312), dot * 100);
