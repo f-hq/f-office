@@ -91,11 +91,12 @@ impl FaceSlot {
 }
 
 /// The slot of the face that a character takes. Complex-script formatting (`w:cs`, `w:szCs`,
-/// `w:bCs`, `w:iCs`) applies only when the run carries `<w:rtl/>` or `<w:cs/>` (`all_complex`);
-/// complex-script characters in a run without either flag take the ASCII slot (`w:ascii`) and its
-/// normal size, bold, and italic. With the East Asian hint, the punctuation that Latin and East
-/// Asian fonts share takes the East Asian face. Small-capitals scaling (`small`) applies
-/// orthogonally across all four font slots.
+/// `w:bCs`, `w:iCs`) applies only when the run carries `<w:rtl/>` or `<w:cs/>` (`all_complex`).
+/// In a run without either flag, the letters of the scripts written from right to left take the
+/// ASCII slot (`w:ascii`) and its normal size, bold, and italic, and those of the scripts of
+/// India and of Thai take the slot of the other characters outside ASCII (`w:hAnsi`). With the
+/// East Asian hint, the punctuation that Latin and East Asian fonts share takes the East Asian
+/// face. Small-capitals scaling (`small`) applies orthogonally across all four font slots.
 pub(super) fn face_slot(
     ch: char,
     small: bool,
@@ -107,7 +108,7 @@ pub(super) fn face_slot(
         } else {
             FaceSlot::Complex
         }
-    } else if complex_script(ch) {
+    } else if right_to_left_script(ch) {
         if small {
             FaceSlot::SmallAscii
         } else {
@@ -399,6 +400,16 @@ fn hinted_symbol(ch: char) -> bool {
             | '\u{02B0}'..='\u{02FF}'
             | '\u{0370}'..='\u{04FF}'
             | '\u{2070}'..='\u{27BF}'
+    )
+}
+
+/// Whether a character belongs to a complex script written from right to left: Hebrew, Arabic
+/// and the scripts near them, with their presentation forms. Of the complex scripts, these take
+/// the face of `w:ascii` in a run without a complex script mark.
+const fn right_to_left_script(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'
     )
 }
 

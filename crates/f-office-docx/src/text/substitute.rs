@@ -57,29 +57,20 @@ struct Row {
     blocks: &'static [(char, char)],
     /// The families that have a substitute of their own for these characters, each with it.
     own: &'static [(&'static str, &'static str)],
-    /// The substitute of each class.
-    by_class: ByClass,
+    /// The substitute of each class, or none for a class whose faces keep the missing glyph.
+    by_class: ByClass<Option<&'static str>>,
 }
 
 /// The substitute face of each [`PanoseClass`].
-struct ByClass {
-    monospaced: &'static str,
-    sans: &'static str,
-    roman: &'static str,
+struct ByClass<T> {
+    monospaced: T,
+    sans: T,
+    roman: T,
 }
 
-impl ByClass {
-    /// The same substitute for every class.
-    const fn all(family: &'static str) -> Self {
-        Self {
-            monospaced: family,
-            sans: family,
-            roman: family,
-        }
-    }
-
+impl<T: Copy> ByClass<T> {
     /// The substitute of `class`.
-    const fn of(&self, class: PanoseClass) -> &'static str {
+    const fn of(&self, class: PanoseClass) -> T {
         match class {
             PanoseClass::Monospaced => self.monospaced,
             PanoseClass::Sans => self.sans,
@@ -88,8 +79,28 @@ impl ByClass {
     }
 }
 
+impl ByClass<Option<&'static str>> {
+    /// The same substitute for every class.
+    const fn all(family: &'static str) -> Self {
+        Self {
+            monospaced: Some(family),
+            sans: Some(family),
+            roman: Some(family),
+        }
+    }
+
+    /// The substitute `family` under a sans or a roman face, and none under a monospaced face,
+    /// which keeps its missing glyph.
+    const fn proportional(family: &'static str) -> Self {
+        Self {
+            monospaced: None,
+            ..Self::all(family)
+        }
+    }
+}
+
 /// The table of substitute faces of the target that chooses them by block.
-const ROWS: [Row; 11] = [
+const ROWS: [Row; 13] = [
     // Hangul syllables, jamo and compatibility jamo.
     Row {
         blocks: &[
@@ -106,11 +117,23 @@ const ROWS: [Row; 11] = [
         ],
         by_class: ByClass::all("Malgun Gothic"),
     },
-    // Devanagari.
+    // Oriya, whose letters keep the missing glyph of a monospaced face.
     Row {
-        blocks: &[('\u{0900}', '\u{097F}')],
+        blocks: &[('\u{0B00}', '\u{0B7F}')],
+        own: &[],
+        by_class: ByClass::proportional("Nirmala UI"),
+    },
+    // The other scripts of India, from Devanagari to Sinhala.
+    Row {
+        blocks: &[('\u{0900}', '\u{0DFF}')],
         own: &[],
         by_class: ByClass::all("Nirmala UI"),
+    },
+    // Tibetan.
+    Row {
+        blocks: &[('\u{0F00}', '\u{0FFF}')],
+        own: &[],
+        by_class: ByClass::all("Microsoft Himalaya"),
     },
     // Thai, Lao and Khmer.
     Row {
@@ -149,9 +172,9 @@ const ROWS: [Row; 11] = [
             ("PMingLiU", "Yu Gothic"),
         ],
         by_class: ByClass {
-            monospaced: "MS Mincho",
-            sans: "MS Gothic",
-            roman: "MS Mincho",
+            monospaced: Some("MS Mincho"),
+            sans: Some("MS Gothic"),
+            roman: Some("MS Mincho"),
         },
     },
     // Hebrew, Arabic and Greek Extended.
@@ -163,9 +186,9 @@ const ROWS: [Row; 11] = [
         ],
         own: &[],
         by_class: ByClass {
-            monospaced: "Courier New",
-            sans: "Arial",
-            roman: "Times New Roman",
+            monospaced: Some("Courier New"),
+            sans: Some("Arial"),
+            roman: Some("Times New Roman"),
         },
     },
     // Latin Extended-A, Latin Extended Additional and Cyrillic.
@@ -177,9 +200,9 @@ const ROWS: [Row; 11] = [
         ],
         own: &[],
         by_class: ByClass {
-            monospaced: "Calibri",
-            sans: "Calibri",
-            roman: "Cambria",
+            monospaced: Some("Calibri"),
+            sans: Some("Calibri"),
+            roman: Some("Cambria"),
         },
     },
     // Miscellaneous Symbols and Dingbats.
@@ -224,14 +247,14 @@ impl Step {
 }
 
 /// The class faces of the steps [`Step::Class`].
-const CLASS_FACES: ByClass = ByClass {
+const CLASS_FACES: ByClass<&str> = ByClass {
     monospaced: "Courier New",
     sans: "Arial",
     roman: "Times New Roman",
 };
 
 /// The East Asian faces of the steps [`Step::EastAsian`].
-const EAST_ASIAN_FACES: ByClass = ByClass {
+const EAST_ASIAN_FACES: ByClass<&str> = ByClass {
     monospaced: "MS Mincho",
     sans: "MS Gothic",
     roman: "MS Mincho",
@@ -305,7 +328,8 @@ fn left_alone(ch: char) -> bool {
 /// The substitute faces of `ch` for a face of the family `family` and the classification
 /// `classification` that lacks it, in order: the face of its row of the table, or, for a
 /// character of a Latin slot (`latin`), the faces of its group's steps, of which the first that
-/// has `ch` draws it. Empty when neither holds `ch`, and for a pictorial face outside the rows.
+/// has `ch` draws it. Empty when neither holds `ch`, for a pictorial face outside the rows, and
+/// for a face of a class that its row gives no substitute, which keeps its missing glyph.
 pub(super) fn substitutes(
     (family, classification): (&str, Option<FaceClassification>),
     ch: char,
@@ -323,9 +347,11 @@ pub(super) fn substitutes(
             .iter()
             .find(|(named, _)| FamilyName::new(family).is(named))
             .map(|&(_, substitute)| substitute);
-        return vec![FamilyName::from_static(
-            own.unwrap_or_else(|| row.by_class.of(class)),
-        )];
+        return own
+            .or_else(|| row.by_class.of(class))
+            .map(FamilyName::from_static)
+            .into_iter()
+            .collect();
     }
     let pictorial = classification.is_some_and(|c| c.panose[0] == PANOSE_LATIN_PICTORIAL);
     if !latin || pictorial || left_alone(ch) {
@@ -462,6 +488,42 @@ mod tests {
                 assert_eq!(complex, [FamilyName::from_static(face)]);
             }
         }
+    }
+
+    #[test]
+    fn the_scripts_of_india_and_tibetan_take_their_windows_face_under_every_class() {
+        let cases = [
+            ('\u{0915}', "Nirmala UI"),
+            ('\u{0964}', "Nirmala UI"),
+            ('\u{0995}', "Nirmala UI"),
+            ('\u{0A15}', "Nirmala UI"),
+            ('\u{0A95}', "Nirmala UI"),
+            ('\u{0B95}', "Nirmala UI"),
+            ('\u{0C15}', "Nirmala UI"),
+            ('\u{0C95}', "Nirmala UI"),
+            ('\u{0D15}', "Nirmala UI"),
+            ('\u{0D9A}', "Nirmala UI"),
+            ('\u{0DE6}', "Nirmala UI"),
+            ('\u{0F40}', "Microsoft Himalaya"),
+        ];
+        for panose in [SANS, ROMAN, MONOSPACED] {
+            for (ch, face) in cases {
+                assert_eq!(steps("Calibri", panose, ch), [face], "{ch:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn oriya_keeps_the_missing_glyph_of_a_monospaced_face() {
+        assert_eq!(steps("Calibri", SANS, '\u{0B15}'), ["Nirmala UI"]);
+        assert_eq!(steps("Cambria", ROMAN, '\u{0B15}'), ["Nirmala UI"]);
+        assert!(steps("Courier New", MONOSPACED, '\u{0B15}').is_empty());
+        let complex = substitutes(
+            ("Consolas", Some(classified(MONOSPACED, false))),
+            '\u{0B15}',
+            false,
+        );
+        assert!(complex.is_empty());
     }
 
     #[test]
