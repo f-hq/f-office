@@ -1145,37 +1145,66 @@ fn vml_luminance(doc: &Document, data: NodeId) -> (Option<ColorEffect>, bool) {
 }
 
 /// Reads the VML `v:imagedata` color effects (`grayscale`, `gain`, `blacklevel`, `bilevel`,
-/// `chromakey`) in Word's pipeline order (`Gray709 -> Luminance -> BiLevel -> ColorChange`),
-/// emitting [`Feature::VmlPictureColors`] only for unsupported attributes (`embosscolor`,
-/// `recolortarget`) or unreadable values.
+/// `chromakey`, `recolortarget`) in Word's pipeline order:
+/// - without `recolortarget`: `Gray709 -> Luminance -> BiLevel -> ColorChange`;
+/// - with `recolortarget`: `ColorChange -> Luminance -> Duotone(target, white) -> Gray709 -> BiLevel`.
+///
+/// Emits [`Feature::VmlPictureColors`] only for unsupported attributes (`embosscolor`) or
+/// unreadable values.
 fn image_color(reader: &mut PartReader, data: NodeId) -> ImageColor {
     let doc = reader.doc;
     let is_on = |name| matches!(doc.attribute(data, None, name), Some("t" | "true" | "1"));
     let mut effects = Vec::new();
-    let mut unsupported = doc.attribute(data, None, "embosscolor").is_some()
-        || doc.attribute(data, None, "recolortarget").is_some();
+    let mut unsupported = doc.attribute(data, None, "embosscolor").is_some();
 
-    if is_on("grayscale") {
-        effects.push(ColorEffect::Gray709);
-    }
     let (luminance, bad_lum) = vml_luminance(doc, data);
     unsupported |= bad_lum;
-    effects.extend(luminance);
-    if is_on("bilevel") {
-        let threshold = i32::try_from(DRAWING_WHOLE / 2).unwrap_or(0);
-        effects.push(ColorEffect::BiLevel { threshold });
-    }
-    if let Some(key) = doc.attribute(data, None, "chromakey") {
-        if let Some(rgb) = css::color(key) {
-            effects.push(ColorEffect::ColorChange {
-                from: rgb,
-                to: rgb,
-                to_alpha: 0,
-                use_alpha: true,
-            });
-        } else {
+
+    let chromakey = doc.attribute(data, None, "chromakey").and_then(|key| {
+        let rgb = css::color(key);
+        if rgb.is_none() {
             unsupported = true;
         }
+        rgb.map(|rgb| ColorEffect::ColorChange {
+            from: rgb,
+            to: rgb,
+            to_alpha: 0,
+            use_alpha: true,
+        })
+    });
+
+    let recolor = doc.attribute(data, None, "recolortarget").and_then(|text| {
+        let rgb = css::color(text);
+        if rgb.is_none() {
+            unsupported = true;
+        }
+        rgb.map(|dark| ColorEffect::Duotone {
+            dark,
+            light: Rgb::WHITE,
+        })
+    });
+
+    if let Some(recolor) = recolor {
+        effects.extend(chromakey);
+        effects.extend(luminance);
+        effects.push(recolor);
+        if is_on("grayscale") {
+            effects.push(ColorEffect::Gray709);
+        }
+        if is_on("bilevel") {
+            let threshold = i32::try_from(DRAWING_WHOLE / 2).unwrap_or(0);
+            effects.push(ColorEffect::BiLevel { threshold });
+        }
+    } else {
+        if is_on("grayscale") {
+            effects.push(ColorEffect::Gray709);
+        }
+        effects.extend(luminance);
+        if is_on("bilevel") {
+            let threshold = i32::try_from(DRAWING_WHOLE / 2).unwrap_or(0);
+            effects.push(ColorEffect::BiLevel { threshold });
+        }
+        effects.extend(chromakey);
     }
     if unsupported {
         reader.feature_not_supported(Feature::VmlPictureColors);

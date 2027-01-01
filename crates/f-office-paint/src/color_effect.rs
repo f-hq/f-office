@@ -250,21 +250,130 @@ fn duotone_lut(dark: Rgb, light: Rgb) -> [[u8; 3]; 256] {
 
 fn apply_vml_effects(effects: &[ColorEffect], format: ImageFormat, rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
+    let mut rest = effects;
+    // When VML `chromakey` precedes `recolortarget`, match original RGB pixels before recoloring.
+    while let [color_change @ ColorEffect::ColorChange { .. }, tail @ ..] = rest {
+        apply_vml_effect(*color_change, format, pixels);
+        rest = tail;
+    }
     if let [
         ColorEffect::Gray709,
         ColorEffect::Luminance { bright, contrast },
-        rest @ ..,
-    ] = effects
+        tail @ ..,
+    ] = rest
     {
         apply_vml_gray_luminance(pixels, *bright, *contrast);
-        for &effect in rest {
+        for &effect in tail {
             apply_vml_effect(effect, format, pixels);
         }
         return;
     }
-    for &effect in effects {
+    if let [
+        ColorEffect::Luminance { bright, contrast },
+        ColorEffect::Duotone { dark, light },
+        tail @ ..,
+    ] = rest
+    {
+        let tail = apply_vml_recolor(pixels, Some((*bright, *contrast)), (*dark, *light), tail);
+        for &effect in tail {
+            apply_vml_effect(effect, format, pixels);
+        }
+        return;
+    }
+    if let [ColorEffect::Duotone { dark, light }, tail @ ..] = rest {
+        let tail = apply_vml_recolor(pixels, None, (*dark, *light), tail);
+        for &effect in tail {
+            apply_vml_effect(effect, format, pixels);
+        }
+        return;
+    }
+    for &effect in rest {
         apply_vml_effect(effect, format, pixels);
     }
+}
+
+/// Applies VML `recolortarget` (represented as `ColorEffect::Duotone { dark: target, light: white }`)
+/// using exact `i128` Rec. 709 weights `2125 / 7154 / 721` (out of `10_000`). When preceded by
+/// `Luminance`, the luminance transform is applied unclamped before blending into `[dark, light]`
+/// and clamping each channel to `0..=255`. An immediately following `Gray709` or `BiLevel` runs on
+/// the unrounded blended RGB.
+fn apply_vml_recolor<'a>(
+    pixels: &mut [[u8; 4]],
+    luminance: Option<(i32, i32)>,
+    (dark, light): (Rgb, Rgb),
+    rest: &'a [ColorEffect],
+) -> &'a [ColorEffect] {
+    const LUMA_SCALE: i128 = 10_000;
+    const DEN_BASE: i128 = LUMA_SCALE * 255;
+    let luma = |r: i128, g: i128, b: i128| 2125 * r + 7154 * g + 721 * b;
+    let round_div = |num: i128, den: i128| -> u8 {
+        if num <= 0 {
+            0
+        } else {
+            u8::try_from(((num + den / 2) / den).min(255)).unwrap_or(u8::MAX)
+        }
+    };
+    let terms = luminance.map(|(bright, contrast)| luminance_terms(bright, contrast));
+    let (follow_gray, follow_bilevel, tail) = match rest {
+        [ColorEffect::Gray709, tail @ ..] => (true, None, tail),
+        [ColorEffect::BiLevel { threshold }, tail @ ..] => (false, Some(*threshold), tail),
+        _ => (false, None, rest),
+    };
+    let dr = i128::from(dark.r);
+    let dg = i128::from(dark.g);
+    let db = i128::from(dark.b);
+    let lr = i128::from(light.r) - dr;
+    let lg = i128::from(light.g) - dg;
+    let lb = i128::from(light.b) - db;
+    for pixel in pixels {
+        let g0 = luma(
+            i128::from(pixel[0]),
+            i128::from(pixel[1]),
+            i128::from(pixel[2]),
+        );
+        let (t_num, t_den) = match &terms {
+            None => (g0, DEN_BASE),
+            Some(LuminanceTerms::Step { s, rhs }) => {
+                if 2 * s * g0 >= rhs * LUMA_SCALE {
+                    (1, 1)
+                } else {
+                    (0, 1)
+                }
+            }
+            Some(LuminanceTerms::Affine {
+                s,
+                num_g,
+                den,
+                offset,
+            }) => (2 * s * num_g * g0 + offset * LUMA_SCALE, den * DEN_BASE),
+        };
+        let max_chan = 255 * t_den;
+        let r = (dr * t_den + lr * t_num).clamp(0, max_chan);
+        let g = (dg * t_den + lg * t_num).clamp(0, max_chan);
+        let b = (db * t_den + lb * t_num).clamp(0, max_chan);
+        if follow_gray {
+            let gray = round_div(luma(r, g, b), LUMA_SCALE * t_den);
+            pixel[0] = gray;
+            pixel[1] = gray;
+            pixel[2] = gray;
+        } else if let Some(threshold) = follow_bilevel {
+            let out = if luma(r, g, b) * i128::from(PERCENT_WHOLE)
+                >= i128::from(threshold) * 255 * LUMA_SCALE * t_den
+            {
+                u8::MAX
+            } else {
+                0
+            };
+            pixel[0] = out;
+            pixel[1] = out;
+            pixel[2] = out;
+        } else {
+            pixel[0] = round_div(r, t_den);
+            pixel[1] = round_div(g, t_den);
+            pixel[2] = round_div(b, t_den);
+        }
+    }
+    tail
 }
 
 fn apply_vml_effect(effect: ColorEffect, format: ImageFormat, pixels: &mut [[u8; 4]]) {
@@ -578,5 +687,75 @@ mod tests {
             check(&dml_a0, format, false, tol_a0);
             check(&vml_ck, format, true, tol_vml);
         }
+    }
+
+    #[test]
+    fn vml_recolor_uses_unclamped_luminance_and_chromakey_before_recolor() {
+        let white = Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
+        // Rec. 709 (0.2125, 0.7154, 0.0721) separates pure green/magenta on #804020.
+        let recolor = ImageColor::from_vml_effects(vec![ColorEffect::Duotone {
+            dark: Rgb {
+                r: 0x80,
+                g: 0x40,
+                b: 0x20,
+            },
+            light: white,
+        }]);
+        let mut green_and_magenta = [0, 255, 0, 255, 255, 0, 255, 255];
+        recolor.apply(&mut green_and_magenta);
+        assert_eq!(green_and_magenta, [219, 201, 192, 255, 164, 118, 95, 255]);
+
+        // Fused recolor -> grayscale matches without intermediate byte rounding.
+        let recolor_gray = ImageColor::from_vml_effects(vec![
+            ColorEffect::Duotone {
+                dark: Rgb { r: 255, g: 0, b: 0 },
+                light: white,
+            },
+            ColorEffect::Gray709,
+        ]);
+        let mut blue_and_magenta = [0, 0, 255, 255, 255, 0, 255, 255];
+        recolor_gray.apply(&mut blue_and_magenta);
+        assert_eq!(blue_and_magenta, [69, 69, 69, 255, 111, 111, 111, 255]);
+
+        // Unclamped luminance (gain=2.0 -> contrast=50%) before recolor darkens below target.
+        let lum_recolor = ImageColor::from_vml_effects(vec![
+            ColorEffect::Luminance {
+                bright: 0,
+                contrast: 50_000,
+            },
+            ColorEffect::Duotone {
+                dark: Rgb {
+                    r: 0xab,
+                    g: 0xcd,
+                    b: 0xef,
+                },
+                light: white,
+            },
+        ]);
+        let mut dark = [5, 5, 5, 255, 0, 0, 255, 255];
+        lum_recolor.apply(&mut dark);
+        assert_eq!(dark, [132, 182, 232, 255, 141, 187, 233, 255]);
+
+        // Leading chromakey matches original RGB pixels before recoloring.
+        let ck_recolor = ImageColor::from_vml_effects(vec![
+            ColorEffect::ColorChange {
+                from: Rgb { r: 0, g: 0, b: 255 },
+                to: Rgb { r: 0, g: 0, b: 255 },
+                to_alpha: 0,
+                use_alpha: true,
+            },
+            ColorEffect::Duotone {
+                dark: Rgb { r: 255, g: 0, b: 0 },
+                light: white,
+            },
+        ]);
+        let mut px = [0, 0, 255, 255, 255, 18, 18, 255];
+        ck_recolor.apply(&mut px);
+        assert_eq!(px[3], 0);
+        assert_eq!(&px[4..8], &[255, 68, 68, 255]);
     }
 }

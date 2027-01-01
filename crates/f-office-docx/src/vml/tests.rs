@@ -306,6 +306,53 @@ fn reads_vml_picture_color_effects_in_word_pipeline_order() {
     );
 }
 
+#[test]
+fn reads_vml_recolortarget_pipeline_and_warns_only_when_unreadable() {
+    use f_office_paint::{ColorEffect, ImageColor, Rgb};
+
+    assert_eq!(
+        warning_kinds(
+            r##"<v:shape style="width:10pt;height:10pt"><v:imagedata r:id="a" chromakey="white" recolortarget="#696565 [1454]"/></v:shape>"##
+        ),
+        vec![]
+    );
+    assert_eq!(
+        warning_kinds(
+            r#"<v:shape style="width:10pt;height:10pt"><v:imagedata r:id="a" recolortarget="notacolor"/></v:shape>"#
+        ),
+        vec![("vml-picture-colors-not-supported", 1)]
+    );
+
+    let doc = parse(
+        r##"<v:shape style="position:absolute;width:10pt;height:10pt"><v:imagedata r:id="a" chromakey="white" grayscale="t" gain="1.5" blacklevel="0.1" recolortarget="#696565 [1454]"/></v:shape>"##,
+    );
+    let floating = read_floating(&mut PartReader::new(&doc), doc.root().unwrap()).unwrap();
+    assert_eq!(
+        floating.picture.unwrap().color,
+        ImageColor::from_vml_effects(vec![
+            ColorEffect::ColorChange {
+                from: Rgb::WHITE,
+                to: Rgb::WHITE,
+                to_alpha: 0,
+                use_alpha: true,
+            },
+            ColorEffect::Luminance {
+                bright: 20_000,
+                contrast: 33_333,
+            },
+            ColorEffect::Duotone {
+                dark: Rgb {
+                    r: 0x69,
+                    g: 0x65,
+                    b: 0x65,
+                },
+                light: Rgb::WHITE,
+            },
+            ColorEffect::Gray709,
+        ])
+    );
+}
+
 /// The kinds and counts of the warnings of reading the `w:pict` of `xml` as the run reader
 /// reads it.
 fn warning_kinds(xml: &str) -> Vec<(&'static str, u32)> {
