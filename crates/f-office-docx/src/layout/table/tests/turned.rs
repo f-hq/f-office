@@ -1801,7 +1801,7 @@ fn tbrlv_docgrid_auto_matches_explicit_center() {
     let list = pass_with(
         &body,
         ("", Some(15)),
-        Some(r#"<w:compat><w:adjustLineHeightInTable/></w:compat>"#),
+        Some(r"<w:compat><w:adjustLineHeightInTable/></w:compat>"),
         Numbering::default(),
         target,
     )
