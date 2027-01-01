@@ -77,12 +77,7 @@ impl Layout<'_> {
     /// The most units of `axis` whose labels stand apart along `span`, in the look `props`: each
     /// takes the room of the whole digits of the widest label, whatever the axis writes, both
     /// lengths in whole dots of the layout device. `None` for an axis without a drawn zero.
-    pub(super) fn units_apart(
-        &mut self,
-        axis: &ValueAxis,
-        props: &RunProps,
-        span: Length,
-    ) -> Option<i64> {
+    fn units_apart(&mut self, axis: &ValueAxis, props: &RunProps, span: Length) -> Option<i64> {
         let zero = self.text_width(props, "0");
         let digits = axis.labels().map(whole_digits).max()?;
         let room = zero.checked_mul(digits)?;

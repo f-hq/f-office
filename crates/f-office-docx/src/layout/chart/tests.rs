@@ -17978,3 +17978,130 @@ fn leaves_the_titles_of_a_3d_chart_at_their_own_corners() {
     let moved = titles_3d(&chart, (twin, [edge, edge]), None);
     assert_eq!(moved, titles_3d(&chart, (twin, [twin, twin]), None));
 }
+
+/// The values that the labels of the value axis of the 3-D bars `chart` show in a frame `width` by
+/// `height` points.
+fn bar_labels_3d(chart: &Columns, (width, height): (i64, i64)) -> Vec<i64> {
+    let mut found = Vec::new();
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(width),
+                bottom: points(height),
+            };
+            let (items, _) = layout.columns(chart, frame).expect("the chart");
+            found = runs_of(&items)
+                .iter()
+                .filter_map(|run| run.0.parse().ok())
+                .collect();
+        },
+    );
+    found.sort_unstable();
+    found
+}
+
+/// The narrowest frame, in points, `height` points high, in which the value axis of the 3-D bars
+/// `chart` has a label at each of its `steps` units.
+fn width_of_steps(chart: &Columns, height: i64, steps: usize) -> i64 {
+    (280..420)
+        .find(|width| bar_labels_3d(chart, (*width, height)).len() == steps + 1)
+        .expect("a frame wide enough")
+}
+
+/// Horizontal 3-D bars of one series up to `top`, seen with the turn and the perspective `view`.
+fn bars_up_to(top: &str, view: (i64, Option<i64>)) -> Columns {
+    let mut chart = three_reds(group_3d(true, BarStacking::Clustered, view));
+    chart.series.truncate(1);
+    chart.series[0].values = vec![Some(decimal("1")), Some(decimal(top))];
+    chart.legend = None;
+    chart
+}
+
+#[test]
+fn counts_the_steps_of_3d_bars_in_a_front_larger_than_their_plot_area() {
+    // A step takes 7.5 zeros of 4.5 pt: six need a front of 202.5 pt. The front of the figure is
+    // 11 pt wider and 11.5 pt higher than the plot area, whose sides lie 11 pt inside the frame,
+    // and as deep as a category is high. It shrinks with its margins of 4.1 pt and its room of
+    // 4.7 pt beyond the depth: in a low frame by its height, in a high one by its width.
+    let chart = bars_up_to("6", (20, None));
+    let widths = [150, 250, 500].map(|height| width_of_steps(&chart, height, 6));
+    assert_eq!(widths, [312, 301, 353]);
+}
+
+#[test]
+fn counts_the_steps_of_3d_bars_before_their_names_and_labels() {
+    let chart = bars_up_to("6", (20, None));
+    let width = width_of_steps(&chart, 250, 6);
+    let mut long = chart.clone();
+    long.category_names = Some(vec!["Northern hills".into(), "South".into()]);
+    assert_eq!(width_of_steps(&long, 250, 6), width);
+    // A legend at the side takes its room, and one below only changes the height.
+    let mut keyed = chart.clone();
+    keyed.legend = Some(crate::chart::LegendPlace::Right);
+    assert!(width_of_steps(&keyed, 250, 6) > width + 20);
+}
+
+#[test]
+fn takes_axis_titles_off_the_plot_area_of_counted_3d_bars_and_not_off_their_front() {
+    use crate::chart::AxisTitles;
+    let (_, titled, _) = axis_title_charts();
+    let AxisTitles::Drawn { value, category } = titled.axis_titles else {
+        unreachable!()
+    };
+    let chart = bars_up_to("6", (20, None));
+    let width = |value, category| {
+        let chart = Columns {
+            axis_titles: AxisTitles::Drawn { value, category },
+            ..chart.clone()
+        };
+        width_of_steps(&chart, 250, 6)
+    };
+    let found = [
+        width(None, None),
+        width(None, category.clone()),
+        width(value.clone(), None),
+        width(value, category),
+    ];
+    // The title below makes the plot area lower, which shrinks the front more than the title at the
+    // side does, and hides its effect.
+    assert_eq!(found, [301, 311, 315, 315]);
+}
+
+#[test]
+fn counts_the_steps_of_perspective_3d_bars_along_the_front_edge_of_the_floor() {
+    // Views from the right and from the left mirror each other.
+    let [right, left] = [30, 330].map(|turn| {
+        let chart = bars_up_to("6", (turn, Some(60)));
+        width_of_steps(&chart, 250, 6)
+    });
+    assert_eq!(right, left);
+    let straight = bars_up_to("6", (0, Some(60)));
+    assert!(width_of_steps(&straight, 250, 6) + 20 < right);
+}
+
+#[test]
+fn counts_the_steps_of_3d_bars_in_the_front_of_a_plot_area_placed_by_hand() {
+    let chart = in_box(
+        bars_up_to("6", (20, None)),
+        true,
+        ["0.2", "0.1", "0.7", "0.6"],
+    );
+    // The box is 0.7 of the frame's width, and the drawn front in it is counted.
+    assert_eq!(width_of_steps(&chart, 250, 6), 394);
+}
+
+#[test]
+fn draws_each_second_step_of_3d_bars_whose_labels_would_touch() {
+    // Names so long that six counted steps of six digits do not fit beside them.
+    let mut chart = bars_up_to("700000", (20, None));
+    chart.category_names = Some(vec!["Northernhillsandsouthernlakes".into(), "South".into()]);
+    let width = (200..700)
+        .find(|width| bar_labels_3d(&chart, (*width, 250)) == [0, 200_000, 400_000, 600_000])
+        .expect("an axis up to 700000 with each second label");
+    // A unit that the chart sets keeps every label.
+    chart.scale.major_unit = Some(decimal("100000"));
+    assert_eq!(bar_labels_3d(&chart, (width, 250)).len(), 8);
+}

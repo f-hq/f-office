@@ -46,7 +46,7 @@ use super::labels::{
 use super::leaders::LabelLeader;
 use super::legend::KeyFill;
 use super::pie::effect_stops;
-use super::steps::{UnitRoom, x_units, x_units_in_span};
+use super::steps::x_units_in_span;
 use super::wrap::WrappedLines;
 use super::{
     BarDirection, BelowLines, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint,
@@ -59,10 +59,10 @@ use crate::chart::{
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
-    CHART_AXIS_STEPS, CHART_COLUMN_3D_CATEGORY_DROP, CHART_COLUMN_3D_LEAST_LINE,
-    CHART_COLUMN_3D_LINE_TONE, CHART_COLUMN_3D_MARGIN, CHART_COLUMN_3D_PIXELS_PER_INCH,
-    CHART_COLUMN_3D_PLOT_MOVES, CHART_COLUMN_3D_ROOM, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS,
-    CHART_PIE_3D_MARGIN, CHART_PLOT_RIGHT,
+    CHART_AXIS_STEPS, CHART_BARS_3D_COUNT_EXCESS, CHART_COLUMN_3D_CATEGORY_DROP,
+    CHART_COLUMN_3D_LEAST_LINE, CHART_COLUMN_3D_LINE_TONE, CHART_COLUMN_3D_MARGIN,
+    CHART_COLUMN_3D_PIXELS_PER_INCH, CHART_COLUMN_3D_PLOT_MOVES, CHART_COLUMN_3D_ROOM,
+    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_PIE_3D_MARGIN, CHART_PLOT_RIGHT,
 };
 
 /// The form of a 3-D column or horizontal bar chart passed through layout helpers.
@@ -801,8 +801,10 @@ impl Layout<'_> {
     }
 
     /// Resolves the flush horizontal value axis and 2-D twin plot box for a horizontal 3-D bar
-    /// chart (`barDir="bar"`). In perspective mode, refits the value-axis step count against the
-    /// foreshortened projected front width (`front.right - front.left`) when it holds fewer steps.
+    /// chart (`barDir="bar"`). The axis takes the steps of [`x_units_in_span`] in the width of the
+    /// front ([`bar_front`]) of the picture over [`Self::counted_bar_plot`], and draws them where
+    /// the labels stand apart along the plot area of the twin ([`Self::spaced_steps`]), as flat
+    /// bars do.
     fn flush_horizontal_axis_and_plot(
         &mut self,
         chart: &Columns,
@@ -819,27 +821,17 @@ impl Layout<'_> {
         let props = chart_props(chart, chart.value_label_size);
         let zero = self.chart_text(&props, "0")?.width();
         let unit = bar_unit_room(chart, zero)?;
-        let most = match manual_inner {
-            Some(plot) => x_units_in_span(plot.right - plot.left, unit),
-            None => x_units(frame.right - frame.left, unit),
-        };
-        let axis = ValueAxis::flush_for_chart(chart, most)?;
         let labels_at_left = !chart.axis_forms.category_hidden;
         let (widest, category_rows, category_cap) =
             self.horizontal_categories(chart, manual_inner, labels_at_left, frame)?;
-        let (twin, legend_twin) = self.horizontal_3d_plot_pair(
-            chart,
-            &axis,
-            &props,
-            (manual_inner, widest, labels_at_left),
-            frame,
-        )?;
-        let (axis, twin, legend_twin) = self.refit_horizontal_axis(
-            chart,
-            shape,
-            (axis, twin, legend_twin),
-            (manual_inner, &props, unit, widest, labels_at_left, frame),
-        )?;
+        let counted = self.counted_bar_plot(chart, manual_inner, frame)?;
+        let front = bar_front(chart, shape, counted)?;
+        let axis = ValueAxis::flush_for_chart(chart, x_units_in_span(front, unit))?;
+        let sides = (manual_inner, widest, labels_at_left);
+        let (twin, legend_twin) =
+            self.horizontal_3d_plot_pair(chart, &axis, &props, sides, frame)?;
+        let set = chart.scale.major_unit.is_some();
+        let axis = self.spaced_steps(axis, &props, (twin.right - twin.left, set))?;
         Some(Twin3d {
             axis,
             twin,
@@ -847,6 +839,30 @@ impl Layout<'_> {
             category_rows,
             category_cap,
         })
+    }
+
+    /// The plot area in which the steps of the value axis of the horizontal 3-D bars of `chart` are
+    /// counted, before the names and the labels are laid out, and how much wider and higher the
+    /// front of the figure is that shrinks into it: [`CHART_BARS_3D_COUNT_EXCESS`] and the rooms
+    /// of the axis titles, which the target takes off the plot area alone. In a plot area
+    /// `manual_inner` placed by hand the drawn picture counts.
+    fn counted_bar_plot(
+        &mut self,
+        chart: &Columns,
+        manual_inner: Option<Edges<Length>>,
+        frame: Edges<Length>,
+    ) -> Option<(Edges<Length>, (Length, Length))> {
+        if let Some(plot) = manual_inner {
+            let (plot, _) = self.manual_horizontal_plot(chart, plot, frame)?;
+            return Some((plot, (Length::ZERO, Length::ZERO)));
+        }
+        let mut plot = self.label_plot(chart, (None, None), (false, BelowLines::Absent), frame)?;
+        let drawn = self.axis_title_rooms(chart, frame)?;
+        let bare = self.bare_axis_title_rooms(chart, frame)?;
+        plot.left += bare.0 - drawn.0;
+        plot.bottom += drawn.1 - bare.1;
+        let (wider, higher) = CHART_BARS_3D_COUNT_EXCESS;
+        Some((plot, (wider + bare.0, higher + bare.1)))
     }
 
     /// Computes `(twin, legend_twin)` for automatic or manual inner horizontal 3-D bar plots.
@@ -864,50 +880,6 @@ impl Layout<'_> {
                 self.horizontal_plot(chart, axis, props, (widest, labels_at_left, false), frame)
             }
         }
-    }
-
-    /// Refits a horizontal 3-D bar chart's value axis to the width of the picture's front when it
-    /// holds fewer steps: in perspective the steps of [`x_units_in_span`] in the foreshortened
-    /// front, else those whose labels stand apart ([`Self::units_apart`]).
-    fn refit_horizontal_axis(
-        &mut self,
-        chart: &Columns,
-        shape: Bars3dForm<'_>,
-        (axis, twin, legend_twin): (ValueAxis, Edges<Length>, Edges<Length>),
-        (manual_inner, props, unit, widest, labels_at_left, frame): (
-            Option<Edges<Length>>,
-            &crate::props::RunProps,
-            UnitRoom,
-            Length,
-            bool,
-            Edges<Length>,
-        ),
-    ) -> Option<(ValueAxis, Edges<Length>, Edges<Length>)> {
-        let view = shape.view;
-        let plot = moved(twin);
-        let front_h = front_height(chart, view, plot, shape.depth_series)?;
-        let front = self
-            .column_picture(chart, shape, (&axis, plot))?
-            .0
-            .front(plot, front_h, view)?;
-        let width = front.right - front.left;
-        let projected_most = if view.perspective.is_some() {
-            x_units_in_span(width, unit)
-        } else {
-            self.units_apart(&axis, props, width).unwrap_or(1)
-        };
-        if axis.steps <= projected_most {
-            return Some((axis, twin, legend_twin));
-        }
-        let axis = ValueAxis::flush_for_chart(chart, projected_most)?;
-        let (twin, legend_twin) = self.horizontal_3d_plot_pair(
-            chart,
-            &axis,
-            props,
-            (manual_inner, widest, labels_at_left),
-            frame,
-        )?;
-        Some((axis, twin, legend_twin))
     }
 
     /// The value axis without headroom of `chart` and the plot area of its 2-D twin with that
@@ -1053,11 +1025,8 @@ impl Layout<'_> {
         let width = plot.right - plot.left;
         let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let cluster_span = if shape.horizontal { height } else { width };
-        let overlap = cluster_overlap(shape.stacking, shape.depth_series);
-        let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?.in_order_of(chart);
-        let (depth, row_depth, front_depth) =
-            shape_depths(chart, shape, (clusters.thickness, cluster_span))?;
-        let floor_depth = total_floor_depth(chart, row_depth, shape.depth_series)?;
+        let (clusters, (depth, row_depth, front_depth), floor_depth) =
+            clusters_in_depth(chart, shape, cluster_span)?;
         let mut scene = new_column_scene(shape.view, (width, height), floor_depth)?;
         scene.walls = self.wall_surfaces(shape.walls, shape.horizontal)?;
         let value_span = if shape.horizontal { width } else { height };
@@ -1556,6 +1525,48 @@ fn column_spans(chart: &Columns, stacking: BarStacking) -> Option<BarSpans> {
             Some(BarSpans::Stacked(super::bars::stacked_segments(chart)?))
         }
     }
+}
+
+/// The width on the page of the floor's front edge under the horizontal 3-D bars of `chart`, along
+/// which the value axis stands from any side of the view. The picture lies over the plot area
+/// `twin` of the 2-D twin, and its figure's front is `wider` and `higher` than that plot area
+/// before it shrinks into it.
+fn bar_front(
+    chart: &Columns,
+    shape: Bars3dForm<'_>,
+    (twin, (wider, higher)): (Edges<Length>, (Length, Length)),
+) -> Option<Length> {
+    let plot = moved(twin);
+    let figure = Edges {
+        right: plot.right + wider,
+        bottom: plot.bottom + higher,
+        ..plot
+    };
+    let height = front_height(chart, shape.view, figure, shape.depth_series)?;
+    let (_, _, floor_depth) = clusters_in_depth(chart, shape, height)?;
+    let scene = new_column_scene(
+        shape.view,
+        (figure.right - figure.left, height),
+        floor_depth,
+    )?;
+    let picture = ColumnPicture::placed(plot, scene)?;
+    let (left, _) = picture.page_point(PixelLength::ZERO, PixelLength::ZERO)?;
+    let (right, _) = picture.page_point(pixels(figure.right - figure.left)?, PixelLength::ZERO)?;
+    Some(right - left)
+}
+
+/// The clusters of `chart`'s columns on a front that is `span` long along the categories, the
+/// depths of [`shape_depths`] for them, and the depth of the whole floor.
+fn clusters_in_depth(
+    chart: &Columns,
+    shape: Bars3dForm<'_>,
+    span: Length,
+) -> Option<(Clusters, (Length, Length, Length), Length)> {
+    let overlap = cluster_overlap(shape.stacking, shape.depth_series);
+    let clusters = Clusters::of(chart, (shape.gap, overlap), span)?.in_order_of(chart);
+    let depths = shape_depths(chart, shape, (clusters.thickness, span))?;
+    let floor_depth = total_floor_depth(chart, depths.1, shape.depth_series)?;
+    Some((clusters, depths, floor_depth))
 }
 
 /// The depths of [`row_depths`] for columns whose series stand in rows and else of

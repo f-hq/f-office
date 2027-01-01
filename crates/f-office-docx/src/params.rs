@@ -793,6 +793,14 @@ pub const CHART_COLUMN_3D_PIXELS_PER_INCH: i64 = 200;
 pub const CHART_TITLE_3D_STEPS: (Length, Length) =
     (point_parts(350, THOUSANDTHS), point_parts(400, THOUSANDTHS));
 
+/// How much wider and higher than its plot area the front of horizontal 3-D bars is in the picture
+/// in which the steps of the value axis are counted, before that picture shrinks into the plot
+/// area: 11 pt and 11.5 pt. Why Word makes this front larger is not known.
+///
+/// - unit: points
+/// - status: unknown
+pub const CHART_BARS_3D_COUNT_EXCESS: (Length, Length) = (points(11), point_parts(1_150, PERCENT));
+
 /// The room that the figure of a 3-D column chart leaves at each side of its picture, in
 /// pixels of the figure before its scale, whose front is its plot area at
 /// [`CHART_COLUMN_3D_PIXELS_PER_INCH`]: a numerator and a denominator.

@@ -258,6 +258,20 @@ impl Layout<'_> {
         )
     }
 
+    /// The rooms of [`Self::axis_title_rooms`] as on sides without tick labels, as the target
+    /// counts them before it lays the labels out.
+    pub(super) fn bare_axis_title_rooms(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<(Length, Length)> {
+        let (_, bottom) = chart.axis_titles.sides(&chart.group)?;
+        Some((
+            self.left_axis_title_room(chart, false, frame)?,
+            self.axis_title_room(bottom, TitleSide::Below, false, frame)?,
+        ))
+    }
+
     /// The part of the room of the title below the category axis that the count of a value
     /// axis' units leaves out: the target counts with the title as on a side without tick
     /// labels, and with no title where the plot area is placed by hand.
