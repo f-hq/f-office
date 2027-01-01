@@ -1572,6 +1572,7 @@ impl<'t> TableGrid<'t> {
                     shading,
                     held_shading: self.held_shading,
                     first: span.first,
+                    tracked: self.table.rows.get(row).is_some_and(|row| row.tracked),
                     row,
                     merge_above: MergeAbove::of(merged_above, joined_above),
                     floating: self.table.props.placement.is_some(),

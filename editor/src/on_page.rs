@@ -162,7 +162,13 @@ impl EditorView {
             return None;
         }
         let change = self.tracked_change_at(chosen.range(self.doc.source()))?;
-        let caret = self.viewport.focus_box()?;
+        let object = self.object_on_page();
+        if object.as_ref().is_some_and(|object| object.dragged) {
+            return None;
+        }
+        let caret = object
+            .map(|object| object.place)
+            .or_else(|| self.viewport.focus_box())?;
         let shown = f64::from(f32::from(self.canvas_bounds().size.height));
         (caret.bottom() > 0.0 && caret.top < shown).then(|| ChangeCardPlace {
             anchor: window_bounds(self.canvas_bounds().origin, caret),
@@ -170,13 +176,15 @@ impl EditorView {
         })
     }
 
-    /// Shows the card of the tracked change at the caret that a click put into the text, while
-    /// the pages show the changes; none elsewhere.
+    /// Shows the card of the tracked change at the caret that a click put into the text, or of the
+    /// picture or shape that it selected, while the pages show the changes; none elsewhere.
     pub(crate) fn show_change_card(&mut self) {
         let session = self.doc.session();
         let selection = session.selection();
         let shown = session.view_state().markup_display != MarkupDisplay::None;
-        self.on_page.change = (shown && selection.is_collapsed()).then_some(selection);
+        self.on_page.change = (shown
+            && (selection.is_collapsed() || self.selected_object().is_some()))
+        .then_some(selection);
     }
 
     fn paste_options_place(&self) -> Option<PasteOptionsPlace> {

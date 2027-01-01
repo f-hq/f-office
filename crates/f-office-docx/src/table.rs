@@ -17,6 +17,7 @@ use crate::props::{
     overlay, read_own_shading_full, read_shading_full, read_table_border,
 };
 use crate::reader::{PartReader, val};
+use crate::revisions;
 use crate::source_span::SourceSpan;
 use crate::warnings::Limit;
 
@@ -840,6 +841,9 @@ pub struct Row {
     pub exceptions: TableProps,
     /// The cells in order.
     pub cells: Vec<Cell>,
+    /// Whether a change bar stands beside the whole row: in the markup modes of a screen,
+    /// a row that a tracked change inserted, deleted or moved (`revisions::note_tracked_rows`).
+    pub(crate) tracked: bool,
     /// Where the reader found its element, which layout never reads.
     pub source: SourceSpan,
 }
@@ -859,6 +863,7 @@ impl Row {
         let doc = reader.doc;
         let mut row = Self {
             source: SourceSpan::of(doc, node),
+            tracked: revisions::has_change_bar(doc, node),
             ..Self::default()
         };
         if let Some(trpr) = doc.child(node, W, "trPr") {

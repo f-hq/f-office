@@ -18,6 +18,7 @@ use crate::text_source::{Affinity, SourcePosition, TextSourceMap, is_other_story
 use crate::transaction::markup::{
     body_of, check_unlocked, index_in_parent, next_block, w_child, w_name,
 };
+use crate::transaction::query::review::{change_of_drawing, drawing_alone_in};
 use crate::transaction::shown::{markup_map, showing_all};
 use crate::transaction::stories::{holder, stories_of};
 use crate::transaction::{
@@ -523,10 +524,23 @@ impl Work<'_> {
         found
     }
 
-    /// What the review of `range` meets within `scope`, after each tracked change that holds content on both
-    /// sides of an end of a range that is no caret splits there.
+    /// What the review of `range` meets within `scope`, after each tracked change that holds
+    /// content on both sides of an end of a range that is no caret splits there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::NoSuchElement`] for a floating drawing that no tracked change holds or
+    /// that stands outside the paragraphs of `range`.
     fn meet_range(&mut self, range: EditRange, scope: Option<ChangeScope>) -> Result<Met, Refusal> {
         let paragraphs = self.reviewed_paragraphs(range)?;
+        if let Some(ChangeScope::Drawing(drawing)) = scope {
+            let found = change_of_drawing(&self.part, drawing).ok_or(Refusal::NoSuchElement)?;
+            let holder = self.paragraph_of(found);
+            let touched = holder
+                .filter(|holder| paragraphs.contains(holder))
+                .ok_or(Refusal::NoSuchElement)?;
+            return Ok((paragraphs, BTreeSet::from([found]), vec![touched]));
+        }
         let caret =
             range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset;
         if !caret {
@@ -540,15 +554,16 @@ impl Work<'_> {
         Ok((paragraphs, found, touched))
     }
 
-    /// The scope of the tracked change `node`: a change of a run's properties belongs to the
-    /// change of the text that holds the run, and those of the tables' properties, which no
+    /// The scope of the tracked change `node`: one that holds floating drawings and no text is
+    /// theirs, a change of a run's properties belongs to the change of the text that holds the run, and those of the tables' properties, which no
     /// card lists, to the text's.
     fn scope_of(&self, node: NodeKey) -> ChangeScope {
         if self.part.is(node, W, "pPrChange") || self.part.is(node, W, "numberingChange") {
             return ChangeScope::Paragraphs;
         }
         if !self.part.is(node, W, "rPrChange") {
-            return ChangeScope::Text;
+            return drawing_alone_in(&self.part, node)
+                .map_or(ChangeScope::Text, ChangeScope::Drawing);
         }
         let properties = self.part.parent(node);
         let of_changed_mark = properties.is_some_and(|properties| {

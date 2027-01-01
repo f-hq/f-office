@@ -10,9 +10,9 @@ use f_office_xml::NodeKey;
 use super::super::markup::elements;
 use super::super::objects::properties;
 use super::super::{
-    Edit, EditPosition, EditRange, HeaderPages, HistoryMode, ImageFile, ObjectFile, ObjectKind,
-    ObjectMarkup, ObjectOrder, ObjectPart, ObjectPlace, ObjectProperties, ObjectWrap, PasteFormat,
-    Refusal, RevisionMark, SourceDocument,
+    ChangeScope, Edit, EditPosition, EditRange, HeaderPages, HistoryMode, ImageFile, ObjectFile,
+    ObjectKind, ObjectMarkup, ObjectOrder, ObjectPart, ObjectPlace, ObjectProperties, ObjectWrap,
+    PasteFormat, Refusal, RevisionMark, SourceDocument, TrackedChangeKind,
 };
 use super::package::{
     Applied, all_paragraphs, apply_checked, apply_checked_by, body, open, part_text, word_package,
@@ -460,6 +460,100 @@ fn a_tracked_deletion_marks_the_drawing_and_keeps_its_picture() {
         "{markup}"
     );
     assert!(seen(&applied.source, 0).deleted);
+}
+
+/// A package whose only paragraph holds deleted text, two deleted floating drawings and an
+/// inserted one between the texts, each a tracked change of its own.
+fn tracked_floating() -> Vec<u8> {
+    let changed = |local: &str, id: u32, content: String| {
+        format!(r#"<w:{local} w:id="{id}" w:author="Bob"><w:r>{content}</w:r></w:{local}>"#)
+    };
+    package(&format!(
+        "<w:p>{}{}{}{}{}</w:p>",
+        changed("del", 1, "<w:delText>ab</w:delText>".to_owned()),
+        changed("del", 2, anchor(2, 5, "<wp:wrapNone/>")),
+        changed("del", 3, anchor(3, 6, "<wp:wrapNone/>")),
+        changed("ins", 4, anchor(4, 7, "<wp:wrapNone/>")),
+        changed("del", 5, "<w:delText>cd</w:delText>".to_owned()),
+    ))
+}
+
+#[test]
+fn each_tracked_floating_drawing_is_a_change_of_its_own_and_its_review_leaves_the_others() {
+    let package = tracked_floating();
+    let source = open(&package);
+    let drawn = drawings(&source);
+    let changes = source.tracked_changes();
+    let listed: Vec<_> = changes
+        .iter()
+        .map(|change| (change.kind, change.text.as_str(), change.scope()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (TrackedChangeKind::Deletion, "abcd", ChangeScope::Text),
+            (
+                TrackedChangeKind::Deletion,
+                "\u{fffc}",
+                ChangeScope::Drawing(drawn[0])
+            ),
+            (
+                TrackedChangeKind::Deletion,
+                "\u{fffc}",
+                ChangeScope::Drawing(drawn[1])
+            ),
+            (
+                TrackedChangeKind::Insertion,
+                "\u{fffc}",
+                ChangeScope::Drawing(drawn[2])
+            ),
+        ]
+    );
+    // What stays of the changes and of the drawings after the review of each change.
+    for (index, accept, numbers) in [
+        (0, true, vec![2, 3, 4]),
+        (0, false, vec![2, 3, 4]),
+        (1, true, vec![3, 4]),
+        (2, false, vec![2, 3, 4]),
+        (3, true, vec![2, 3, 4]),
+        (3, false, vec![2, 3]),
+    ] {
+        let applied = apply_checked(&package, |source| {
+            let change = &source.tracked_changes()[index];
+            let (range, scope) = (change.shown, Some(change.scope()));
+            vec![if accept {
+                Edit::AcceptRevisions { range, scope }
+            } else {
+                Edit::RejectRevisions { range, scope }
+            }]
+        });
+        let markup = body(&applied.source);
+        for number in 2..=4 {
+            let held = markup.contains(&format!(r#"<wp:docPr id="{number}""#));
+            assert_eq!(held, numbers.contains(&number), "{index} {accept} {number}");
+        }
+        assert_eq!(
+            applied.source.tracked_changes().len(),
+            3,
+            "{index} {accept}"
+        );
+    }
+}
+
+#[test]
+fn a_floating_drawing_deleted_with_text_is_one_change_with_it() {
+    let package = package(&format!(
+        r#"<w:p><w:del w:id="1" w:author="Bob"><w:r>{}</w:r><w:r><w:delText>ab</w:delText></w:r></w:del></w:p>"#,
+        anchor(2, 5, "<wp:wrapNone/>")
+    ));
+    let source = open(&package);
+    let changes = source.tracked_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        (changes[0].text.as_str(), changes[0].scope()),
+        ("ab", ChangeScope::Text)
+    );
+    assert_eq!(changes[0].drawings, drawings(&source));
 }
 
 #[test]

@@ -33,9 +33,9 @@ use crate::chrome::command::{BORDER_ITEMS, Command, border_command, border_item_
 use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
 use crate::contract::{
-    CellBorderSides, EditRange, EditingMode, EditorCommand, Fragment, HitKind, HostAction,
-    ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, StoryKey, TableEdit,
-    TablePart, TrackedChange, TrackedChangeKind,
+    CellBorderSides, ChangeScope, EditRange, EditingMode, EditorCommand, Fragment, HitKind,
+    HostAction, ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, StoryKey,
+    TableEdit, TablePart, TrackedChange, TrackedChangeKind,
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
@@ -705,6 +705,7 @@ impl EditorView {
             return;
         }
         if self.take_object(at, window, cx) {
+            self.show_change_card();
             return;
         }
         self.drop_object_choice();
@@ -785,13 +786,21 @@ impl EditorView {
         self.review_items().changes.get(index).cloned()
     }
 
-    /// The index among the review items of the tracked change of the text that holds
-    /// `selection`.
+    /// The index among the review items of the tracked change of the selected floating picture or
+    /// shape, or else of the text that holds `selection`.
     pub(crate) fn tracked_change_at(&self, selection: EditRange) -> Option<usize> {
         let source = self.doc.source();
-        let holds = |change: &TrackedChange| {
-            source.order(change.range.start, selection.start).is_le()
-                && source.order(selection.end, change.range.end).is_le()
+        let floating = self
+            .selected_object()
+            .map(|(_, object)| object)
+            .filter(|object| object.properties.wrap.floats());
+        let holds = |change: &TrackedChange| match &floating {
+            Some(object) => change.drawings.contains(&object.node),
+            None => {
+                !matches!(change.scope(), ChangeScope::Drawing(_))
+                    && source.order(change.range.start, selection.start).is_le()
+                    && source.order(selection.end, change.range.end).is_le()
+            }
         };
         self.review_items().changes.iter().position(holds)
     }
@@ -876,7 +885,10 @@ impl EditorView {
         let session = self.doc.session();
         let edits = session.view_state().editing_mode != EditingMode::Viewing;
         if let Some((_, object)) = self.selected_object() {
-            return Self::object_menu(&object.properties, edits && !object.properties.deleted);
+            let own = &object.properties;
+            let mut groups = Self::object_menu(own, edits && !own.deleted);
+            groups.extend(self.review_menu(edits));
+            return groups;
         }
         let selected = !session.selection().is_collapsed();
         let in_table = session
@@ -905,12 +917,7 @@ impl EditorView {
             clipboard_group.push((PageMenuItem::Delete, true));
         }
         let mut groups = vec![clipboard_group];
-        if let Some(change) = self.tracked_change_here() {
-            groups.push(vec![
-                (PageMenuItem::AcceptChange(change.kind), edits),
-                (PageMenuItem::RejectChange(change.kind), edits),
-            ]);
-        }
+        groups.extend(self.review_menu(edits));
         let mut link = link;
         link.push((PageMenuItem::NewComment, edits));
         groups.push(link);
@@ -927,6 +934,16 @@ impl EditorView {
         }
         groups.push(vec![(PageMenuItem::ClearFormatting, true)]);
         groups
+    }
+
+    /// The group of the editor page menu that reviews the tracked change at the selection; none
+    /// where there is no change.
+    fn review_menu(&self, edits: bool) -> Option<Vec<(PageMenuItem, bool)>> {
+        let change = self.tracked_change_here()?;
+        Some(vec![
+            (PageMenuItem::AcceptChange(change.kind), edits),
+            (PageMenuItem::RejectChange(change.kind), edits),
+        ])
     }
 
     /// The table's groups of the editor page menu at the selection in a table, by the part of
@@ -1009,7 +1026,7 @@ impl EditorView {
                 let Some(change) = self.tracked_change_here() else {
                     return;
                 };
-                let scope = change.kind.scope();
+                let scope = change.scope();
                 if matches!(item, PageMenuItem::AcceptChange(_)) {
                     EditorCommand::AcceptChange(change.shown, scope)
                 } else {

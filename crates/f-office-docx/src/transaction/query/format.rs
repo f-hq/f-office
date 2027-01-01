@@ -14,6 +14,7 @@ use super::super::{
     SourceParts, TabStopKind,
 };
 use super::formatted::{SHOWN, differing};
+use super::style_names::shown_style_name;
 use super::whole_twips;
 use crate::block_formats::{FontLook, font_look};
 use crate::body::ParagraphIds;
@@ -141,6 +142,10 @@ pub struct SelectionFormat {
     /// The ID of the paragraphs' style, the default paragraph style's for a paragraph that
     /// names none (`None` when mixed or when the document has no styles).
     pub style_id: Option<String>,
+    /// The name of the paragraphs' style as Word's style box shows it, such as `Header`, or its
+    /// ID for a style that the document does not define (`None` when mixed or when the document
+    /// has no styles).
+    pub style_name: Option<String>,
     /// The alignment (`None` when mixed).
     pub alignment: Option<Alignment>,
     /// The spacing of the lines (`None` when mixed).
@@ -340,10 +345,11 @@ struct ShownText {
     complex_family: Option<String>,
 }
 
-/// A paragraph's formatting after the cascade: its style's ID, its properties, and the kind and
+/// A paragraph's formatting after the cascade: its style's ID and shown name, its properties, and the kind and
 /// level of the list that numbers it.
 struct ShownParagraph {
     style_id: Option<String>,
+    style_name: Option<String>,
     props: ParaProps,
     list: Option<(ListKind, u8)>,
 }
@@ -704,12 +710,13 @@ impl FormatContext {
             };
             Some((kind, u8::try_from(level).ok()?))
         });
+        let style_id = cascaded.props.style.as_deref().or(default);
         ShownParagraph {
-            style_id: cascaded
-                .props
-                .style
-                .clone()
-                .or_else(|| default.map(str::to_owned)),
+            style_id: style_id.map(str::to_owned),
+            style_name: style_id.map(|id| {
+                let name = self.styles.name_of(id);
+                name.map_or_else(|| id.to_owned(), shown_style_name)
+            }),
             props: cascaded.props,
             list,
         }
@@ -859,6 +866,7 @@ fn selection_format(
                 .map_or(Some(BuiltInStyle::Normal), built_in_style)
         }),
         style_id: uniform(paragraphs, |paragraph| paragraph.style_id.clone()),
+        style_name: uniform(paragraphs, |paragraph| paragraph.style_name.clone()),
         alignment: uniform(paragraphs, |paragraph| {
             Some(paragraph.props.alignment.unwrap_or(Alignment::Start))
         }),

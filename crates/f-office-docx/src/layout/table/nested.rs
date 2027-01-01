@@ -269,6 +269,7 @@ impl Layout<'_> {
                 self.cell_borders(slot, (RowTop::without_rest(top), end), true);
             }
             self.part_diagonals(&later_slots, (RowTop::without_rest(top), end), true);
+            self.row_change_bar(&later_slots, (top, end));
             self.move_to(end + foot);
             self.end_part(holder);
             top = self.y;
@@ -280,6 +281,7 @@ impl Layout<'_> {
             self.cell_borders(slot, (RowTop::without_rest(top), end), last);
         }
         self.part_diagonals(&later_slots, (RowTop::without_rest(top), end), last);
+        self.row_change_bar(&later_slots, (top, end));
         self.move_to(end);
         // The regions that the row ends close with it.
         merges
@@ -314,6 +316,7 @@ impl Layout<'_> {
             self.cell_borders(slot, (RowTop::without_rest(top), end), true);
         }
         self.part_diagonals(slots, (RowTop::without_rest(top), end), true);
+        self.row_change_bar(slots, (top, end));
         end
     }
 

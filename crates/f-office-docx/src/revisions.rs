@@ -396,9 +396,51 @@ fn revision_visible(kind: RevisionKind, mode: MarkupMode) -> bool {
     }
 }
 
-/// Accepts tracked changes for [`MarkupMode::SimpleMarkup`], leaving a `NOTE:simple_changed`
-/// marker on every surviving paragraph whose subtree held any tracked change so margin change
-/// bars render beside edited lines without inline revision ink.
+/// The attribute of the note that a change bar stands beside a whole paragraph or table row.
+const CHANGE_BAR: &str = "change_bar";
+
+/// The marks of a table row that a tracked change inserted, deleted or moved.
+const ROW_CHANGES: [&str; 4] = ["ins", "moveTo", "del", "moveFrom"];
+
+/// Whether a tracked change inserted, deleted or moved the table row `node`.
+fn is_tracked_row(doc: &Document, node: NodeId) -> bool {
+    doc.is(node, W, "tr") && marked(doc, node, "trPr", &ROW_CHANGES)
+}
+
+/// Whether the paragraph or row `node` holds the note of a change bar.
+pub(crate) fn has_change_bar(doc: &Document, node: NodeId) -> bool {
+    doc.attribute(node, Some(crate::ns::NOTE), CHANGE_BAR)
+        .is_some()
+}
+
+/// Leaves the note of a change bar on each block of `blocks`.
+fn note_change_bars(doc: &mut Document, blocks: Vec<NodeId>) {
+    for block in blocks {
+        doc.set_attribute(block, Some(crate::ns::NOTE), CHANGE_BAR, "1");
+    }
+}
+
+/// Leaves the note of a change bar on every tracked table row for
+/// [`MarkupMode::InlineMarkup`]: a screen marks the whole of such a row, where a print marks the
+/// lines of its text alone.
+pub(crate) fn note_tracked_rows(doc: &mut Document) {
+    doc.strip_namespace_attributes(crate::ns::NOTE);
+    let mut rows = Vec::new();
+    let mut stack: Vec<NodeId> = doc.root().into_iter().collect();
+    while let Some(node) = stack.pop() {
+        if is_tracked_row(doc, node) {
+            rows.push(node);
+        }
+        stack.extend(doc.child_elements(node));
+    }
+    note_change_bars(doc, rows);
+}
+
+/// Accepts tracked changes for [`MarkupMode::SimpleMarkup`], leaving a `NOTE:change_bar`
+/// marker on every surviving paragraph whose subtree held any tracked change, and on every
+/// inserted row, so margin change bars render beside edited lines without inline revision ink.
+/// A paragraph that goes, or whose mark goes, marks the next paragraph that stays, which takes
+/// what is left of it, or else the last one before it.
 pub(crate) fn accept_simple(
     doc: &mut Document,
     settings: ReaderSettings,
@@ -408,33 +450,82 @@ pub(crate) fn accept_simple(
     let Ok(root) = doc.root() else {
         return;
     };
-    let mut changed_paras = Vec::new();
-    collect_changed_paragraphs(doc, root, None, &mut changed_paras);
+    let mut changed = ChangedBlocks::default();
+    changed.walk(doc, root, None);
+    let changed = changed.finish();
     accept_from(doc, settings, waiting);
-    for para in changed_paras {
-        doc.set_attribute(para, Some(crate::ns::NOTE), "simple_changed", "1");
-    }
+    note_change_bars(doc, changed);
 }
 
-fn collect_changed_paragraphs(
-    doc: &Document,
-    node: NodeId,
-    enclosing_p: Option<NodeId>,
-    out: &mut Vec<NodeId>,
-) {
-    let current_p = if doc.is(node, W, "p") {
-        Some(node)
-    } else {
-        enclosing_p
-    };
-    for child in doc.child_elements(node) {
-        if classify_revision(doc, node, child).is_some()
-            && let Some(p) = current_p
-            && !out.contains(&p)
-        {
-            out.push(p);
+/// The paragraphs and rows that [`accept_simple`] marks, in the order of the document.
+#[derive(Debug, Default)]
+struct ChangedBlocks {
+    marked: Vec<NodeId>,
+    /// The last paragraph so far that stays.
+    last: Option<NodeId>,
+    /// Whether a paragraph that goes waits for the next one that stays.
+    waits: bool,
+}
+
+/// The paragraph that holds a node, as the walk of [`ChangedBlocks`] meets it.
+#[derive(Clone, Copy, Debug)]
+struct Holder {
+    paragraph: NodeId,
+    goes: bool,
+}
+
+impl ChangedBlocks {
+    /// Adds the paragraphs and rows below `node`, which `holder` holds.
+    fn walk(&mut self, doc: &Document, node: NodeId, holder: Option<Holder>) {
+        for child in doc.child_elements(node) {
+            if let Some(holder) = holder
+                && classify_revision(doc, node, child).is_some()
+            {
+                self.change(holder);
+            }
+            let removed_row = doc.is(child, W, "tr") && marked(doc, child, "trPr", &REMOVED);
+            if removed_row {
+                // Nothing of the row stays to mark.
+                self.waits = true;
+            } else if doc.is(child, W, "p") {
+                self.paragraph(doc, child);
+            } else {
+                if is_tracked_row(doc, child) {
+                    self.marked.push(child);
+                }
+                self.walk(doc, child, holder);
+            }
         }
-        collect_changed_paragraphs(doc, child, current_p, out);
+    }
+
+    /// Adds the paragraph `paragraph` when a change lies in it or waits for it.
+    fn paragraph(&mut self, doc: &Document, paragraph: NodeId) {
+        let goes = mark_removed(doc, paragraph);
+        if !goes {
+            if std::mem::take(&mut self.waits) {
+                self.marked.push(paragraph);
+            }
+            self.last = Some(paragraph);
+        }
+        self.walk(doc, paragraph, Some(Holder { paragraph, goes }));
+    }
+
+    /// Notes a tracked change in the paragraph of `holder`.
+    fn change(&mut self, holder: Holder) {
+        if holder.goes {
+            self.waits = true;
+        }
+        if self.marked.last() != Some(&holder.paragraph) {
+            self.marked.push(holder.paragraph);
+        }
+    }
+
+    /// The blocks to mark, with the last paragraph for a change that waits at the end.
+    fn finish(mut self) -> Vec<NodeId> {
+        if self.waits {
+            self.marked.extend(self.last);
+        }
+        self.marked
     }
 }
 

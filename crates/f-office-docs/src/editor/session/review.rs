@@ -231,7 +231,7 @@ impl<H: SourceHost> EditorSession<H> {
             let same = change.shown == range;
             let meets = source.order(change.shown.start, range.end).is_lt()
                 && source.order(range.start, change.shown.end).is_lt();
-            change.kind.scope() == scope && (same || meets)
+            change.scope() == scope && (same || meets)
         });
         Ok(self.document.host.made_changes(&met))
     }

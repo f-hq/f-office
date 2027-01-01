@@ -56,7 +56,7 @@ pub fn recorded_formatting(scope: ChangeScope, record: &str) -> Option<Vec<Prope
     let (local, holder, order) = match scope {
         ChangeScope::Characters => ("rPrChange", "rPr", RUN),
         ChangeScope::Paragraphs => ("pPrChange", "pPr", PARAGRAPH),
-        ChangeScope::Text => return None,
+        ChangeScope::Text | ChangeScope::Drawing(_) => return None,
     };
     if is_more_than_elements(record) {
         return None;
@@ -95,7 +95,7 @@ pub fn is_formatting(scope: ChangeScope, elements: &[(&str, &str)]) -> bool {
     let (holder, order) = match scope {
         ChangeScope::Characters => ("r", RUN),
         ChangeScope::Paragraphs => ("p", PARAGRAPH),
-        ChangeScope::Text => return false,
+        ChangeScope::Text | ChangeScope::Drawing(_) => return false,
     };
     if elements.iter().any(|(_, xml)| is_more_than_elements(xml)) {
         return false;

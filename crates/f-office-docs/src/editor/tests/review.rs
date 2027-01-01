@@ -584,7 +584,7 @@ fn check_suggested(kind: TrackedChangeKind, command: EditorCommand) {
     assert_ne!(session.selection_format(), before, "{name}");
     run(
         &mut session,
-        EditorCommand::RejectChange(changes[0].shown, kind.scope()),
+        EditorCommand::RejectChange(changes[0].shown, changes[0].scope()),
     );
     assert_eq!(session.tracked_changes(), [], "{name}");
     assert_eq!(session.selection_format(), before, "{name}");
@@ -668,16 +668,13 @@ fn a_commenter_suggests_formatting_and_rejects_only_their_own() {
         .find(|change| change.author == PERSON)
         .unwrap();
     assert_eq!(
-        session.dispatch(EditorCommand::RejectChange(
-            theirs.shown,
-            theirs.kind.scope()
-        )),
+        session.dispatch(EditorCommand::RejectChange(theirs.shown, theirs.scope())),
         Err(EditRefusal::NotAllowed)
     );
     // The paragraph's change is theirs alone, though Bo's stands on the same text.
     run(
         &mut session,
-        EditorCommand::RejectChange(own.shown, own.kind.scope()),
+        EditorCommand::RejectChange(own.shown, own.scope()),
     );
     assert_eq!(session.tracked_changes().len(), 1);
     assert_eq!(session.tracked_changes()[0].author, "Bo");

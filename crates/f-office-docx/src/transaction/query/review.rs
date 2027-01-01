@@ -9,15 +9,17 @@ use std::collections::{HashMap, HashSet};
 use f_office_xml::{NodeKey, XmlPart};
 
 use super::super::lower::text_map;
-use super::super::markup::{elements, w_child};
+use super::super::markup::{elements, elements_within, w_child};
 use super::super::navigation::path;
 use super::super::shown::showing_all;
 use super::super::{EditPosition, EditRange, PositionMap, SourceDocument};
 use super::formatted::{FormatChange, format_changes};
 use crate::ns::{self, W, W14, W15};
 use crate::on_off::on_only_for_1_or_true;
+use crate::source_tree::SourceTree as _;
 use crate::sources::StoryKey;
-use crate::text_source::{Affinity, TextSourceMap};
+use crate::text::OBJECT_REPLACEMENT;
+use crate::text_source::{Affinity, TextSourceMap, is_in_text, is_other_story};
 
 /// The elements of a tracked insertion, deletion or move of text or of a paragraph's mark, with
 /// the kind of change of each.
@@ -97,9 +99,8 @@ pub enum TrackedChangeKind {
 }
 
 impl TrackedChangeKind {
-    /// The changes that the review of a change of this kind takes.
-    #[must_use]
-    pub const fn scope(self) -> ChangeScope {
+    /// The changes of text, characters or paragraphs that a change of this kind belongs to.
+    const fn scope(self) -> ChangeScope {
         match self {
             Self::Insertion | Self::Deletion | Self::MoveFrom | Self::MoveTo => ChangeScope::Text,
             Self::Formatting => ChangeScope::Characters,
@@ -113,13 +114,16 @@ impl TrackedChangeKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ChangeScope {
-    /// The insertions, the deletions and the moves, with the changes of the formatting of what
-    /// they hold, and the changes of the tables that hold the text.
+    /// The insertions, the deletions and the moves of text, with the changes of the formatting of
+    /// what they hold, and the changes of the tables that hold the text.
     Text,
     /// The changes of the formatting of the characters and of the paragraphs' marks.
     Characters,
     /// The changes of the formatting of the paragraphs.
     Paragraphs,
+    /// The insertion, the deletion or the move that holds this floating drawing and no text,
+    /// whose range is the caret at the drawing's anchor.
+    Drawing(NodeKey),
 }
 
 /// A run of tracked changes of one kind by one author with nothing untracked between them
@@ -137,6 +141,10 @@ pub struct TrackedChange {
     pub text: String,
     /// What a change of formatting changed; empty for a change of text.
     pub formats: Vec<FormatChange>,
+    /// The floating drawings that the change inserts, deletes or moves, which take no place in
+    /// the paragraph's text. A change of floating drawings alone has the caret at the first
+    /// one's anchor as its range, and one U+FFFC as its text.
+    pub drawings: Vec<NodeKey>,
     /// The text that it changes: a paragraph's mark from the end of its paragraph to the start
     /// of the next one, and a caret where the markup mode hides the text.
     pub range: EditRange,
@@ -145,16 +153,36 @@ pub struct TrackedChange {
     pub shown: EditRange,
 }
 
+impl TrackedChange {
+    /// What the review of this change alone takes.
+    #[must_use]
+    pub fn scope(&self) -> ChangeScope {
+        match self.drawings.first() {
+            Some(drawing) if self.shown.start.offset == self.shown.end.offset => {
+                ChangeScope::Drawing(*drawing)
+            }
+            _ => self.kind.scope(),
+        }
+    }
+
+    /// Whether the change holds floating drawings and no text.
+    fn is_of_drawings(&self) -> bool {
+        matches!(self.scope(), ChangeScope::Drawing(_))
+    }
+}
+
 /// One change of a **tracked change**: a piece of text, an element in the text or a
 /// paragraph's mark, with the change that holds it.
 struct Atom {
     kind: TrackedChangeKind,
+    change: NodeKey,
     author: String,
     date: Option<String>,
     start: EditPosition,
     end: EditPosition,
     text: String,
     formats: Vec<FormatChange>,
+    drawings: Vec<NodeKey>,
 }
 
 impl Atom {
@@ -167,21 +195,29 @@ impl Atom {
     ) -> Self {
         Self {
             kind,
+            change,
             author: attribute(part, change, "author").unwrap_or_default(),
             date: attribute(part, change, "date"),
             start,
             end,
             text,
             formats: match kind.scope() {
-                ChangeScope::Text => Vec::new(),
                 ChangeScope::Characters | ChangeScope::Paragraphs => format_changes(part, change),
+                ChangeScope::Text | ChangeScope::Drawing(_) => Vec::new(),
             },
+            drawings: Vec::new(),
         }
+    }
+
+    /// Whether it holds floating drawings and no text.
+    const fn is_of_drawings(&self) -> bool {
+        self.start.offset == self.end.offset && !self.drawings.is_empty()
     }
 
     /// Whether it goes on where `last` ends, as one change.
     fn joins(&self, last: &TrackedChange) -> bool {
-        last.kind == self.kind
+        !self.is_of_drawings()
+            && last.kind == self.kind
             && last.author == self.author
             && last.formats == self.formats
             && last.shown.end.paragraph == self.start.paragraph
@@ -401,7 +437,10 @@ impl SourceDocument {
             for atom in atoms(part, &map, next) {
                 let joined = changes
                     .iter()
-                    .rposition(|last| last.kind != TrackedChangeKind::ParagraphFormatting)
+                    .rposition(|last| {
+                        last.kind != TrackedChangeKind::ParagraphFormatting
+                            && !last.is_of_drawings()
+                    })
                     .filter(|at| changes.get(*at).is_some_and(|last| atom.joins(last)));
                 take_atom(&mut changes, joined, atom, &places);
             }
@@ -559,6 +598,7 @@ fn take_atom(
             last.text.push('\n');
         }
         last.text.push_str(&atom.text);
+        last.drawings.extend(atom.drawings);
         last.shown = EditRange::new(last.shown.start, atom.end);
         last.range = places.map_range(last.shown);
         return;
@@ -570,6 +610,7 @@ fn take_atom(
         date: atom.date,
         text: atom.text,
         formats: atom.formats,
+        drawings: atom.drawings,
         range: places.map_range(shown),
         shown,
     });
@@ -657,8 +698,9 @@ fn comment_marks(part: &XmlPart, map: &TextSourceMap, marks: &mut Marks) {
 }
 
 /// The changes of the paragraph of `map` in the order of its text: each piece of text and each
-/// element in its text that a tracked change holds or whose run's properties changed, then its
-/// mark's change, which reaches to the start of the paragraph `next` after it.
+/// element in its text that a tracked change holds or whose run's properties changed, each
+/// tracked change that holds floating drawings and no text, then its mark's change, which reaches
+/// to the start of the paragraph `next` after it.
 fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom> {
     let paragraph = map.paragraph();
     let walk = map.walk();
@@ -671,22 +713,48 @@ fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom
         .chain(
             walk.stops
                 .iter()
-                .filter(|stop| stop.width > 0 && !pieces.contains(&stop.node))
+                .filter(|stop| {
+                    !pieces.contains(&stop.node)
+                        && (stop.width > 0 || is_other_story(part, stop.node))
+                })
                 .map(|stop| (stop.at, stop.at + stop.width, stop.node)),
         )
         .collect();
     items.sort_by_key(|(start, end, _)| (*start, *end));
-    let mut found = Vec::new();
+    let mut found: Vec<Atom> = Vec::new();
     for (start, end, node) in items {
         let Some((kind, change)) = change_of(part, node, paragraph) else {
             continue;
         };
+        let floating = (start == end)
+            .then(|| floating_drawing(part, node))
+            .flatten();
+        if floating.is_some() && kind == TrackedChangeKind::Formatting {
+            continue;
+        }
+        let same = found.iter().rposition(|atom| atom.change == change);
         let ends = (
             EditPosition::new(paragraph, start, Affinity::After),
             EditPosition::new(paragraph, end, Affinity::Before),
         );
-        let text = map.text().get(start..end).unwrap_or_default().to_owned();
-        found.push(Atom::new(part, (kind, change), ends, text));
+        let text = if floating.is_some() {
+            OBJECT_REPLACEMENT.to_string()
+        } else {
+            map.text().get(start..end).unwrap_or_default().to_owned()
+        };
+        let mut atom = Atom::new(part, (kind, change), ends, text);
+        atom.drawings.extend(floating);
+        // A change of text and of floating drawings is one change, with the range of its text.
+        let held = same.and_then(|at| Some((at, found.get_mut(at)?)));
+        match held {
+            Some((_, text)) if floating.is_some() => text.drawings.extend(floating),
+            Some((at, drawings)) if drawings.is_of_drawings() => {
+                atom.drawings = std::mem::take(&mut drawings.drawings);
+                found.remove(at);
+                found.push(atom);
+            }
+            _ => found.push(atom),
+        }
     }
     let mark = w_child(part, paragraph, "pPr")
         .and_then(|properties| w_child(part, properties, "rPr"))
@@ -711,6 +779,49 @@ fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom
         ));
     }
     found
+}
+
+/// The drawing that the element `node` of a run is or holds, such as alternate content, when
+/// `node` holds an object or another story.
+fn floating_drawing(part: &XmlPart, node: NodeKey) -> Option<NodeKey> {
+    is_other_story(part, node).then(|| {
+        elements_within(part, node)
+            .find(|inner| part.is(*inner, W, "drawing"))
+            .unwrap_or(node)
+    })
+}
+
+/// The innermost insertion, deletion or move that holds the drawing `drawing`.
+pub(in crate::transaction) fn change_of_drawing(
+    part: &XmlPart,
+    drawing: NodeKey,
+) -> Option<NodeKey> {
+    let mut at = Some(drawing);
+    while let Some(node) = at.filter(|node| !part.is(*node, W, "p")) {
+        if REVISIONS.iter().any(|(local, _)| part.is(node, W, local)) {
+            return Some(node);
+        }
+        at = part.parent(node);
+    }
+    None
+}
+
+/// The first floating drawing of the tracked change `change` when it holds no text.
+pub(in crate::transaction) fn drawing_alone_in(part: &XmlPart, change: NodeKey) -> Option<NodeKey> {
+    let mut first = None;
+    let mut stack = vec![change];
+    while let Some(node) = stack.pop() {
+        for child in part.element_children(node) {
+            if is_in_text(part, child) {
+                return None;
+            }
+            match floating_drawing(part, child) {
+                Some(drawing) => first = first.or(Some(drawing)),
+                None => stack.push(child),
+            }
+        }
+    }
+    first
 }
 
 /// The innermost tracked change that holds `node` within `paragraph`, or else the change of the

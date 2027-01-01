@@ -11,6 +11,7 @@ mod desktop_rig;
 #[path = "../common/documents.rs"]
 mod documents;
 mod enter_and_tab;
+mod floating_changes;
 mod frames;
 mod i18n;
 mod links;

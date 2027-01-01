@@ -1166,6 +1166,7 @@ impl Layout<'_> {
             closed,
         );
         self.table_outline(shape, (index, slots), outline, closing, OutlinePart::Rest);
+        self.row_change_bar(slots, outline);
         bottoms
     }
 

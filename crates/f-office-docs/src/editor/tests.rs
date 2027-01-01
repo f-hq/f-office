@@ -9,6 +9,7 @@ use f_office::{BlankDocument, ParagraphFormat, blank_document};
 
 use super::*;
 
+mod autoformat;
 mod clipboard_and_find;
 mod format;
 mod headings;

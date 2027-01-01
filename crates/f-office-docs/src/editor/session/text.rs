@@ -339,6 +339,12 @@ impl<H: SourceHost> EditorSession<H> {
         let pending = std::mem::take(&mut self.pending);
         let outcome = self.commit_to_caret(&edits);
         self.pending = pending;
+        let paragraph = self.document.selection.focus.paragraph;
+        if outcome.is_ok()
+            && let Some(before) = self.source().paragraph_before(paragraph)
+        {
+            self.format_paragraph_end(before);
+        }
         outcome
     }
 

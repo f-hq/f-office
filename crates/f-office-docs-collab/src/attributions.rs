@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use f_office::transaction::{
-    EditPosition, EditRange, SourceDocument, TrackedChange, TrackedChangeKind,
+    ChangeScope, EditPosition, EditRange, SourceDocument, TrackedChange, TrackedChangeKind,
 };
 use loro::cursor::{PosType, Side};
 use loro::{
@@ -24,6 +24,7 @@ use crate::bridge::Bridge;
 use crate::comments::{CommentContent, is_content_key};
 use crate::content::{PARAGRAPH_ID, PARAGRAPH_MARK};
 use crate::doc::is_first_actor;
+use crate::drawing::{FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY};
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, MarkedTexts,
     PARAGRAPH_REVISION, RUN_REVISION, holds, is_revision_key, marked_texts, revision_of,
@@ -550,6 +551,9 @@ impl Bridge {
         source: &SourceDocument,
         change: &TrackedChange,
     ) -> Option<Vec<String>> {
+        if let ChangeScope::Drawing(_) = change.scope() {
+            return Some(self.drawing_values(doc, source, change));
+        }
         if let Some(key) = key_of(change.kind) {
             return self.character_values(doc, source, (change.shown, key));
         }
@@ -562,6 +566,27 @@ impl Bridge {
                 })
                 .collect(),
         )
+    }
+
+    /// The values of the tracked change `change` of its floating drawings, which the properties
+    /// of their paragraph hold.
+    fn drawing_values(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        change: &TrackedChange,
+    ) -> Vec<String> {
+        let name = match change.kind {
+            TrackedChangeKind::Insertion | TrackedChangeKind::MoveTo => FLOATING_INSERTED,
+            _ => FLOATING_DELETED,
+        };
+        let drawings = change.drawings.iter();
+        drawings
+            .filter_map(|drawing| {
+                let key = format!("{FLOATING_KEY}{}{name}", self.floating.get(drawing)?);
+                self.stored_property(doc, source, source.paragraph_around(*drawing)?, &key)
+            })
+            .collect()
     }
 
     /// The values of the mark `key` on the characters of the range `range` of `source`.

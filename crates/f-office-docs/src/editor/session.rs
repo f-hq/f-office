@@ -6,6 +6,7 @@
 //!
 //! It takes no lock, so that it runs on `wasm32` as it runs natively.
 
+mod autoformat;
 mod clipboard;
 mod find;
 mod format;
@@ -592,7 +593,11 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
             EditorCommand::SaveNow => self.request_save(),
-            EditorCommand::InsertText(text) => self.type_text(&text, typing),
+            EditorCommand::InsertText(text) => {
+                let outcome = self.type_text(&text, typing)?;
+                self.format_typed(&text);
+                Ok(outcome)
+            }
             cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
             cmd if headings::handles(&cmd) => self.dispatch_headings(&cmd),
             cmd => self.dispatch_kind(cmd),

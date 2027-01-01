@@ -43,7 +43,7 @@ const RULE_LINE: (i64, i64) = (6, 1);
 const PICTURE_DESCRIPTION: &str = "Picture";
 
 /// The character style of the text of a hyperlink.
-const LINK_STYLE: &str = "Hyperlink";
+pub(super) const LINK_STYLE: &str = "Hyperlink";
 
 /// The table style of a new table.
 const TABLE_STYLE: &str = "TableGrid";
@@ -693,7 +693,7 @@ fn check_page_setup(setup: &PageSetup) -> Result<(), EditRefusal> {
 
 /// Prepends `https://` to bare domains (e.g. `example.com`) while preserving explicit URI schemes
 /// (`http://`, `https://`, `mailto:`, `tel:`, etc.) and root-relative paths.
-fn normalize_external_url(url: &str) -> String {
+pub(super) fn normalize_external_url(url: &str) -> String {
     let has_scheme = url.split_once(':').is_some_and(|(scheme, _)| {
         let mut bytes = scheme.bytes();
         bytes.next().is_some_and(|b| b.is_ascii_alphabetic())

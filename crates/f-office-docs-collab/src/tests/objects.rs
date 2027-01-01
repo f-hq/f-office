@@ -421,19 +421,34 @@ fn a_picture_deleted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
                 named.push(revision_of(value).unwrap().0.attribution());
             });
             assert_eq!(named, [Attribution::user(ADA)]);
+            let changes = client.source().tracked_changes();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(
+                client.change_attributions(&changes),
+                [Some(Attribution::user(ADA))]
+            );
         }
-        let review = |accept| Edit::ReviewAll {
-            author: None,
-            accept,
-        };
-        edit(room.client(1), review(false));
+        let change = room.clients[1].source().tracked_changes().remove(0);
+        edit(
+            room.client(1),
+            Edit::RejectRevisions {
+                range: change.shown,
+                scope: Some(change.scope()),
+            },
+        );
         room.sync();
         room.check();
         assert!(!seen(&room.clients[0], index).deleted);
         let object = drawing(&room.clients[0], index);
         suggest(room.client(0), Edit::DeleteObject { object });
         room.sync();
-        edit(room.client(1), review(true));
+        edit(
+            room.client(1),
+            Edit::ReviewAll {
+                author: None,
+                accept: true,
+            },
+        );
         room.sync();
         room.check();
         assert_eq!(room.clients[0].source().drawings().len(), 2);

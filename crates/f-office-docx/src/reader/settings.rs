@@ -514,8 +514,10 @@ impl ReaderSettings {
                 crate::revisions::accept_simple(doc, self, waiting);
             }
             crate::revisions::MarkupMode::Original => crate::revisions::reject(doc),
-            crate::revisions::MarkupMode::AllMarkup
-            | crate::revisions::MarkupMode::InlineMarkup => {}
+            crate::revisions::MarkupMode::InlineMarkup => {
+                crate::revisions::note_tracked_rows(doc);
+            }
+            crate::revisions::MarkupMode::AllMarkup => {}
         }
     }
 

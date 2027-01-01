@@ -99,7 +99,7 @@ fn after(original: &str, steps: &[Step<'_>]) -> SourceDocument {
 /// The body after the review of the listed change `index` of `source`.
 fn reviewed(source: &mut SourceDocument, index: usize, accept: bool) -> String {
     let change = source.tracked_changes().remove(index);
-    let (range, scope) = (change.shown, Some(change.kind.scope()));
+    let (range, scope) = (change.shown, Some(change.scope()));
     let edit = if accept {
         Edit::AcceptRevisions { range, scope }
     } else {

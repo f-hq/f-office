@@ -478,15 +478,12 @@ fn next_equations(slots: &ParagraphSlots) -> Vec<Option<usize>> {
 
 /// Marks a paragraph and all of its runs for margin change-bar rendering under
 /// [`crate::MarkupMode::SimpleMarkup`].
-fn apply_simple_changed_flag(
+fn apply_change_bar_note(
     doc: &Document,
     node: NodeId,
     (props, runs): (&mut ParaProps, &mut [Run]),
 ) {
-    if doc
-        .attribute(node, Some(crate::ns::NOTE), "simple_changed")
-        .is_some()
-    {
+    if crate::revisions::has_change_bar(doc, node) {
         props.mark.changed = Some(true);
         for run in runs {
             run.props.changed = Some(true);
@@ -521,7 +518,7 @@ pub(crate) fn read_paragraph(reader: &mut PartReader, node: NodeId) -> ElementBl
     if props.first_cp_indent.is_none() {
         props.first_cp_indent = leading_field_indent(&runs);
     }
-    apply_simple_changed_flag(doc, node, (&mut props, &mut runs));
+    apply_change_bar_note(doc, node, (&mut props, &mut runs));
     // A display of equations carries its OMML justification (`m:oMathParaPr/m:jc` or
     // `m:mathPr/m:defJc`) separately from `props.alignment` so `m:dispDef="0"` can still read
     // the paragraph's own (direct or style-inherited) `w:jc`. A display always drops any

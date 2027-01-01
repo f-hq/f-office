@@ -681,7 +681,7 @@ fn review_only(client: &mut Client, kind: TrackedChangeKind, accept: bool) {
     let mut changes = client.source().tracked_changes();
     changes.retain(|change| change.kind == kind);
     assert_eq!(changes.len(), 1);
-    let (range, scope) = (changes[0].shown, Some(kind.scope()));
+    let (range, scope) = (changes[0].shown, Some(changes[0].scope()));
     let decision = if accept {
         Edit::AcceptRevisions { range, scope }
     } else {

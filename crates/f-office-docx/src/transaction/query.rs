@@ -10,6 +10,7 @@ use f_office_xml::{NodeKey, XmlPart};
 pub(super) mod format;
 pub(super) mod formatted;
 pub(super) mod review;
+mod style_names;
 
 use super::{EditPosition, EditRange, PageOrientation, SourceDocument};
 use crate::character_class::CharacterClass;

@@ -124,7 +124,7 @@ pub fn review_entries(
         let mut replies = Vec::new();
         for (at, thread) in threads.iter().enumerate() {
             let replies_here = !thread.resolved
-                && thread.shown.is_some_and(|on| match change.kind.scope() {
+                && thread.shown.is_some_and(|on| match change.scope() {
                     // A comment within a paragraph is none on the paragraph's formatting.
                     ChangeScope::Paragraphs => on == text,
                     _ => answers(on, text),
@@ -170,7 +170,7 @@ fn change_cards(
     let (paragraphs, others): (Vec<usize>, Vec<usize>) = (0..changes.len()).partition(|index| {
         changes
             .get(*index)
-            .is_some_and(|change| change.kind.scope() == ChangeScope::Paragraphs)
+            .is_some_and(|change| change.scope() == ChangeScope::Paragraphs)
     });
     let mut cards = Vec::new();
     let mut left = others.as_slice();
@@ -213,11 +213,12 @@ fn answers(on: EditRange, change: EditRange) -> bool {
 }
 
 /// Whether `insertion` replaces the text of `deletion`: one author's insertion that starts where
-/// their deletion ends.
+/// their deletion ends. A floating picture beside it is a change of its own.
 fn replaces(deletion: &TrackedChange, insertion: &TrackedChange) -> bool {
     let (end, start) = (deletion.shown.end, insertion.shown.start);
     deletion.kind == TrackedChangeKind::Deletion
         && insertion.kind == TrackedChangeKind::Insertion
+        && deletion.scope() == insertion.scope()
         && deletion.author == insertion.author
         && end.paragraph == start.paragraph
         && end.offset == start.offset
@@ -1172,7 +1173,7 @@ impl EditorShell {
             EditRange::new(change.range.start, with.range.end)
         });
         let shown = whole_change(change, with);
-        let scope = change.kind.scope();
+        let scope = change.scope();
         let open = self.review_panel.open == Some(OpenCard::Change(shown, scope));
         let row = Self::change_row(
             (&format!("change-{index}"), index),
@@ -1217,7 +1218,7 @@ impl EditorShell {
         colors: &Colors<'_>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let scope = change.kind.scope();
+        let scope = change.scope();
         let on_page = key == ON_PAGE;
         let date = shown_date(change.date.as_deref());
         let mut row = author_row(writer, key, date, colors, cx);

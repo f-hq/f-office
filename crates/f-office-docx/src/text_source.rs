@@ -134,6 +134,20 @@ fn stands_in_line<T: SourceTree>(tree: &T, node: T::Node) -> bool {
     crate::vml::stands_in_line(tree, node)
 }
 
+/// Whether the element `node` of a run has a place in the text line: text, a character such as a
+/// tab, the mark of a note, a part of a field, or an object in its text line.
+pub(crate) fn is_in_text<T: SourceTree>(tree: &T, node: T::Node) -> bool {
+    if is_other_story(tree, node) {
+        return stands_in_line(tree, node);
+    }
+    let named = |local: &&str| tree.is(node, W, local);
+    ["t", "delText", "delInstrText"]
+        .iter()
+        .any(|local| named(&local))
+        || ONE_CHARACTER.iter().any(|(local, _)| named(&local))
+        || NOTE_MARKS.iter().chain(&NO_TEXT).any(|local| named(&local))
+}
+
 /// Enclosing insertion wrapper (`w:ins` or `w:moveTo`) for a live text piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InsContext<N> {

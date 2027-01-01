@@ -209,7 +209,7 @@ fn each_listed_change_of_a_moved_paragraph_reviews_the_whole_move() {
         ] {
             let after = apply_checked(&applied.bytes, |source| {
                 let change = &source.tracked_changes()[index];
-                let (range, scope) = (change.shown, Some(change.kind.scope()));
+                let (range, scope) = (change.shown, Some(change.scope()));
                 vec![if accept {
                     Edit::AcceptRevisions { range, scope }
                 } else {

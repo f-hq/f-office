@@ -188,7 +188,7 @@ fn card_edit(seeded: &mut Seeded, source: &SourceDocument, name: &str) -> Option
         changes.retain(|change| change.author == name);
     }
     let change = changes.get(seeded.below(changes.len().max(1)))?;
-    let (range, scope) = (change.shown, Some(change.kind.scope()));
+    let (range, scope) = (change.shown, Some(change.scope()));
     Some(if seeded.chance(40) {
         Edit::AcceptRevisions { range, scope }
     } else {

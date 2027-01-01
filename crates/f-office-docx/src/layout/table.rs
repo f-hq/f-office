@@ -143,6 +143,8 @@ struct Slot<'t> {
     /// The shading with its pattern that the cell takes from the cell that holds its table,
     /// where its own shading and its table style give it none (see `TableGrid::held_shading`).
     held_shading: Option<(Color, Option<ShadingPattern>)>,
+    /// Whether a change bar stands beside the cell's whole row ([`Row::tracked`]).
+    tracked: bool,
     /// The first grid column that the cell covers.
     first: usize,
     /// The index of its row in the table.

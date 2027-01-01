@@ -961,6 +961,7 @@ impl EditorShell {
                 let current = format.style;
                 let text = current
                     .map(|style| style_label_for(style, cx))
+                    .or_else(|| format.style_name.clone().map(SharedString::from))
                     .unwrap_or_default();
                 let styles: Vec<BuiltInStyle> = TOOLBAR_STYLES
                     .into_iter()

@@ -9,6 +9,7 @@ use super::shape::ExtraDot;
 use super::{ClosingStart, Gaps, Shape, Sides, Slot, TopPart, width};
 use crate::body::PieceSide;
 use crate::grid::{Device, LineRounding, Rounding};
+use crate::item_sources::ItemSource;
 use crate::layout::dashes::{Direction, along, drawn_piece, span};
 use crate::layout::line::height::{BoxTop, SpaceBefore, row_line_dot};
 use crate::layout::page_items::{LineMark, PageItems, painted};
@@ -2790,7 +2791,18 @@ impl Layout<'_> {
             self.top_bands(slots, (top, inner), from);
         }
         self.part_diagonals(slots, span, last);
+        self.row_change_bar(slots, (top.at, span.1));
         lines
+    }
+
+    /// Draws the change bar beside the row, or the part of one, whose cells are `slots` from
+    /// `top` to `bottom`, when a tracked change inserted, deleted or moved the whole row.
+    pub(super) fn row_change_bar(&mut self, slots: &[Slot], (top, bottom): (Length, Length)) {
+        if slots.iter().any(|slot| slot.tracked) {
+            let outside = self.items.set_source(ItemSource::Decoration);
+            self.push_change_bar((top, bottom - top));
+            self.items.set_source(outside);
+        }
     }
 
     /// Takes back the bottom border line that [`Self::bottom_line`] drew below `slot`'s cell

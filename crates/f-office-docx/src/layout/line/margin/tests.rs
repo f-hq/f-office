@@ -189,3 +189,88 @@ fn the_line_through_a_removed_picture_stands_at_its_middle_at_every_height() {
     assert!(near(tops[1] - tops[0], 18), "{tops:?}");
     assert!(near(tops[2] - tops[1], 24), "{tops:?}");
 }
+
+/// The change bars of the first page of a document of the blocks `body`, in the markup `mode`,
+/// each as its top and its height in points.
+fn bars_of(body: &str, mode: MarkupMode) -> Vec<(f64, f64)> {
+    let body = format!(
+        r#"{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+    );
+    let bytes = testing::docx(&body).zip().unwrap();
+    let package = Package::open(&bytes, &Limits::default()).unwrap();
+    let options = crate::Options {
+        markup_mode: mode,
+        ..crate::Options::default()
+    };
+    let pages = crate::layout(
+        &package,
+        (&crate::layout::testing::Fake, &crate::ArtPictures::new()),
+        &options,
+    )
+    .unwrap()
+    .value;
+    let width = Length::from_units(crate::params::CHANGE_BAR_WIDTH * crate::grid::DOT);
+    pages.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(rect) if rect.width == width => {
+                Some((rect.y.points_f64(), rect.height.points_f64()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A table of one column of three rows 40 pt high, the second with the change `mark`.
+fn table_of_a_tracked_row(mark: &str) -> String {
+    let row = |mark: &str, text: &str| {
+        format!(
+            r#"<w:tr><w:trPr><w:trHeight w:val="800" w:hRule="exact"/>{mark}</w:trPr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr>"#
+        )
+    };
+    let rows = [row("", "a"), row(mark, "b"), row("", "c")].concat();
+    format!(r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl><w:p/>"#)
+}
+
+#[test]
+fn a_screen_shows_a_change_bar_beside_the_whole_of_a_tracked_row() {
+    let inserted = table_of_a_tracked_row(&format!("<w:ins {RECORD}/>"));
+    let deleted = table_of_a_tracked_row(&format!("<w:del {RECORD}/>"));
+    for body in [&inserted, &deleted] {
+        let bars = bars_of(body, MarkupMode::InlineMarkup);
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        assert!((bars[0].1 - 40.0).abs() < 0.5, "{bars:?}");
+        assert!((bars[0].0 - 112.0).abs() < 0.5, "{bars:?}");
+        // A print marks the lines of the row's text alone, and nothing of this row's changed.
+        assert_eq!(bars_of(body, MarkupMode::AllMarkup), []);
+        assert_eq!(bars_of(body, MarkupMode::NoMarkup), []);
+    }
+    let simple = bars_of(&inserted, MarkupMode::SimpleMarkup);
+    assert_eq!(simple, bars_of(&inserted, MarkupMode::InlineMarkup));
+}
+
+#[test]
+fn simple_markup_marks_what_stays_after_a_deletion() {
+    let whole = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:rPr><w:del {RECORD}/></w:rPr></w:pPr><w:del {RECORD}><w:r><w:delText>{text}</w:delText></w:r></w:del></w:p>"#
+        )
+    };
+    let plain = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+    let tops = |body: &str| -> Vec<f64> {
+        bars_of(body, MarkupMode::SimpleMarkup)
+            .into_iter()
+            .map(|(top, _)| top)
+            .collect()
+    };
+    let line = tops(&format!(
+        r#"<w:p><w:ins {RECORD}><w:r><w:t>a</w:t></w:r></w:ins></w:p>"#
+    ));
+    assert_eq!(line.len(), 1);
+    // The paragraph after the deleted one, or the one before it at the end.
+    assert_eq!(tops(&[whole("a"), plain("b"), plain("c")].concat()), line);
+    let table = table_of_a_tracked_row(&format!("<w:del {RECORD}/>"));
+    assert_eq!(tops(&table).len(), 1);
+    assert!(tops(&[plain("a"), plain("b")].concat()).is_empty());
+}

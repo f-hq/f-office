@@ -177,7 +177,7 @@ fn a_rejected_paragraph_of_a_cell_goes_from_every_copy() {
         );
         shared.passes(Edit::SplitParagraph { at });
         let change = shared.room.clients[0].source().tracked_changes()[0].clone();
-        let (range, scope) = (change.shown, Some(change.kind.scope()));
+        let (range, scope) = (change.shown, Some(change.scope()));
         let review = if accept {
             Edit::AcceptRevisions { range, scope }
         } else {

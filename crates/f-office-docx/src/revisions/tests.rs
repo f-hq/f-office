@@ -344,7 +344,7 @@ fn joins_a_long_chain_of_deleted_marks_without_a_walk_for_each() {
 #[test]
 fn strips_forged_internal_note_attributes_before_accept_and_reject() {
     let forged = format!(
-        r#"<w:p xmlns:n="{}" n:simple_changed="1"><w:r n:buffered="4" n:removed="1" n:change="2"><w:t>plain</w:t></w:r></w:p>"#,
+        r#"<w:p xmlns:n="{}" n:change_bar="1"><w:r n:buffered="4" n:removed="1" n:change="2"><w:t>plain</w:t></w:r></w:p>"#,
         crate::ns::NOTE
     );
     let mut simple_doc = parsed(&forged);
@@ -356,7 +356,7 @@ fn strips_forged_internal_note_attributes_before_accept_and_reject() {
     let para = simple_doc.child(body(&simple_doc), W, "p").unwrap();
     let run = simple_doc.child(para, W, "r").unwrap();
     assert_eq!(
-        simple_doc.attribute(para, Some(crate::ns::NOTE), "simple_changed"),
+        simple_doc.attribute(para, Some(crate::ns::NOTE), "change_bar"),
         None
     );
     assert_eq!(
@@ -376,7 +376,7 @@ fn strips_forged_internal_note_attributes_before_accept_and_reject() {
     super::reject(&mut orig_doc);
     let orig_para = orig_doc.child(body(&orig_doc), W, "p").unwrap();
     assert_eq!(
-        orig_doc.attribute(orig_para, Some(crate::ns::NOTE), "simple_changed"),
+        orig_doc.attribute(orig_para, Some(crate::ns::NOTE), "change_bar"),
         None
     );
 }
