@@ -13760,4 +13760,84 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn ideographic_space_shrink_budget_and_proportional_rooms() {
+        let u = Length::from_units;
+        let mk = |ch: char, adv: i64, shrink: i64| {
+            let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+            g.advance = u(adv);
+            g.ea_space_shrink = u(shrink);
+            Piece::Glyph(g)
+        };
+        let idsp = mk('\u{3000}', 1_200, 900);
+        let plain = mk(' ', 600, 0);
+        let han = mk('漢', 1_200, 0);
+        assert_eq!(super::ideographic_space_shrink(&idsp), u(900));
+        assert_eq!(super::ideographic_space_shrink(&plain), Length::ZERO);
+
+        // Positive stretch excludes U+3000; negative shrink includes U+3000 (even at index 0).
+        let bounds = (0, Some(3));
+        assert!(!super::Line::is_adjusted_space(&idsp, 0, bounds, false));
+        assert!(super::Line::is_adjusted_space(&idsp, 0, bounds, true));
+
+        // Proportional shrink rooms weight U+3000 by `ea_space_shrink` (900) and plain space by
+        // `JUSTIFIED_SPACE_SHRINK * 600` (150) — a 6:1 ratio.
+        let placed = |x: i64, adv: i64, piece: Piece| super::Placed {
+            x: u(x),
+            advance: u(adv),
+            piece,
+            leader: None,
+            tab: None,
+        };
+        let line = super::Line {
+            placed: vec![
+                placed(0, 1_200, han),
+                placed(1_200, 1_200, idsp),
+                placed(2_400, 600, plain),
+                placed(3_000, 1_200, han),
+            ],
+            ..Default::default()
+        };
+        let rooms = line.stretched_space_rooms(
+            false,
+            |piece, idx| super::Line::is_adjusted_space(piece, idx, bounds, true),
+            |_| Length::ZERO,
+        );
+        assert_eq!(rooms.spaces, vec![(1, 900_000), (2, 150_000)]);
+        assert_eq!(rooms.total, 1_050_000);
+
+        // Mode-15 elasticity combines `idsp_cap` into `shrink_cap` with zero punctuation halves:
+        // 2 * 900 = 1800, 15 gaps * 1200 / 64 = 281.25 -> room 200 allows 1280, room 150 allows 960.
+        let comp = super::Compression {
+            ratio: 32,
+            marks: super::BlankMarks::Japanese,
+            trailing_trim: super::TrailingTrim::None,
+            cap: super::ShrinkCap::EachHalf,
+            split_start: super::SplitStart::RightQuarter,
+        };
+        let stretch = |room| super::LineStretch {
+            room: u(room),
+            gaps: 15,
+            has_spaces: false,
+            space_cap: Length::ZERO,
+            cjk_gaps: 15,
+        };
+        assert_eq!(
+            comp.over_with_auto(
+                super::Halves::default(),
+                (Length::ZERO, 0, Length::ZERO, 0, u(1_200), u(1_800)),
+                stretch(200),
+            ),
+            u(1_280)
+        );
+        assert_eq!(
+            comp.over_with_auto(
+                super::Halves::default(),
+                (Length::ZERO, 0, Length::ZERO, 0, u(1_200), u(1_800)),
+                stretch(150),
+            ),
+            u(960)
+        );
+    }
 }

@@ -4593,3 +4593,112 @@ fn en_ca_paragraph_breaks_cjk_by_run_ea_font_and_language_from_mode_14() {
         vec!["A ", "漢漢漢漢漢漢漢漢漢漢"]
     );
 }
+
+#[test]
+fn ideographic_space_compresses_under_compress_punctuation() {
+    use crate::styles::Punctuation;
+
+    let run_idsp = |body: &str, ea_lang: &str, mode: u32, punct: Punctuation| {
+        let styles = format!(
+            concat!(
+                r#"<w:docDefaults><w:rPrDefault><w:rPr>"#,
+                r#"<w:rFonts w:ascii="{f}" w:eastAsia="{f}" w:hAnsi="{f}"/>"#,
+                r#"<w:sz w:val="24"/><w:szCs w:val="24"/>"#,
+                r#"<w:lang w:val="en-US" w:eastAsia="{ea_lang}"/>"#,
+                r#"</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{normal}"#,
+            ),
+            f = EAST_ASIAN_FAKE,
+            ea_lang = ea_lang,
+            normal = NORMAL,
+        );
+        let (_, quirks) = crate::layout::testing::on_base();
+        let device = crate::grid::Device::of(600, &quirks).unwrap();
+        let shaper = crate::text::ShaperSettings::of(
+            &crate::styles::Settings::default(),
+            &quirks,
+            device.dot_size(),
+        );
+        let list = crate::layout::testing::in_passes(
+            (body, (&styles, Some(mode)), None),
+            Numbering::default(),
+            (device, quirks),
+            (&FullEmEastAsian as &dyn crate::Fonts, shaper),
+            &|settings| {
+                settings.character_spacing = punct;
+                settings.east_asian_script = crate::props::EastAsianScript::of(ea_lang);
+            },
+            |pass| pass(&crate::layout::EarlierPass::default()),
+        )
+        .list;
+        let mut by_y: std::collections::BTreeMap<i64, Vec<(i64, String)>> =
+            std::collections::BTreeMap::new();
+        for item in list.pages()[0].items() {
+            if let Item::Glyphs(run) = item {
+                for g in &run.glyphs {
+                    by_y.entry(g.y.units()).or_default().push((
+                        g.x.units(),
+                        run.text[g.text_start as usize..g.text_end as usize].to_string(),
+                    ));
+                }
+            }
+        }
+        by_y.into_values()
+            .map(|row| {
+                let text = row.iter().map(|(_, s)| s.as_str()).collect::<String>();
+                let first_x = row.first().map_or(0, |(x, _)| *x);
+                (text, first_x)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // FullEmEastAsian gives 12 pt (1 em) per character at sz=24.
+    // Content width 468 pt (9360 twips); right_ind = 6840 twips (342 pt) leaves 126 pt (10.5 em):
+    // 10 chars = 120 pt (room 6 pt); 11 chars = 132 pt (overrun 6 pt <= 9 pt U+3000 cap).
+    let make_para = |jc: &str, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:ind w:right="6840"/><w:jc w:val="{jc}"/></w:pPr><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let interior = "漢漢漢\u{3000}漢漢漢漢漢漢漢漢";
+    let leading = "\u{3000}漢漢漢漢漢漢漢漢漢漢漢";
+
+    // Mode 15 justified under compressPunctuation keeps 11 chars via U+3000 shrink (including leading).
+    let m15_both = run_idsp(
+        &make_para("both", interior),
+        "ja-JP",
+        15,
+        Punctuation::Compressed,
+    );
+    assert_eq!(m15_both[0].0.chars().count(), 11);
+    let m15_lead = run_idsp(
+        &make_para("both", leading),
+        "ja-JP",
+        15,
+        Punctuation::Compressed,
+    );
+    assert_eq!(m15_lead[0].0.chars().count(), 11);
+
+    // Mode 15 left-aligned, doNotCompress, and ko-KR do NOT compress U+3000.
+    // (In ko-KR, Han ideographs stay a single word so the wrap occurs right after U+3000 at 4.)
+    for (jc, lang, punct, expected) in [
+        ("left", "ja-JP", Punctuation::Compressed, 10),
+        ("both", "ja-JP", Punctuation::Kept, 10),
+        ("both", "ko-KR", Punctuation::Compressed, 4),
+    ] {
+        let lines = run_idsp(&make_para(jc, interior), lang, 15, punct);
+        assert_eq!(
+            lines[0].0.chars().count(),
+            expected,
+            "jc={jc} lang={lang} punct={punct:?}"
+        );
+    }
+
+    // Mode 14 left-aligned under compressPunctuation DOES compress U+3000 (keeps 11 chars).
+    let m14_left = run_idsp(
+        &make_para("left", interior),
+        "ja-JP",
+        14,
+        Punctuation::Compressed,
+    );
+    assert_eq!(m14_left[0].0.chars().count(), 11);
+}
