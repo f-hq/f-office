@@ -3,8 +3,8 @@
 //! points high.
 
 use f_office::{
-    CellPlace, EndHyphen, Length, LineTextEnd, LineTurn, StoryParagraph, TextCluster, TextLine,
-    TextStory,
+    CellFrame, CellPlace, EndHyphen, Length, LineTextEnd, LineTurn, StoryParagraph, TextCluster,
+    TextLine, TextStory,
 };
 use f_office_paint::Turn;
 
@@ -489,6 +489,127 @@ fn selects_a_sentence_with_the_spaces_after_it_and_the_last_with_the_paragraph_e
     assert_eq!(sentence(0, 26), (at(0, 24), at(1, 0)));
     assert_eq!(sentence(0, 29), (at(0, 24), at(1, 0)));
     assert_eq!(sentence(1, 2), (at(1, 0), at(1, 4)));
+}
+
+#[test]
+fn unit_range_stops_at_table_cell_boundaries() {
+    let cell = |column| {
+        Some(CellPlace {
+            table: 0,
+            row: 0,
+            column,
+        })
+    };
+    let mut texts = Texts::new(1);
+    let mut before = paragraph("Before table.");
+    before.cell = None;
+    let mut c0_p0 = paragraph("Cell one first.");
+    c0_p0.cell = cell(0);
+    let mut c0_p1 = paragraph("Cell one last. Second.");
+    c0_p1.cell = cell(0);
+    let mut c1_p0 = paragraph("Cell two.");
+    c1_p0.cell = cell(1);
+    let mut after = paragraph("After table.");
+    after.cell = None;
+    texts.set_story(BODY, vec![before, c0_p0, c0_p1, c1_p0, after]);
+
+    let mut line_c0_p1 = line(
+        (BODY, 2),
+        &chars("Cell one last. Second.", 0, 22),
+        (72, 100),
+        LineTextEnd::Paragraph,
+    );
+    line_c0_p1.cell = cell(0);
+    let mut line_c1_p0 = line(
+        (BODY, 3),
+        &chars("Cell two.", 0, 9),
+        (220, 100),
+        LineTextEnd::Paragraph,
+    );
+    line_c1_p0.cell = cell(1);
+    texts.set_page(0, &[line_c0_p1, line_c1_p0]);
+
+    let expected = [
+        // Body paragraph right before a table does not bleed into cell 0.
+        (0, 3, Unit::Paragraph, (at(0, 0), at(0, 13))),
+        // First paragraph of a multi-paragraph cell still includes its paragraph mark inside cell 0.
+        (1, 3, Unit::Paragraph, (at(1, 0), at(2, 0))),
+        // Last paragraph of cell 0 stops at cell 0's end for Paragraph, Sentence, and Line.
+        (2, 3, Unit::Paragraph, (at(2, 0), at(2, 22))),
+        (2, 18, Unit::Sentence, (at(2, 15), at(2, 22))),
+        (2, 3, Unit::Line, (at(2, 0), at(2, 22))),
+        // Single-paragraph cell stops at its own end and never enters the body paragraph after it.
+        (3, 2, Unit::Paragraph, (at(3, 0), at(3, 9))),
+        (3, 2, Unit::Sentence, (at(3, 0), at(3, 9))),
+        (3, 2, Unit::Line, (at(3, 0), at(3, 9))),
+    ];
+    for (para, offset, unit, want) in expected {
+        assert_eq!(texts.unit_range(place(para, offset, false), unit), want);
+    }
+}
+
+#[test]
+fn hit_inside_framed_cell_right_padding_stays_in_that_cell() {
+    let mut texts = Texts::new(1);
+    let mut c0 = paragraph("A");
+    c0.cell = Some(CellPlace {
+        table: 0,
+        row: 0,
+        column: 0,
+    });
+    let mut c1 = paragraph("B");
+    c1.cell = Some(CellPlace {
+        table: 0,
+        row: 0,
+        column: 1,
+    });
+    texts.set_story(BODY, vec![c0, c1]);
+
+    // Cell 0 has wide right margin (column ends at 185, frame ends at 200); Cell 1 has 0 left
+    // margin (frame and column both start at 200). A point at x=199 is strictly inside Cell 0.
+    let mut l0 = line(
+        (BODY, 0),
+        &chars("A", 0, 1),
+        (80, 100),
+        LineTextEnd::Paragraph,
+    );
+    l0.column = (pt(80), pt(185));
+    l0.cell = Some(CellPlace {
+        table: 0,
+        row: 0,
+        column: 0,
+    });
+    l0.cell_frame = Some(CellFrame::new(
+        (pt(72), pt(200)),
+        (pt(95), pt(120)),
+        1,
+        pt(0),
+    ));
+
+    let mut l1 = line(
+        (BODY, 1),
+        &chars("B", 0, 1),
+        (200, 100),
+        LineTextEnd::Paragraph,
+    );
+    l1.column = (pt(200), pt(320));
+    l1.cell = Some(CellPlace {
+        table: 0,
+        row: 0,
+        column: 1,
+    });
+    l1.cell_frame = Some(CellFrame::new(
+        (pt(200), pt(328)),
+        (pt(95), pt(120)),
+        1,
+        pt(0),
+    ));
+    texts.set_page(0, &[l0, l1]);
+
+    let inside_c0 = texts.hit(0, (199.0, 105.0), Some(BODY)).unwrap();
+    assert_eq!(inside_c0.at, at(0, 1));
+    let inside_c1 = texts.hit(0, (201.0, 105.0), Some(BODY)).unwrap();
+    assert_eq!(inside_c1.at, at(1, 0));
 }
 
 #[test]

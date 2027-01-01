@@ -28,7 +28,8 @@ use f_office_docx::transaction::VersionId;
 use gpui::{Bounds, Context, CursorStyle, Pixels, Point, Window};
 
 use crate::contract::{
-    EditorCommand, MarkupDisplay, NodeKey, Selection, SourceDocument, TableEdit, TablePart,
+    EditPosition, EditorCommand, MarkupDisplay, NodeKey, Selection, SourceDocument, TableEdit,
+    TablePart,
 };
 use crate::cursors::select_shape;
 use crate::objects::DRAG_START;
@@ -650,6 +651,74 @@ impl EditorView {
         self.doc.source().cell_of(paragraph)
     }
 
+    /// Whether an active plain drag from `start_x` to viewport point `at` with core selection
+    /// `range` stays strictly inside a single table cell's frame while moving past the end of its
+    /// text into the cell's right padding, promoting to a single-cell selection before crossing
+    /// into an adjacent cell.
+    pub(crate) fn in_cell_right_padding(
+        &self,
+        range: Selection,
+        at: (f64, f64),
+        start_x: f64,
+    ) -> bool {
+        let source = self.doc.source();
+        let Some(cell) = source.cell_of(range.anchor.paragraph) else {
+            return false;
+        };
+        if source.cell_of(range.focus.paragraph) != Some(cell) {
+            return false;
+        }
+        let Some(contents) = source.cell_contents(cell) else {
+            return false;
+        };
+        if (range.focus.paragraph, range.focus.offset)
+            != (contents.end.paragraph, contents.end.offset)
+        {
+            return false;
+        }
+        let Some((frame_vp, end_x)) = self.cell_right_padding_bounds(cell, contents.end, at) else {
+            return false;
+        };
+        point_in_right_padding(
+            frame_vp,
+            end_x,
+            at,
+            start_x,
+            range.is_collapsed(),
+            contents.start == contents.end,
+        )
+    }
+
+    /// The viewport frame of `cell` on the page under `at`, together with the viewport X edge of
+    /// its text end `end_pos`.
+    fn cell_right_padding_bounds(
+        &self,
+        cell: NodeKey,
+        end_pos: EditPosition,
+        at: (f64, f64),
+    ) -> Option<(Rect, f64)> {
+        let page = self.viewport.page_point_at(at)?.page;
+        let cell_box = self
+            .viewport
+            .table_handles(page, HANDLE_SIDE)
+            .into_iter()
+            .flat_map(|handles| handles.cells)
+            .find(|entry| self.cell_element_at(entry.cell) == Some(cell))?;
+        let (left, top, right, bottom) = cell_box.frame;
+        let frame_vp = self.viewport.page_rect_in_viewport(
+            page,
+            Rect {
+                left,
+                top,
+                width: right - left,
+                height: bottom - top,
+            },
+        )?;
+        let end_place = self.doc.text_place_of(end_pos)?;
+        let end_caret = self.viewport.caret_box_at(end_place)?;
+        Some((frame_vp, end_caret.left))
+    }
+
     /// The boxes in the viewport of the cells of the body's tables on the pages near the
     /// viewport that have a mark, each with that mark: `marks` gives the marks of the cells of a
     /// table by the table's element, none for a table without a marked cell, whose cells are
@@ -755,6 +824,30 @@ impl EditorView {
         let mut tracked = self.table_controls.tracked_rows.borrow_mut();
         self.cell_boxes(|table| tracked.of_table(of, table))
     }
+}
+
+/// Whether `at` lies strictly inside `frame_vp` and past `end_x` into the cell's right padding
+/// for a drag that began at `start_x`.
+fn point_in_right_padding(
+    frame_vp: Rect,
+    end_x: f64,
+    at: (f64, f64),
+    start_x: f64,
+    collapsed: bool,
+    empty_cell: bool,
+) -> bool {
+    let gap = (frame_vp.right() - end_x).max(0.0);
+    if gap <= 1.0 {
+        return false;
+    }
+    let threshold = (gap * 0.25).min(4.0);
+    let inside = at.0 > frame_vp.left
+        && at.0 < frame_vp.right()
+        && at.1 >= frame_vp.top
+        && at.1 <= frame_vp.bottom();
+    let past_text = at.0 >= end_x + threshold;
+    let entered = !collapsed || (empty_cell && at.0 > start_x) || start_x <= end_x + threshold;
+    inside && past_text && entered
 }
 
 /// The cells of the rows of `table` that a tracked change inserted or deleted, each with its

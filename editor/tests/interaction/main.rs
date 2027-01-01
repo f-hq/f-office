@@ -13,6 +13,7 @@ mod documents;
 mod enter_and_tab;
 mod floating_changes;
 mod frames;
+mod gesture_container_matrix;
 mod i18n;
 mod links;
 mod new_tables;

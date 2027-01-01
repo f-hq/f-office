@@ -126,14 +126,35 @@ impl PointerShape {
     }
 }
 
+/// An active press of the main button that the viewer core handles.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CorePress {
+    /// The press number, counted from 1.
+    pub(crate) id: u64,
+    /// Where the press began, in viewport CSS pixels.
+    pub(crate) start: (f64, f64),
+    /// The press's last point, in viewport CSS pixels.
+    pub(crate) last: (f64, f64),
+    /// Whether the pointer moved past [`f_office_docs::DRAG_START`].
+    pub(crate) dragged: bool,
+    /// Whether the press is a plain drag (neither Alt column-select nor Ctrl/Cmd multi-range).
+    pub(crate) plain: bool,
+}
+
+impl CorePress {
+    /// The drag start X and current viewport point while this press is a plain drag.
+    pub(crate) fn drag(&self) -> Option<(f64, (f64, f64))> {
+        (self.dragged && self.plain).then_some((self.start.0, self.last))
+    }
+}
+
 /// The editor's view of one document: its edit session, its viewport and the caret.
 pub struct EditorView {
     pub(crate) doc: DocSession,
     pub(crate) viewport: Viewport,
     pub(crate) focus_handle: FocusHandle,
-    /// The press of the pointer that the viewer core handles now, counted from 1, and its last
-    /// point in the viewport, none between presses.
-    pub(crate) press: Option<(u64, (f64, f64))>,
+    /// The press of the pointer that the viewer core handles now, none between presses.
+    pub(crate) press: Option<CorePress>,
     /// The number of presses so far.
     pub(crate) presses: u64,
     /// The drag of a table line that a press took, while the press lasts.
@@ -568,6 +589,14 @@ impl EditorView {
     /// the next edit goes. A selection from one cell of a table into another cell of it selects
     /// the whole cells between them, as in Word.
     pub(crate) fn selection_from_core(&mut self) {
+        let _ = self.selection_from_core_at(None);
+    }
+
+    /// Gives the session the viewer core's selection, also promoting a plain intra-cell drag
+    /// that reaches into the cell's right padding (given by `drag` as `(start_x, at)`) to a
+    /// whole single-cell selection before the pointer crosses into an adjacent cell. Returns
+    /// whether the session's selection changed.
+    pub(crate) fn selection_from_core_at(&mut self, drag: Option<(f64, (f64, f64))>) -> bool {
         let others = self.viewport.other_ranges();
         let others: Vec<EditRange> = (others.into_iter())
             .filter_map(|range| {
@@ -591,17 +620,48 @@ impl EditorView {
                 if let Err(refusal) = self.doc.dispatch(command) {
                     self.refusal = Some(refusal);
                 }
+                true
             }
-            Some(range) => {
-                self.set_session_selection(range);
-                if self.crosses_cells(range)
-                    && let Some(cells) = self.doc.session().table_part_selection(TablePart::Cells)
-                {
-                    self.set_session_selection(cells);
-                }
+            Some(range) => self.apply_core_range(range, drag),
+            None => {
+                self.selection_to_core();
+                false
             }
-            None => self.selection_to_core(),
         }
+    }
+
+    /// Applies a single-range core selection `range` to the session, promoting to
+    /// [`TablePart::Cells`] when `range` crosses table cells or when an active intra-cell drag
+    /// enters the cell's right padding. Returns whether the session's selection changed.
+    fn apply_core_range(&mut self, range: Selection, drag: Option<(f64, (f64, f64))>) -> bool {
+        let before = self.doc.session().selection();
+        let promote = self.crosses_cells(range)
+            || drag.is_some_and(|(start_x, at)| self.in_cell_right_padding(range, at, start_x));
+        if promote {
+            if before.cells == Some(TablePart::Cells) && self.same_cell_span(before, range) {
+                return false;
+            }
+            self.set_session_selection(range);
+            if let Some(cells) = self.doc.session().table_part_selection(TablePart::Cells) {
+                self.set_session_selection(cells);
+            }
+        } else if before != range {
+            self.set_session_selection(range);
+        }
+        self.doc.session().selection() != before
+    }
+
+    /// Whether two selections span the same ordered pair of table cells.
+    fn same_cell_span(&self, a: Selection, b: Selection) -> bool {
+        let source = self.doc.source();
+        let span = |sel: Selection| {
+            let ordered = sel.range(source);
+            (
+                source.cell_of(ordered.start.paragraph),
+                source.cell_of(ordered.end.paragraph),
+            )
+        };
+        span(a) == span(b)
     }
 
     /// Whether `range` runs from one cell of a table into another cell of the same table.

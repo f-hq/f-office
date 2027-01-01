@@ -40,7 +40,7 @@ use crate::contract::{
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
-use crate::view::EditorView;
+use crate::view::{CorePress, EditorView};
 use crate::viewport::paint::{viewport_point, window_bounds};
 use crate::viewport::{GESTURE_PAUSE_MS, SCROLL_SETTLE_MS};
 
@@ -783,7 +783,13 @@ impl EditorView {
         };
         let handled = self.viewport.pointer(PointerEvent::Down(down));
         self.presses += 1;
-        self.press = Some((self.presses, at));
+        self.press = Some(CorePress {
+            id: self.presses,
+            start: at,
+            last: at,
+            dragged: false,
+            plain: !event.modifiers.alt && !event.modifiers.secondary(cx),
+        });
         self.send_moves_while_pressed(self.presses, cx);
         if event.click_count == 2 && self.viewport.in_page_gap(at) {
             self.press = None;
@@ -1214,7 +1220,7 @@ impl EditorView {
         if self.drag_text(event.position, event.modifiers, cx) {
             return;
         }
-        let Some((press, _)) = self.press else {
+        let Some(mut press) = self.press else {
             let at = viewport_point(self.canvas_bounds().origin, event.position);
             self.hover_headings(at, cx);
             self.hover_tables(at, cx);
@@ -1223,13 +1229,15 @@ impl EditorView {
         };
         self.begin_input();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
-        self.press = Some((press, at));
+        press.last = at;
+        press.dragged |=
+            (at.0 - press.start.0).hypot(at.1 - press.start.1) > f_office_docs::DRAG_START;
+        self.press = Some(press);
         let time = self.now_ms(cx);
         let handled = self.viewport.pointer(PointerEvent::Move { at, time });
-        if !handled.changed {
+        if !self.after_pointer_at(handled, press.drag(), window, cx) {
             self.input_unchanged(window);
         }
-        self.after_pointer(handled, window, cx);
     }
 
     /// Sends the end of a press of the main button to the viewer core, or ends a table line drag
@@ -1253,14 +1261,20 @@ impl EditorView {
         {
             return;
         }
-        if event.button != MouseButton::Left || self.press.take().is_none() {
+        if event.button != MouseButton::Left {
             return;
         }
+        let Some(mut press) = self.press.take() else {
+            return;
+        };
         self.begin_input();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
+        press.last = at;
+        press.dragged |=
+            (at.0 - press.start.0).hypot(at.1 - press.start.1) > f_office_docs::DRAG_START;
         let time = self.now_ms(cx);
         let handled = self.viewport.pointer(PointerEvent::Up { at, time });
-        self.after_pointer(handled, window, cx);
+        self.after_pointer_at(handled, press.drag(), window, cx);
         if self.doc.session().view_state().paint_format.is_active()
             && self.viewport.text_place_at(at).is_some()
             && self.run_command(EditorCommand::PasteFormatting, cx).is_ok()
@@ -1280,13 +1294,14 @@ impl EditorView {
             loop {
                 cx.background_executor().timer(PRESS_FRAME).await;
                 let pressed = this.update(cx, |view, cx| {
-                    let Some((_, at)) = view.press.filter(|(now, _)| *now == press) else {
+                    let Some(active) = view.press.filter(|now| now.id == press) else {
                         return false;
                     };
+                    let at = active.last;
                     let time = view.now_ms(cx);
                     let handled = view.viewport.pointer(PointerEvent::Move { at, time });
                     if handled.changed {
-                        view.selection_from_core();
+                        let _ = view.selection_from_core_at(active.drag());
                         view.caret_visible = true;
                         cx.notify();
                     }
@@ -1328,11 +1343,29 @@ impl EditorView {
 
     /// Gives the session the core's selection when an event of the pointer changed it.
     fn after_pointer(&mut self, handled: Handled, window: &mut Window, cx: &mut Context<Self>) {
-        if handled.changed {
-            self.selection_from_core();
+        let _ = self.after_pointer_at(handled, None, window, cx);
+    }
+
+    /// Gives the session the core's selection when the pointer changed it or when an active drag
+    /// may enter or leave a table cell's right padding. Returns whether anything changed.
+    fn after_pointer_at(
+        &mut self,
+        handled: Handled,
+        drag: Option<(f64, (f64, f64))>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !handled.changed && drag.is_none() {
+            return false;
+        }
+        let selection_changed = self.selection_from_core_at(drag);
+        if handled.changed || selection_changed {
             self.caret_visible = true;
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
+            true
+        } else {
+            false
         }
     }
 

@@ -226,17 +226,27 @@ fn sentence_around(text: &str, offset: usize) -> (usize, usize) {
 impl Texts {
     /// The range of `unit` that holds `place`: the place itself for a grapheme cluster. A
     /// paragraph, and the last sentence of a paragraph, end at the start of the next
-    /// paragraph, as Unicode's sentence rules count a paragraph's end in the sentence before
-    /// it.
+    /// paragraph when both paragraphs lie in the same container (both in the body or both in the
+    /// same table cell), as Unicode's sentence rules count a paragraph's end in the sentence
+    /// before it. At the end of a table cell (or a paragraph right before a table), the range
+    /// stops at the end of the paragraph so a selection inside one cell never bleeds into the
+    /// next cell.
     pub(crate) fn unit_range(&self, place: TextPlace, unit: Unit) -> (StoryOffset, StoryOffset) {
         let at = place.at;
         let paragraph = |offset: usize| StoryOffset {
             paragraph: at.paragraph,
             offset: text_offset(offset),
         };
-        let text = self.paragraph_text(place.story, at.paragraph);
+        let paragraphs = self.paragraphs(place.story);
+        let text = paragraphs
+            .get(at.paragraph)
+            .map_or("", |paragraph| paragraph.text.as_str());
         let next = at.paragraph + 1;
-        let end_of_paragraph = if next < self.paragraphs(place.story).len() {
+        let same_container = paragraphs
+            .get(at.paragraph)
+            .zip(paragraphs.get(next))
+            .is_some_and(|(current, following)| current.cell == following.cell);
+        let end_of_paragraph = if same_container {
             StoryOffset {
                 paragraph: next,
                 offset: 0,

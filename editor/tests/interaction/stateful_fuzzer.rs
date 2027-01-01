@@ -43,10 +43,10 @@ use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CellDeletion,
     CellTextDirection, DashStyle, DocHost as _, EditPosition, EditStep, EditingMode, EditorCommand,
-    EditorSession, FindQuery, FontChanges, HighlightColor, HostAction, HostActionKind,
-    LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NullHost, ObjectAction,
-    ObjectWrap, PaginationFlag, ParagraphChanges, Rect, Selection, TableEdit, TablePart, ThemeMode,
-    UiDialog, ZoomLevel,
+    EditorSession, FindQuery, FontChanges, HeaderPages, HighlightColor, HostAction, HostActionKind,
+    LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NodeKey, NullHost, ObjectAction,
+    ObjectWrap, PaginationFlag, ParagraphChanges, Rect, Selection, StoryKey, TableEdit, TablePart,
+    ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -62,9 +62,12 @@ use gpui::{
 };
 
 use crate::desktop_rig::{DesktopRig, open_desktop_rig};
+use crate::gesture_container_matrix::{
+    assert_contained_in_cell, assert_contained_in_story, click_n, dismiss_overlays, drag_points,
+};
 use crate::support::{
-    built, linked, plain, reset_hosted_document, secondary_key, selection, text, typed,
-    verify_docx_package, with_body, word_key,
+    built, linked, plain, reset_hosted_document, secondary_key, secondary_modifiers, selection,
+    text, typed, verify_docx_package, with_body, word_key,
 };
 use crate::table_controls::TRACKED_ROWS;
 
@@ -166,16 +169,25 @@ impl InitialDoc {
                 typed("Numbered one"),
             ]),
             Self::Table => built(&[
-                typed("Before table"),
+                typed("Before table. Second sentence."),
+                EditorCommand::InsertFootnote,
+                typed("Note one. Note two."),
+                EditorCommand::LeaveStory,
                 EditorCommand::SplitParagraph,
                 EditorCommand::InsertTable { rows: 2, cols: 2 },
-                typed("R1C1"),
+                typed("R1C1 first. End."),
                 EditorCommand::InsertTab,
                 typed("R1C2"),
                 EditorCommand::InsertTab,
                 typed("R2C1"),
                 EditorCommand::InsertTab,
                 typed("R2C2"),
+                EditorCommand::InsertHeader(HeaderPages::Default),
+                typed("Header one. Header two."),
+                EditorCommand::LeaveStory,
+                EditorCommand::InsertFooter(HeaderPages::Default),
+                typed("Footer one. Footer two."),
+                EditorCommand::LeaveStory,
             ]),
             Self::MixedFormat => {
                 let mut base = linked("Visit example site now", 6..13, "https://example.com");
@@ -242,6 +254,18 @@ enum Step {
     /// A click on the middle of the `index`th picture or shape of the pages near the viewport.
     ClickObject {
         index: usize,
+    },
+    /// A single/double/triple click, Ctrl+click, or intra-cell drag strictly inside a visible
+    /// table cell's frame, verified by the container-containment UX invariant oracle.
+    InCellGesture {
+        cell_index: usize,
+        kind: ContainerGestureKind,
+    },
+    /// A single/double/triple click, Ctrl+click, or intra-story drag inside a header, footer, or
+    /// footnote, verified by the container-containment UX invariant oracle.
+    InStoryGesture {
+        story_index: usize,
+        kind: ContainerGestureKind,
     },
     ShellCommand(Command),
     ToolbarClick(ToolbarGroup, f32),
@@ -323,6 +347,12 @@ const TABLE_DIALOGS: [EditorCommand; 3] = [
     EditorCommand::OpenTextDirection,
 ];
 
+/// Pointer gesture issued strictly inside a table cell or non-body story.
+#[derive(Clone, Copy, Debug)]
+enum ContainerGestureKind {
+    Click { clicks: u8, ctrl: bool },
+    Drag { from_pct: u8, to_pct: u8 },
+}
 /// How a [`Step::UndoOrRedoList`] ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ListEnd {
@@ -358,6 +388,8 @@ struct SweepStats {
     cell_keys: usize,
     cell_drags: usize,
     table_dialogs: usize,
+    in_cell_gestures: usize,
+    in_story_gestures: usize,
 }
 
 /// The boxes of the Font dialog's effects.
@@ -904,8 +936,8 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             ];
             Step::TypeText(rng.pick(WORDS))
         }
-        // Editing & navigation keys including Shift-selections & PageUp/PageDown (24%)
-        20..=43 => {
+        // Editing & navigation keys including Shift-selections & PageUp/PageDown (20%)
+        20..=39 => {
             const KEYS: &[&str] = &[
                 "enter",
                 "shift-enter",
@@ -951,6 +983,27 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             ];
             Step::Key(rng.pick(KEYS))
         }
+        // In-cell and non-body story container-containment gestures (6%)
+        40..=43 | 56..=57 => {
+            let kind = random_container_gesture(rng);
+            let has_stories = !non_body_stories(&rig.view, cx).is_empty();
+            let has_cells = !visible_table_cells(&rig.view, cx).is_empty();
+            if has_stories && (!has_cells || rng.usize(2) == 0) {
+                Step::InStoryGesture {
+                    story_index: rng.usize(8),
+                    kind,
+                }
+            } else if has_cells {
+                Step::InCellGesture {
+                    cell_index: rng.usize(16),
+                    kind,
+                }
+            } else {
+                Step::HoverOffset {
+                    offset: random_char_offset(rng, &flat),
+                }
+            }
+        }
         // Pointer single/double/triple click, a click on a picture, drag selections and moves of
         // the pointer (14%)
         44..=53 => {
@@ -968,12 +1021,12 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
             };
             Step::ClickOffset { offset, clicks }
         }
-        54..=55 => {
+        54 => {
             let from = random_char_offset(rng, &flat);
             let to = random_char_offset(rng, &flat);
             Step::DragOffsets { from, to }
         }
-        56..=57 => Step::HoverOffset {
+        55 => Step::HoverOffset {
             offset: random_char_offset(rng, &flat),
         },
         // Ruler drag, Ctrl+wheel zoom, and Insert Table flyout keyboard selection (6%)
@@ -1275,6 +1328,12 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 cx.run_until_parked();
                 stats.object_clicks += 1;
             }
+        }
+        Step::InCellGesture { cell_index, kind } => {
+            execute_in_cell_gesture(rig, cx, *cell_index, *kind, stats);
+        }
+        Step::InStoryGesture { story_index, kind } => {
+            execute_in_story_gesture(rig, cx, *story_index, *kind, stats);
         }
         Step::ShellCommand(cmd) => {
             if matches!(
@@ -1658,6 +1717,315 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
     }
 }
 
+/// A visible framed table cell on screen, with its window-space bounds.
+struct VisibleCell {
+    cell: NodeKey,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    text_y: f32,
+}
+
+/// Lists all visible framed body table cells whose box lies strictly inside the canvas and away
+/// from placed objects.
+fn visible_table_cells(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<VisibleCell> {
+    view.read_with(cx, |v, _| {
+        let canvas = v.canvas_bounds();
+        let source = v.session().source();
+        let mut out = Vec::new();
+        for page in shown_pages(v) {
+            let objects: Vec<Rect> = v
+                .doc()
+                .placed_objects(page)
+                .into_iter()
+                .filter_map(|obj| {
+                    let e = obj.bounds.map(Length::points_f64);
+                    v.viewport().page_rect_in_viewport(
+                        page,
+                        Rect {
+                            left: e.left,
+                            top: e.top,
+                            width: e.right - e.left,
+                            height: e.bottom - e.top,
+                        },
+                    )
+                })
+                .collect();
+            for handles in v.viewport().table_handles(page, HANDLE_SIDE) {
+                for entry in handles.cells {
+                    let Some(para) = v.doc().body_source_paragraph(entry.cell.at.paragraph) else {
+                        continue;
+                    };
+                    let Some(cell) = source.cell_of(para) else {
+                        continue;
+                    };
+                    let (l, t, r, b) = entry.frame;
+                    let Some(vp) = v.viewport().page_rect_in_viewport(
+                        page,
+                        Rect {
+                            left: l,
+                            top: t,
+                            width: r - l,
+                            height: b - t,
+                        },
+                    ) else {
+                        continue;
+                    };
+                    if vp.width < 24.0 || vp.height < 10.0 {
+                        continue;
+                    }
+                    let overlaps_obj = objects.iter().any(|o| {
+                        o.left < vp.right()
+                            && o.right() > vp.left
+                            && o.top < vp.bottom()
+                            && o.bottom() > vp.top
+                    });
+                    if overlaps_obj {
+                        continue;
+                    }
+                    let left = f32::from(canvas.origin.x) + vp.left as f32;
+                    let top = f32::from(canvas.origin.y) + vp.top as f32;
+                    let right = f32::from(canvas.origin.x) + vp.right() as f32;
+                    let bottom = f32::from(canvas.origin.y) + vp.bottom() as f32;
+                    if !canvas.contains(&point(px(left + 1.0), px(top + 1.0)))
+                        || !canvas.contains(&point(px(right - 1.0), px(bottom - 1.0)))
+                    {
+                        continue;
+                    }
+                    let text_y = source
+                        .cell_contents(cell)
+                        .and_then(|c| v.doc().text_place_of(c.end))
+                        .and_then(|p| v.viewport().caret_box_at(p))
+                        .map_or((top + bottom) / 2.0, |c| {
+                            (f32::from(canvas.origin.y) + (c.top + c.height / 2.0) as f32)
+                                .clamp(top + 4.0, bottom - 4.0)
+                        });
+                    out.push(VisibleCell {
+                        cell,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        text_y,
+                    });
+                }
+            }
+        }
+        out
+    })
+}
+
+/// Lists non-body stories (headers, footers, footnotes) present in the open document.
+fn non_body_stories(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<StoryKey> {
+    view.read_with(cx, |v, _| {
+        let hide_ws = v.session().view_state().hide_white_space;
+        v.session()
+            .source()
+            .stories()
+            .into_iter()
+            .filter(|story| {
+                matches!(
+                    story,
+                    StoryKey::Header(_) | StoryKey::Footer(_) | StoryKey::Footnote(_)
+                ) && (!hide_ws || matches!(story, StoryKey::Footnote(_)))
+            })
+            .collect()
+    })
+}
+
+/// Picks a random in-cell / in-story pointer gesture (`click 1..=3`, `Ctrl+click`, or drag).
+fn random_container_gesture(rng: &mut Rng) -> ContainerGestureKind {
+    match rng.usize(5) {
+        0 => ContainerGestureKind::Click {
+            clicks: 1,
+            ctrl: false,
+        },
+        1 => ContainerGestureKind::Click {
+            clicks: 2,
+            ctrl: false,
+        },
+        2 => ContainerGestureKind::Click {
+            clicks: 3,
+            ctrl: false,
+        },
+        3 => ContainerGestureKind::Click {
+            clicks: 1,
+            ctrl: true,
+        },
+        _ => ContainerGestureKind::Drag {
+            from_pct: rng.usize(35) as u8,
+            to_pct: (40 + rng.usize(58)) as u8,
+        },
+    }
+}
+
+/// Runs an in-cell pointer gesture strictly inside a visible table cell's frame and verifies the
+/// container-containment UX invariant oracle immediately afterward.
+fn execute_in_cell_gesture(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    cell_index: usize,
+    kind: ContainerGestureKind,
+    stats: &mut SweepStats,
+) {
+    let blocked = rig.view.read_with(cx, |v, _| {
+        v.session().view_state().active_dialog.is_some()
+            || v.page_menu_open()
+            || v.session().active_story() != StoryKey::Body
+    }) || rig.shell.read_with(cx, |s, _| s.toolbar_popover_open());
+    if blocked {
+        return;
+    }
+    dismiss_overlays(&rig.view, cx);
+    let link_chip = cx.debug_bounds("link-chip");
+    let cells = visible_table_cells(&rig.view, cx);
+    let Some(target) = cells.get(cell_index % cells.len().max(1)) else {
+        return;
+    };
+    let min_x = target.left + 10.0;
+    let max_x = target.right - 4.0;
+    if max_x <= min_x + 4.0 {
+        return;
+    }
+    let x_at = |pct: u8| min_x + (max_x - min_x) * (f32::from(pct) / 100.0);
+    let y = target.text_y.clamp(target.top + 4.0, target.bottom - 4.0);
+    let occluded = |pt: Point<Pixels>| link_chip.is_some_and(|chip| chip.contains(&pt));
+    match kind {
+        ContainerGestureKind::Click { clicks, ctrl } => {
+            let at = point(px(x_at(30)), px(y));
+            if occluded(at) {
+                return;
+            }
+            if ctrl {
+                let on_link = rig.view.read_with(cx, |v, _| {
+                    let o = v.canvas_bounds().origin;
+                    let vp = (
+                        f64::from(f32::from(at.x - o.x)),
+                        f64::from(f32::from(at.y - o.y)),
+                    );
+                    v.viewport().external_link_at(vp).is_some()
+                });
+                if on_link {
+                    return;
+                }
+            }
+            let mods = if ctrl {
+                secondary_modifiers(cx)
+            } else {
+                Modifiers::none()
+            };
+            click_n(cx, at, usize::from(clicks), mods);
+        }
+        ContainerGestureKind::Drag { from_pct, to_pct } => {
+            let from = point(px(x_at(from_pct)), px(y));
+            let to = point(px(x_at(to_pct)), px(y));
+            if occluded(from) || occluded(to) {
+                return;
+            }
+            // Collapse any prior selection covering `from` so the drag selects instead of moving.
+            click_n(cx, from, 1, Modifiers::none());
+            assert_contained_in_cell(&rig.view, cx, target.cell, "pre-drag click");
+            drag_points(cx, from, to);
+        }
+    }
+    assert_contained_in_cell(&rig.view, cx, target.cell, &format!("fuzz {kind:?}"));
+    stats.in_cell_gestures += 1;
+}
+
+/// Enters a header, footer, or footnote, issues an intra-story click/drag gesture, asserts the
+/// story-containment UX invariant oracle, and returns cleanly to the body.
+fn execute_in_story_gesture(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    story_index: usize,
+    kind: ContainerGestureKind,
+    stats: &mut SweepStats,
+) {
+    let blocked = rig.view.read_with(cx, |v, _| {
+        v.session().view_state().active_dialog.is_some()
+            || v.page_menu_open()
+            || v.session().active_story() != StoryKey::Body
+    }) || rig.shell.read_with(cx, |s, _| s.toolbar_popover_open());
+    if blocked {
+        return;
+    }
+    let stories = non_body_stories(&rig.view, cx);
+    let Some(&story) = stories.get(story_index % stories.len().max(1)) else {
+        return;
+    };
+    let entered = rig
+        .view
+        .update(cx, |v, cx| v.dispatch(EditorCommand::EnterStory(story), cx))
+        .is_ok();
+    cx.run_until_parked();
+    if !entered {
+        return;
+    }
+    dismiss_overlays(&rig.view, cx);
+    let points = rig.view.read_with(cx, |v, _| {
+        let source = v.session().source();
+        let range = source.story_range(story)?;
+        let para = range.start.paragraph;
+        let len = source.text(para).ok()?.text().len();
+        if len < 3 {
+            return None;
+        }
+        let canvas = v.canvas_bounds();
+        let pt_at = |off: usize| {
+            let off = source
+                .text(para)
+                .ok()?
+                .text()
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(len))
+                .find(|&i| i >= off)
+                .unwrap_or(len);
+            let place = v
+                .doc()
+                .text_place_of(EditPosition::new(para, off, Affinity::After))?;
+            let rect = v.viewport().caret_box_at(place)?;
+            let pt = point(
+                canvas.origin.x + px(rect.left as f32),
+                canvas.origin.y + px((rect.top + rect.height / 2.0) as f32),
+            );
+            canvas.contains(&pt).then_some(pt)
+        };
+        Some((pt_at(1)?, pt_at(len / 2)?, pt_at(len)?))
+    });
+    if let Some((start, mid, end)) = points {
+        match kind {
+            ContainerGestureKind::Click { clicks, ctrl } => {
+                let mods = if ctrl {
+                    secondary_modifiers(cx)
+                } else {
+                    Modifiers::none()
+                };
+                click_n(cx, mid, usize::from(clicks), mods);
+            }
+            ContainerGestureKind::Drag { from_pct, to_pct } => {
+                let lerp = |pct: u8| {
+                    let t = f32::from(pct) / 100.0;
+                    point(
+                        start.x + (end.x - start.x) * t,
+                        start.y + (end.y - start.y) * t,
+                    )
+                };
+                let (from, to) = (lerp(from_pct), lerp(to_pct));
+                click_n(cx, from, 1, Modifiers::none());
+                drag_points(cx, from, to);
+            }
+        }
+        assert_contained_in_story(&rig.view, cx, story, &format!("fuzz {kind:?}"));
+        stats.in_story_gestures += 1;
+    }
+    let _ = rig
+        .view
+        .update(cx, |v, cx| v.dispatch(EditorCommand::LeaveStory, cx));
+    cx.run_until_parked();
+}
+
 /// Whether the keyboard is the document's.
 fn document_has_focus(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window))
@@ -2037,6 +2405,14 @@ fn run_sweep(
         stats.dialog_cycles > 0,
         "expected Font and Paragraph dialogs: {stats:?}"
     );
+    assert!(
+        stats.in_cell_gestures > 0,
+        "expected in-cell containment gestures: {stats:?}"
+    );
+    assert!(
+        stats.in_story_gestures > 0,
+        "expected non-body story containment gestures: {stats:?}"
+    );
     // The counts of each kind of step, for a person who runs a sweep.
     eprintln!("sweep counts: {stats:?}");
     stats
@@ -2072,6 +2448,89 @@ fn real_shell_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
         "expected drags of selected cells: {stats:?}"
     );
     assert!(stats.table_dialogs > 0, "expected table dialogs: {stats:?}");
+}
+
+/// Deep container-containment UX invariant sweep (100 seeds x 150 steps = 15,000 steps):
+/// intensively drives click_count=1..3, Ctrl+click, intra-cell coordinate drags, non-body story
+/// gestures, editing/suggesting/viewing mode switches, typing, Copy/Delete, and undo/redo across
+/// tables, headers, footers, and footnotes while asserting strict container containment after
+/// every in-cell and in-story gesture.
+///
+/// `SHELL_FUZZ_SEEDS=100 SHELL_FUZZ_STEPS=150 cargo test --test interaction container_containment_fuzzer_deep_sweep -- --ignored --nocapture`
+#[gpui::test]
+#[ignore = "deep container-containment sweep; configure with SHELL_FUZZ_SEEDS and SHELL_FUZZ_STEPS"]
+fn container_containment_fuzzer_deep_sweep(cx: &mut TestAppContext) {
+    let seeds = std::env::var("SHELL_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(100);
+    let steps = std::env::var("SHELL_FUZZ_STEPS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(150);
+    run_containment_sweep(cx, seeds, steps);
+}
+
+fn generate_containment_step(rng: &mut Rng) -> Step {
+    let kind = random_container_gesture(rng);
+    match rng.usize(100) {
+        0..=54 => Step::InCellGesture {
+            cell_index: rng.usize(16),
+            kind,
+        },
+        55..=74 => Step::InStoryGesture {
+            story_index: rng.usize(8),
+            kind,
+        },
+        75..=82 => Step::Key(rng.pick(&[
+            "shift-end",
+            "shift-home",
+            "home",
+            "end",
+            "tab",
+            "shift-tab",
+            "delete",
+        ])),
+        83..=90 => Step::TypeText(rng.pick(&["alpha ", "beta. ", "gamma"])),
+        _ => Step::ShellCommand(
+            rng.pick(&[
+                Command::Editor(EditorCommand::SetEditingMode(EditingMode::Editing)),
+                Command::Editor(EditorCommand::SetEditingMode(EditingMode::Suggesting)),
+                Command::Editor(EditorCommand::SetEditingMode(EditingMode::Viewing)),
+                Command::Editor(EditorCommand::Copy),
+                Command::Editor(EditorCommand::Undo),
+                Command::Editor(EditorCommand::Redo),
+                Command::Editor(EditorCommand::SelectAll),
+            ])
+            .clone(),
+        ),
+    }
+}
+
+fn run_containment_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize) {
+    let doc = InitialDoc::Table.build();
+    let (rig, cx) = open_fuzz_rig(cx, &doc);
+    let mut stats = SweepStats::default();
+    for seed in 0..seeds {
+        load_fresh_doc(&rig, cx, &doc);
+        let mut rng = Rng::new(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x2027_0102);
+        let mut trace = Vec::with_capacity(steps_per_seed);
+        assert_shell_invariants(&rig, cx, seed, InitialDoc::Table, 0, &trace);
+        for step_idx in 0..steps_per_seed {
+            let step = generate_containment_step(&mut rng);
+            trace.push(step.clone());
+            execute_step(&rig, cx, &step, &mut stats);
+            assert_shell_invariants(&rig, cx, seed, InitialDoc::Table, step_idx + 1, &trace);
+        }
+    }
+    assert!(
+        stats.in_cell_gestures >= (seeds as usize) * 20,
+        "expected dense in-cell containment coverage: {stats:?}"
+    );
+    assert!(
+        stats.in_story_gestures >= (seeds as usize) * 5,
+        "expected dense non-body story containment coverage: {stats:?}"
+    );
 }
 
 /// Actions exercised by the desktop stateful fuzzer on the real

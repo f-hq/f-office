@@ -28,10 +28,15 @@ impl Line {
         (f64::midpoint(self.top, self.bottom) - y).abs()
     }
 
-    /// How far the page's point `point` lies left or right of its column: 0 inside it.
+    /// How far the page's point `point` lies left or right of its column (or its upright table
+    /// cell frame, so points inside a cell's padding never leak into a neighboring cell): 0
+    /// inside it.
     fn beside(&self, point: (f64, f64)) -> f64 {
         let (x, _) = self.own_point(point);
-        let (left, right) = self.column;
+        let (left, right) = self
+            .frame
+            .filter(|_| self.turn.is_none())
+            .map_or(self.column, |frame| (frame.left, frame.right));
         (left - x).max(x - right).max(0.0)
     }
 
@@ -113,7 +118,9 @@ pub(super) fn cell_bands(lines: &[TextLine], built: &mut [Line]) {
         let Some(cell) = source.cell.filter(|_| line.turn.is_none()) else {
             continue;
         };
-        if let Some(band) = cell_band(&rows, line, cell) {
+        if let Some(frame) = line.frame {
+            line.band = (frame.top.min(line.top), frame.bottom.max(line.bottom));
+        } else if let Some(band) = cell_band(&rows, line, cell) {
             line.band = band;
         }
     }
