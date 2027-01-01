@@ -4,7 +4,6 @@
 use f_office_drawingml::shape::turned_clockwise;
 use f_office_paint::stroke::{cubic_points, quad_as_cubic, round_line};
 use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rgb};
-use f_office_units::scale::QUARTER_TURN;
 use f_office_units::{Edges, Length, div_round_i128};
 
 use crate::OutlineCommand;
@@ -12,6 +11,7 @@ use crate::floating::{TextPathAlign, TextPathFit, TextPathRails};
 use crate::params::{
     VML_TEXT_PATH_INK_PAD, VML_TEXT_PATH_PIXELS_PER_INCH, VML_TEXT_PATH_THIRDS as THIRDS,
 };
+use crate::reader::settings::swaps_sides;
 
 /// One letter of a row: its advance, the kerning that moves it and its outline, in whole font
 /// units.
@@ -597,12 +597,6 @@ fn letters_box(items: &[Item], frame: Edges<Length>) -> Option<Ink> {
         right: up(ink.right, left),
         bottom: up(ink.bottom, top),
     })
-}
-
-/// Whether the nearest whole quarter turn of `rotation`, in 60,000ths of a degree, a half to the
-/// next turn, is an odd one, which swaps a box's width and height.
-pub(super) const fn swaps_sides(rotation: i64) -> bool {
-    (rotation.rem_euclid(2 * QUARTER_TURN) + QUARTER_TURN / 2) / QUARTER_TURN == 1
 }
 
 /// A box of points, in half-EMUs.

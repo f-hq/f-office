@@ -16,8 +16,9 @@ use crate::numbering::ListCounters;
 use crate::picture::{BLIP_IMAGE, Picture, embedded_image};
 use crate::props::Align;
 use crate::reader::PartReader;
+use crate::reader::settings::swaps_sides;
 use crate::source_span::SourceSpan;
-use crate::warnings::{ChartReason, Drawing, GroupTransform, Reason};
+use crate::warnings::{ChartReason, Drawing, Reason};
 use f_office_drawingml::Feature;
 use f_office_drawingml::color::{DrawColor, percentage};
 use f_office_drawingml::shape::{
@@ -1303,7 +1304,7 @@ fn resolve_group_fill(
 /// group's top left corner.
 fn read_group(reader: &mut PartReader, group: NodeId, floating: &mut Floating) {
     let t = xfrm(reader, group);
-    let isometry = read_group_isometry(reader, group, true);
+    let isometry = read_group_isometry(reader, group);
     let Some(map) = Map::root(&t, isometry) else {
         reader.drawing_skipped(Drawing::Shape, Reason::OutOfRange);
         return;
@@ -1661,10 +1662,6 @@ impl Map {
         })
     }
 
-    fn uniform_scale(self) -> bool {
-        self.scale[0] == self.scale[1]
-    }
-
     fn mapped_center2(self, off: [i64; 2], ext: [i64; 2]) -> Option<[i128; 2]> {
         let local = doubled_center(off, ext)?;
         let across = local[0].checked_sub(self.child_center2[0])?;
@@ -1677,12 +1674,25 @@ impl Map {
         ])
     }
 
+    /// The scales of the width and the height of a part or an inner group with the transform `t`.
+    /// The group scales the box that the part takes in it, so a turn that swaps the sides of that
+    /// box ([`swaps_sides`]) gives the width the scale down and the height the scale across.
+    const fn sides(self, t: &Xfrm) -> [Scale; 2] {
+        let [across, down] = self.scale;
+        if swaps_sides(t.rotation) {
+            [down, across]
+        } else {
+            [across, down]
+        }
+    }
+
     /// The unrotated corner and size of a part with the transform `t`, centered at its mapped
     /// position relative to the outermost group's corner, or `None` when out of range.
     fn place(self, t: &Xfrm) -> Option<([Length; 2], [Length; 2])> {
         let center2 = self.mapped_center2(t.off, t.ext)?;
-        let sw = self.scale[0].scale(i128::from(t.ext[0]))?;
-        let sh = self.scale[1].scale(i128::from(t.ext[1]))?;
+        let [across, down] = self.sides(t);
+        let sw = across.scale(i128::from(t.ext[0]))?;
+        let sh = down.scale(i128::from(t.ext[1]))?;
         let left = i64::try_from(center2[0].checked_sub(sw)? / 2).ok()?;
         let top = i64::try_from(center2[1].checked_sub(sh)? / 2).ok()?;
         let width = i64::try_from(sw).ok()?;
@@ -1696,12 +1706,13 @@ impl Map {
     /// The map of a nested group inside this one with transform `t` and rigid transform
     /// `inner_isometry`, or `None` when it does not fit.
     fn inner(self, t: &Xfrm, inner_isometry: Isometry) -> Option<Self> {
+        let [across, down] = self.sides(t);
         Some(Self {
             center_out2: self.mapped_center2(t.off, t.ext)?,
             child_center2: doubled_center(t.child_off, t.child_ext)?,
             scale: [
-                self.scale[0].compose(t.ext[0], t.child_ext[0])?,
-                self.scale[1].compose(t.ext[1], t.child_ext[1])?,
+                across.compose(t.ext[0], t.child_ext[0])?,
+                down.compose(t.ext[1], t.child_ext[1])?,
             ],
             isometry: self.isometry.compose(inner_isometry),
         })
@@ -1720,6 +1731,8 @@ struct Xfrm {
     child_off: [i64; 2],
     /// `a:chExt`, the length of the children's coordinates, which defaults to `ext`.
     child_ext: [i64; 2],
+    /// `rot`, the clockwise turn in 60,000ths of a degree, 0 where it does not read.
+    rotation: i64,
 }
 
 /// Reads the `a:xfrm` of a shape, picture, group, or graphic frame (`wpg:xfrm`).
@@ -1731,6 +1744,10 @@ fn xfrm(reader: &mut PartReader, node: NodeId) -> Xfrm {
         .and_then(|props| doc.child(props, A, "xfrm"))
         .or_else(|| shape_child(doc, node, "xfrm"))
         .or_else(|| doc.child(node, A, "xfrm"));
+    let rotation = props
+        .and_then(|xfrm| doc.attribute(xfrm, None, "rot"))
+        .and_then(f_office_drawingml::integer)
+        .unwrap_or(0);
     let mut value = |child: &str, name: &str| {
         props
             .and_then(|x| doc.child(x, A, child))
@@ -1749,6 +1766,7 @@ fn xfrm(reader: &mut PartReader, node: NodeId) -> Xfrm {
             value("chExt", "cx").unwrap_or(cx),
             value("chExt", "cy").unwrap_or(cy),
         ],
+        rotation,
     }
 }
 
@@ -1779,7 +1797,7 @@ fn read_group_child(
     let doc = reader.doc;
     let t = xfrm(reader, child);
     if is_shape_element(doc, child, "grpSp") || is_shape_element(doc, child, "wgp") {
-        let inner_isometry = read_group_isometry(reader, child, map.uniform_scale());
+        let inner_isometry = read_group_isometry(reader, child);
         let inner_box = map
             .place(&t)
             .and_then(|([l, tp], [w, h])| Edges::placed(l, tp, w, h))
@@ -1869,32 +1887,21 @@ fn group_other(
 }
 
 /// Reads the rigid 2-D group transform (`flipH`, `flipV`, and `rot`) of `group`'s
-/// `wpg:grpSpPr/a:xfrm`. When `allow_arbitrary_rotation` is false (an inner group nested inside a
-/// non-uniformly scaled outer group, where a non-quarter rotation would introduce shear), warns on
-/// [`crate::Feature::GroupTransform`] and drops the non-quarter rotation while keeping any flip.
-/// A `rot` that does not read counts as missing, with a warning.
-fn read_group_isometry(
-    reader: &mut PartReader,
-    group: NodeId,
-    allow_arbitrary_rotation: bool,
-) -> Isometry {
+/// `wpg:grpSpPr/a:xfrm`. A `rot` that does not read counts as missing, with a warning.
+fn read_group_isometry(reader: &mut PartReader, group: NodeId) -> Isometry {
     let doc = reader.doc;
     let Some(xfrm) =
         shape_child(doc, group, "grpSpPr").and_then(|props| doc.child(props, A, "xfrm"))
     else {
         return Isometry::IDENTITY;
     };
-    let mut rotation = reader
+    let rotation = reader
         .or_missing_in(xfrm, (None, "rot"), f_office_drawingml::integer)
         .unwrap_or(0);
     let flip = ["flipH", "flipV"].map(|name| {
         doc.attribute(xfrm, None, name)
             .is_some_and(f_office_drawingml::boolean)
     });
-    if !allow_arbitrary_rotation && quarter_turns(rotation).is_none() {
-        reader.feature_not_supported(crate::Feature::GroupTransform(GroupTransform::Turn));
-        rotation = 0;
-    }
     Isometry::from_xfrm(rotation, flip)
 }
 
@@ -2153,8 +2160,8 @@ mod tests {
         let doc = drawing("inline", CANVAS);
         let mut reader = PartReader::new(&doc);
         let node = doc.child(doc.root().unwrap(), WP, "inline").unwrap();
-        let shape =
-            super::read_inline_shape(&mut reader, node, Default::default(), Default::default());
+        let nothing = (Length::ZERO, Length::ZERO);
+        let shape = super::read_inline_shape(&mut reader, node, nothing, nothing);
         assert!(shape.is_none());
         assert_eq!(reader.skipped_drawings(), skipped);
     }

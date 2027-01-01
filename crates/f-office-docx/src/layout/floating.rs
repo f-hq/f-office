@@ -23,6 +23,7 @@ use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
 use crate::picture::Picture;
 use crate::props::Align;
 use crate::quirks::Quirks;
+use crate::reader::settings::swaps_sides;
 
 use super::decisions::SolidPaint;
 use super::line::AnchoredDrawings;
@@ -673,7 +674,7 @@ impl Layout<'_> {
 
     /// The top left corner of the frame before the turn at which the floating drawing
     /// `drawing`, of `size` with its frame's corner at `x` and `y`, lies: for a text box that
-    /// fits its text and whose turn swaps its box ([`super::text_path::swaps_sides`]), as the
+    /// fits its text and whose turn swaps its box ([`swaps_sides`]), as the
     /// target places such a box ([`decisions::turned_fit_corner`]); else at `x` and `y`. The
     /// drawing is drawn, wraps text and reaches down in its cell from that corner.
     fn turned_fit_place(
@@ -685,7 +686,7 @@ impl Layout<'_> {
         let swapped = drawing
             .look
             .as_ref()
-            .is_some_and(|look| super::text_path::swaps_sides(look.rotation()));
+            .is_some_and(|look| swaps_sides(look.rotation()));
         if !swapped || !fits_its_text(drawing) {
             return (x, y);
         }
@@ -4058,7 +4059,7 @@ fn sized(
             .checked_mul(decisions::area_share(quirks, share))
             .map(|part| decisions::share_size(quirks, part.div_toward_zero(DRAWING_WHOLE)))
     };
-    let swapped = super::text_path::swaps_sides(drawing.rotation());
+    let swapped = swaps_sides(drawing.rotation());
     let (across, down) = if swapped {
         (&mut size.height, &mut size.width)
     } else {

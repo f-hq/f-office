@@ -10,7 +10,7 @@ use std::rc::Rc;
 use f_office_drawingml::shape::quarter_turns;
 use f_office_paint::InkConversion;
 use f_office_units::Length;
-use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
+use f_office_units::scale::QUARTER_TURN;
 use f_office_xml::{Document, NodeId};
 
 use crate::authors::{AuthorOrder, AuthorPalette};
@@ -1855,12 +1855,17 @@ pub(crate) const fn turned_box(
     rotation: i64,
 ) -> (Length, Length) {
     // quirk: PictureTurns::SwappedBox (src/quirks.rs)
-    let nearest = (rotation.rem_euclid(FULL_TURN) + QUARTER_TURN / 2) / QUARTER_TURN;
-    if nearest % 2 == 1 {
+    if swaps_sides(rotation) {
         (height, width)
     } else {
         (width, height)
     }
+}
+
+/// Whether the nearest whole quarter turn of `rotation`, in 60,000ths of a degree, a half to the
+/// next turn, is an odd one, which swaps a box's width and height.
+pub(crate) const fn swaps_sides(rotation: i64) -> bool {
+    (rotation.rem_euclid(2 * QUARTER_TURN) + QUARTER_TURN / 2) / QUARTER_TURN == 1
 }
 
 #[cfg(test)]
