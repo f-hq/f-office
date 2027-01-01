@@ -924,6 +924,7 @@ impl Layout<'_> {
                         SquareKind::Square
                     },
                     anchor_order,
+                    below_rests: None,
                 };
                 Some((square.top, super::UpwardShape::Square(square)))
             }
@@ -3220,6 +3221,9 @@ pub(super) struct Square {
     pub(super) right: Length,
     /// Where a line that has no room beside the drawing goes below it.
     pub(super) below: Length,
+    /// Carried `(twips, height)` rests at [`Self::below`] for a floating-table wrap, so text or
+    /// inline tables pushed directly below the floating table continue its vertical rests.
+    pub(super) below_rests: Option<(i64, i64)>,
     /// The sides that the text flows on, or `None` beside the bounds of a wrap polygon that is
     /// not its bounds (`PolygonWrap::Bounds`) or a VML tight or through wrap, where a line takes
     /// the widest free piece.
@@ -3734,6 +3738,25 @@ impl Layout<'_> {
 
     /// Moves the current position below every drawing that starts above it and reaches
     /// below it, after a clearing line break.
+    /// Moves the cursor to `bottom`, restoring the carried vertical rests of any floating-table
+    /// wrap ending at `bottom`, and advances `space` (such as a paragraph's space before) with
+    /// its twips rest.
+    pub(super) fn move_below_wrap(&mut self, bottom: Length, space: Length) {
+        let rests = self
+            .squares
+            .iter()
+            .rev()
+            .find_map(|s| (s.below == bottom).then_some(s.below_rests).flatten());
+        self.move_to(bottom);
+        if let Some((twips, height)) = rests {
+            self.set_twips(Some(twips));
+            self.y_rest = height;
+        }
+        if space != Length::ZERO {
+            self.advance_space(space);
+        }
+    }
+
     pub(super) fn clear_floats(&mut self) {
         while let Some(below) = self
             .squares
@@ -3742,7 +3765,7 @@ impl Layout<'_> {
             .map(|s| s.below)
             .max()
         {
-            self.move_to(below);
+            self.move_below_wrap(below, Length::ZERO);
         }
     }
 }

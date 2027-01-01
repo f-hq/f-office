@@ -340,6 +340,7 @@ impl Layout<'_> {
             },
             kind: SquareKind::Square,
             anchor_order: Some(self.output.found.legacy_para_seq),
+            below_rests: None,
         }
     }
 

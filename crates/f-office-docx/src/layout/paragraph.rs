@@ -3636,7 +3636,7 @@ impl<'a> Layout<'a> {
             .full_wrap_below_border(&size, after, room, now)
             .filter(|&b| b + space > self.y)
         {
-            self.move_to(bottom + space);
+            self.move_below_wrap(bottom, space);
             moved = true;
         }
         if moved {
@@ -3754,7 +3754,7 @@ impl<'a> Layout<'a> {
             let Some(bottom) = next_bottom.filter(|&b| b + space > self.y) else {
                 break;
             };
-            self.move_to(bottom + space);
+            self.move_below_wrap(bottom, space);
             moved = true;
             last_below = bottom;
         }
@@ -3830,9 +3830,11 @@ impl<'a> Layout<'a> {
                 } else {
                     (drop_below, false)
                 };
-                self.move_to(target);
                 if clear_before {
+                    self.move_to(target);
                     self.own_space_before = Length::ZERO;
+                } else {
+                    self.move_below_wrap(target, Length::ZERO);
                 }
                 lines.truncate(now.index + 1);
                 narrow.truncate(now.index);

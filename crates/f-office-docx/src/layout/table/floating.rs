@@ -5,6 +5,7 @@ use f_office_units::{Edges, Length};
 use super::{FirstPart, FlowPart, Paging, Shape, StartPart, TableGrid};
 use crate::floating::WrapSides;
 use crate::layout::floating::{BodyTable, Square, SquareKind, StartPastWrap, keep_wrap};
+use crate::layout::line::height::twips_rest;
 use crate::layout::{Column, Layout, decisions};
 use crate::params::NARROWEST_WRAP;
 use crate::props::{Align, Anchor};
@@ -23,6 +24,16 @@ enum Start {
 /// The style of the paragraph before a floating table, which the table took with that
 /// paragraph's space after before it moved to a new page.
 struct TakenPrevStyle(Option<String>);
+
+/// Result of laying out the rows of a floating table via [`Layout::placed_rows`].
+struct PlacedRows {
+    start_page: usize,
+    end_top: Length,
+    bottom: Length,
+    broke: bool,
+    start_part_bottom: Option<Length>,
+    bottom_rests: Option<(i64, i64)>,
+}
 
 impl Layout<'_> {
     /// Lays out a floating table at its place without moving the text, and keeps the text
@@ -125,7 +136,7 @@ impl Layout<'_> {
             self.after_break = false;
             self.place_column_top();
         }
-        let flow = self.y;
+        let (flow, flow_rests) = (self.y, (self.twips_here(), self.y_rest));
         self.column = column;
         let (x, top) = self.resolve_floating_table_top(
             &mut shape,
@@ -149,23 +160,20 @@ impl Layout<'_> {
                 );
             }
         };
-        let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
-        let (start_page, end_top, bottom, broke, start_part_bottom) =
-            self.placed_rows(&mut shape, (top, flow, start_part), outer, place);
-        let start_bottom = start_part_bottom.unwrap_or_else(|| self.body_bottom_of(start_page));
-        self.table_prev_style = outer_table_prev;
-        self.previous = None;
-        self.follows = crate::layout::Follows::FloatingTable;
-        // In a table cell, the cell's content reaches down to the table's bottom.
-        self.cell_floor = self.cell_floor.take().map(|f| f.lowered(bottom, true));
-        self.finish_floating_table_wrap(
-            (start_page, early, broke, no_side_room, body),
-            (flow, top, bottom),
-            (x - before, x + total + after),
-            (above, below, start_bottom, end_top),
-            (upward_slot, pinned),
+        let placed = self.placed_rows(
+            &mut shape,
+            (top, flow, start_part),
+            (flow_rests, table_prev),
+            outer,
+            place,
         );
-        self.release_parts(held);
+        self.finish_floating_table_wrap(
+            &placed,
+            (early, no_side_room, body),
+            (flow, top, above, below),
+            (x - before, x + total + after),
+            (upward_slot, pinned, held),
+        );
     }
 
     /// Whether a floating table placed by `place` is one of the body placed from the page or the
@@ -547,43 +555,62 @@ impl Layout<'_> {
     /// body or a table cell rises above `flow`.
     fn finish_floating_table_wrap(
         &mut self,
-        (start_page, early, broke, no_side_room, body): (
-            usize,
-            bool,
-            bool,
-            bool,
-            Option<BodyTable>,
-        ),
-        (flow, top, bottom): (Length, Length, Length),
+        placed: &PlacedRows,
+        (early, no_side_room, body): (bool, bool, Option<BodyTable>),
+        (flow, top, above, below): (Length, Length, Length, Length),
         span: (Length, Length),
-        (above, below, start_bottom, end_top): (Length, Length, Length, Length),
-        (upward_slot, pinned): (Option<(bool, usize)>, Option<crate::layout::UpwardWrap>),
+        (upward_slot, pinned, held): (
+            Option<(bool, usize)>,
+            Option<crate::layout::UpwardWrap>,
+            Option<Length>,
+        ),
     ) {
-        if no_side_room && broke {
+        self.previous = None;
+        self.follows = crate::layout::Follows::FloatingTable;
+        // In a table cell, the cell's content reaches down to the table's bottom.
+        self.cell_floor = self
+            .cell_floor
+            .take()
+            .map(|f| f.lowered(placed.bottom, true));
+        let start_bottom = placed
+            .start_part_bottom
+            .unwrap_or_else(|| self.body_bottom_of(placed.start_page));
+        let below_rests = placed
+            .bottom_rests
+            .zip(twips_rest(&self.device, below))
+            .map(|((twips, height), own)| (twips + own, height));
+        if no_side_room && placed.broke {
             // A broken full-width table starts at the top of its final column/page, leaving no
             // room above or beside it; continue directly below its bottom distance.
-            self.move_to(bottom + below);
+            self.move_to(placed.bottom + below);
+            if let Some((twips, height)) = below_rests {
+                self.set_twips(Some(twips));
+                self.y_rest = height;
+            }
+            self.release_parts(held);
             return;
         }
         if let Some(pinned) = pinned {
             if matches!(upward_slot, Some((false, _))) {
                 self.output.found.upward.push(pinned);
             }
+            self.release_parts(held);
             return;
         }
         // The text flows on both sides of a floating table where there is room, and above it
         // where vertical room precedes `top - above`.
         let end_square = self.record_floating_table_wrap(
-            (start_page, early, broke, body),
+            (placed.start_page, early, placed.broke, body),
             span,
             (top - above, start_bottom + below),
-            (end_top - above, bottom + below),
+            (placed.end_top - above, placed.bottom + below),
+            below_rests,
         );
         if let Some((in_cell, ordinal)) = upward_slot
             && end_square.top < flow
         {
             let entry = crate::layout::UpwardWrap {
-                page: start_page,
+                page: placed.start_page,
                 ordinal,
                 anchor: None,
                 page_start: None,
@@ -594,10 +621,11 @@ impl Layout<'_> {
             };
             if in_cell {
                 self.cell_upward_found.push(entry);
-            } else if !broke && flow > self.column_top {
+            } else if !placed.broke && flow > self.column_top {
                 self.output.found.upward.push(entry);
             }
         }
+        self.release_parts(held);
     }
 
     /// Returns the horizontal anchor frame `(left, width)` for a floating table.
@@ -689,18 +717,20 @@ impl Layout<'_> {
         (left, right): (Length, Length),
         (start_top, start_bottom): (Length, Length),
         (end_top, end_bottom): (Length, Length),
+        below_rests: Option<(i64, i64)>,
     ) -> Square {
         let start_past = if self.uses_modern_floating_layout() {
             StartPastWrap::FirstLineIndent
         } else {
             StartPastWrap::Whole
         };
-        let make_square = |top: Length, bottom: Length| Square {
+        let make_square = |top: Length, bottom: Length, rests: Option<(i64, i64)>| Square {
             top,
             bottom,
             left,
             right,
             below: bottom,
+            below_rests: rests,
             sides: Some(WrapSides::Both),
             line_steps: false,
             band_only: false,
@@ -710,14 +740,14 @@ impl Layout<'_> {
             kind: SquareKind::Table(body),
             anchor_order: Some(self.output.found.legacy_para_seq),
         };
-        let end_square = make_square(end_top, end_bottom);
+        let end_square = make_square(end_top, end_bottom, below_rests);
         if broke {
             self.squares.push(end_square.clone());
             if early {
                 self.output
                     .found
                     .squares
-                    .push((start_page, make_square(start_top, start_bottom)));
+                    .push((start_page, make_square(start_top, start_bottom, None)));
             }
         } else {
             keep_wrap(
@@ -876,11 +906,15 @@ impl Layout<'_> {
         };
         self.place_column_top();
         let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
-        self.y += y;
+        if y != Length::ZERO {
+            self.advance_space(y);
+        }
         self.column = column;
         self.rows(shape, (paging, None));
         self.table_prev_style = outer_table_prev;
-        self.y += below;
+        if below != Length::ZERO {
+            self.advance_space(below);
+        }
         self.column = outer;
         self.previous = None;
         self.follows = crate::layout::Follows::FloatingTable;
@@ -899,9 +933,10 @@ impl Layout<'_> {
         &mut self,
         shape: &mut Shape,
         (top, flow, start): (Length, Length, Option<StartPart>),
+        (flow_rests, table_prev): ((Option<i64>, i64), Option<String>),
         outer: Column,
         place: TablePlacement,
-    ) -> (usize, Length, Length, bool, Option<Length>) {
+    ) -> PlacedRows {
         let breaks = decisions::floating_breaks(&self.context.quirks, || {
             self.story.is_none() && outer.cell.is_none() && self.columns.len() <= 1
         })
@@ -916,9 +951,12 @@ impl Layout<'_> {
             .filter(|&y| y > Length::ZERO)
             .unwrap_or(Length::ZERO);
         let area = self.filled_area();
-        self.move_to(top);
+        let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
+        self.move_to_floating_top(top, flow, flow_rests, place);
         let outcome = self.rows_with_overflow_offset(shape, (paging, None), overflow_offset, start);
+        self.table_prev_style = outer_table_prev;
         let bottom = self.y;
+        let bottom_rests = self.twips_here().map(|twips| (twips, self.y_rest));
         self.column = outer;
         let (start_area, start_top, start_flow) = match outcome.moved_whole {
             Some((new_area, new_top)) => (new_area, new_top, self.area_top()),
@@ -934,24 +972,62 @@ impl Layout<'_> {
             self.column.width = width;
         }
         if current == start_area {
-            self.move_to(start_flow);
-            return (
-                start_area.0,
-                start_top,
+            let saved = outcome.moved_whole.is_none().then_some(flow_rests);
+            self.restore_flow_after_floating(start_flow, saved);
+            return PlacedRows {
+                start_page: start_area.0,
+                end_top: start_top,
                 bottom,
-                false,
-                outcome.start_part_bottom,
-            );
+                broke: false,
+                start_part_bottom: outcome.start_part_bottom,
+                bottom_rests,
+            };
         }
         let area_top = self.area_top();
-        self.move_to(area_top);
-        (
-            start_area.0,
-            area_top,
+        self.restore_flow_after_floating(area_top, None);
+        PlacedRows {
+            start_page: start_area.0,
+            end_top: area_top,
             bottom,
-            true,
-            outcome.start_part_bottom,
-        )
+            broke: true,
+            start_part_bottom: outcome.start_part_bottom,
+            bottom_rests,
+        }
+    }
+
+    /// Moves the cursor to a floating table's `top`, carrying `flow_rests` down `place.y` for a
+    /// text-anchored floating table placed directly at `flow + place.y`.
+    fn move_to_floating_top(
+        &mut self,
+        top: Length,
+        flow: Length,
+        flow_rests: (Option<i64>, i64),
+        place: TablePlacement,
+    ) {
+        self.move_to(top);
+        // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
+        if place.vertical == Anchor::Text
+            && place.y_align.is_none()
+            && top == flow + place.y
+            && let Some((twips, offset)) = flow_rests.0.zip(twips_rest(&self.device, place.y))
+        {
+            self.set_twips(Some(twips + offset));
+            self.y_rest = flow_rests.1;
+        }
+    }
+
+    /// Restores the cursor to `y` after laying out a floating table, restoring `saved` rests
+    /// when resuming at `flow`, or the page's body-top rests when resuming at a fresh page top.
+    fn restore_flow_after_floating(&mut self, y: Length, saved: Option<(Option<i64>, i64)>) {
+        self.move_to(y);
+        if let Some((twips, height)) = saved {
+            self.set_twips(twips);
+            self.y_rest = height;
+        } else if self.fragment.is_none() && self.column_index == 0 {
+            let (twips, height) = self.body_top_rests(self.output.pages.len());
+            self.set_twips(twips);
+            self.y_rest = height;
+        }
     }
 
     /// The top of the place that the layout fills: of the part for a later page of the cell of

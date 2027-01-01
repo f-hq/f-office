@@ -2218,6 +2218,126 @@ fn rounds_a_single_top_in_split_row_continuation_with_carried_header_rest() {
     assert_eq!(held_one_dot_up(None, &body), Length::UNITS_PER_INCH / 600);
 }
 
+/// A body lead of 4 exact lines ending at 2,490 twips (1,037.5 dots, single rest 0) with carried
+/// rest -2.0 (`neg = true`, `top_mar = 1418`, 4 x 268) or +2.0 (`neg = false`, `top_mar = 1422`,
+/// 4 x 267), returning `(lead_paragraphs, sect_pr)`.
+fn floating_twips_lead(neg: bool) -> (String, String) {
+    let (top_mar, line) = if neg { (1418, 268) } else { (1422, 267) };
+    let lead: String = (0..4).map(|_| exact_para(line, 0, "a")).collect();
+    let sect = format!(
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="15840"/><w:pgMar w:top="{top_mar}" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+    );
+    (lead, sect)
+}
+
+#[test]
+fn carries_twips_rest_into_and_beside_text_anchored_floating_table() {
+    // At flow = 2,490 twips (1,037.5 dots, single rest 0, carried -2.0), a narrow right-aligned
+    // text-anchored floating table at tblpY=0 carries -2.0 both into its own rows ('b' at
+    // 2,490 + 540 = 3,030 twips = 1,262.5 dots) and back into the body text continuing beside
+    // it ('c' at 3,030 twips).
+    let (lead, sect) = floating_twips_lead(true);
+    let tblp = r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="right" w:tblpY="0"/>"#;
+    let r0 = exact_para(270, 0, "a");
+    let r1 = exact_para(270, 0, "b");
+    let ftbl = table(tblp, &[2000], &[("", &[&r0]), ("", &[&r1])]);
+    let beside = exact_para(270, 0, "a") + &exact_para(270, 0, "c");
+    let body = lead + &ftbl + &beside + &sect;
+    let dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(held_one_dot_up(None, &body), dot, "inside floating table");
+    let swapped = body.replace(">b<", ">x<").replace(">c<", ">b<");
+    assert_eq!(
+        held_one_dot_up(None, &swapped),
+        dot,
+        "body continuing beside floating table"
+    );
+}
+
+#[test]
+fn carries_floating_table_twips_rest_below_wrap_into_body_and_inline_table() {
+    // Full-width text-anchored floating table at flow = 2,490 (carried -2.0) + tblpY=120 +
+    // 3 x 270 rows -> wrap bottom 3,420 twips (1,425.0 dots, single 0, carried -2.0). A body
+    // line pushed below the wrap ('b' at 3,690 twips = 1,537.5 dots) and an inline table below
+    // it ('c' at 4,230 twips = 1,762.5 dots) both inherit the carried -2.0 rest.
+    let (lead, sect) = floating_twips_lead(true);
+    let tblp = r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="120"/>"#;
+    let row = exact_para(270, 0, "a");
+    let ftbl = table(
+        tblp,
+        &[8800],
+        &[("", &[&row]), ("", &[&row]), ("", &[&row])],
+    );
+    let body_below = exact_para(270, 0, "b");
+    let itbl_row = exact_para(270, 0, "c");
+    let itbl = table("", &[8800], &[("", &[&row]), ("", &[&itbl_row])]);
+    let body = lead + &ftbl + &body_below + &itbl + &sect;
+    let dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(held_one_dot_up(None, &body), dot, "body pushed below wrap");
+    let swapped = body.replace(">b<", ">x<").replace(">c<", ">b<");
+    assert_eq!(
+        held_one_dot_up(None, &swapped),
+        dot,
+        "inline table below wrap"
+    );
+}
+
+#[test]
+fn carries_margin_anchored_floating_table_twips_rest_below_wrap() {
+    // Margin-anchored floating table ending at 2,370 twips (987.5 dots, single 0) on the base
+    // profile (no 1-twip margin rise):
+    // - NEG: top_mar=1440 + tblpY=108 (-0.4) + 3x268 (-1.2) + below=18 (-0.4) = -2.0
+    // - POS: top_mar=1440 + tblpY=107 (+0.4) + 3x267 (+1.2) + below=22 (+0.4) = +2.0
+    let make = |tblp_y: u32, row_h: u32, below: u32| {
+        let tblp = format!(
+            r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:topFromText="0" w:bottomFromText="{below}" w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="{tblp_y}"/>"#
+        );
+        let row = exact_para(row_h, 0, "a");
+        let ftbl = table(
+            &tblp,
+            &[8800],
+            &[("", &[&row]), ("", &[&row]), ("", &[&row])],
+        );
+        let after = exact_para(270, 0, "a") + &exact_para(270, 0, "b");
+        ftbl + &after
+            + r#"<w:sectPr><w:pgSz w:w="11906" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+    };
+    let dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(held_one_dot_up(None, &make(108, 268, 18)), dot);
+    assert_eq!(held_one_dot_up(None, &make(107, 267, 22)), 0);
+}
+
+#[test]
+fn carries_single_spaced_and_before_twips_rest_below_floating_table_wrap() {
+    // Zero-rest lead to 2,460 twips (top_mar=1440 + 4x255):
+    // 1. Floating table with tblpY=108 (-0.4) + 3x268 (-1.2) + below=18 (-0.4) -> 3,390 twips
+    //    (1,412.5 dots, carried -2.0): single-spaced 'b' pushed below takes the carried rest.
+    // 2. Floating table with tblpY=120 (0) + 3x270 (0) + below=0 -> 3,390 twips (rest 0):
+    //    exact 270-twip 'b' with w:before=18 (-0.4) ends at 3,678 (1,532.5 dots) and goes up.
+    let zero_lead: String = (0..4).map(|_| exact_para(255, 0, "a")).collect();
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let tblp_neg = r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:topFromText="0" w:bottomFromText="18" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="108"/>"#;
+    let row_neg = exact_para(268, 0, "a");
+    let ftbl_neg = table(
+        tblp_neg,
+        &[8800],
+        &[("", &[&row_neg]), ("", &[&row_neg]), ("", &[&row_neg])],
+    );
+    let single_doc = zero_lead.clone() + &ftbl_neg + &p("b") + sect;
+
+    let tblp_zero = r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="120"/>"#;
+    let row_zero = exact_para(270, 0, "a");
+    let ftbl_zero = table(
+        tblp_zero,
+        &[8800],
+        &[("", &[&row_zero]), ("", &[&row_zero]), ("", &[&row_zero])],
+    );
+    let before_doc = zero_lead + &ftbl_zero + &exact_para(270, 18, "b") + sect;
+
+    let dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(held_one_dot_up(None, &single_doc), dot, "single below wrap");
+    assert_eq!(held_one_dot_up(None, &before_doc), dot, "before below wrap");
+}
+
 #[test]
 fn moves_every_cell_of_a_bottom_aligned_row() {
     let cell = |text| format!(r#"<w:tcPr><w:vAlign w:val="bottom"/></w:tcPr>{}"#, p(text));

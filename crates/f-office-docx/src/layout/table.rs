@@ -1042,7 +1042,7 @@ impl Layout<'_> {
             &self.squares,
         );
         if resolved.y != start_y {
-            self.move_to(resolved.y);
+            self.move_below_wrap(resolved.y, Length::ZERO);
         }
         if let Some((gl, gw)) = resolved.narrowed {
             table_column.left = gl;
@@ -1205,7 +1205,7 @@ impl Layout<'_> {
             &self.squares,
         );
         if resolved.y != start_y {
-            self.move_to(resolved.y);
+            self.move_below_wrap(resolved.y, Length::ZERO);
         }
         if whole_height {
             self.hold_rows(resolved.held);
