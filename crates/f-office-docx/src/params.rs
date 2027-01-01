@@ -785,6 +785,14 @@ pub const CHART_PIE_3D_LABEL_UNITS: i64 = 100;
 /// - status: measured
 pub const CHART_COLUMN_3D_PIXELS_PER_INCH: i64 = 200;
 
+/// How much farther from a 3-D column or bar chart in a right-angle view its axis titles stand than
+/// from the plot area of its 2-D twin: the one at the left, and the one below.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_TITLE_3D_STEPS: (Length, Length) =
+    (point_parts(350, THOUSANDTHS), point_parts(400, THOUSANDTHS));
+
 /// The room that the figure of a 3-D column chart leaves at each side of its picture, in
 /// pixels of the figure before its scale, whose front is its plot area at
 /// [`CHART_COLUMN_3D_PIXELS_PER_INCH`]: a numerator and a denominator.

@@ -71,6 +71,14 @@ impl HeaderRow {
         tallest.unwrap_or(1).max(1)
     }
 
+    /// Puts the row's names in the order of `count` reversed categories, from the left.
+    fn reverse(&mut self, count: usize) {
+        self.cells.reverse();
+        for HeaderCell { span, .. } in &mut self.cells {
+            *span = (count.saturating_sub(span.1), count.saturating_sub(span.0));
+        }
+    }
+
     /// Whether an upright border stands in the row at the left edge of the category `edge`.
     fn parts_at(&self, edge: usize) -> bool {
         self.cells
@@ -128,6 +136,8 @@ struct RowPaintContext<'a> {
     format: &'a LabelFormat,
     span: (Length, Length),
     categories: i64,
+    /// Whether the last category stands at the left.
+    reversed: bool,
 }
 
 impl Layout<'_> {
@@ -441,6 +451,9 @@ impl Layout<'_> {
                 cells,
             };
             row.height = header_row_height(lines, row.line_count())?;
+            if chart.axis_forms.is_reversed() {
+                row.reverse(chart.categories);
+            }
             rows.push(row);
         }
         Some(rows)
@@ -808,6 +821,7 @@ impl Layout<'_> {
             format: chart.value_format.as_ref().unwrap_or(&fallback_format),
             span: (plot.left, plot.right),
             categories: i64::try_from(chart.categories).ok()?,
+            reversed: chart.axis_forms.is_reversed(),
         };
         let reverse = matches!(
             chart.group,
@@ -899,7 +913,12 @@ impl Layout<'_> {
             };
             let (shaped, own) = self.written_text(&ctx.props, (ctx.format, value))?;
             let half_width = shaped.width().div_toward_zero(2);
-            let center = band_center(ctx.span, ctx.categories, cat)?;
+            let band = if ctx.reversed {
+                usize::try_from(ctx.categories).ok()?.checked_sub(cat + 1)?
+            } else {
+                cat
+            };
+            let center = band_center(ctx.span, ctx.categories, band)?;
             shaped.push_items(
                 center - half_width,
                 baseline,

@@ -7,19 +7,20 @@ use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
 use crate::chart::{
-    AxisTitle, AxisTitleTurn, Columns, LayoutCorner, LegendPlace, PlotPlace, TitleAlong,
-    TitleParagraph, ValueCrossing,
+    AxisTitle, AxisTitleTurn, ColumnView, Columns, LayoutCorner, LegendPlace, PlotPlace,
+    TitleAlong, TitleParagraph,
 };
 use crate::layout::Layout;
 use crate::params::{
     CHART_AXIS_TITLE_ACROSS_SHARE, CHART_AXIS_TITLE_GAP, CHART_CATEGORY_TITLE_BOTTOM,
-    CHART_LINES_LABEL_START, CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP,
+    CHART_LINES_LABEL_START, CHART_TITLE_3D_STEPS, CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP,
     CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE, CHART_TITLE_START_SHARE, CHART_UNIT_LABEL_END,
     CHART_VALUE_TITLE_LEFT,
 };
 use crate::props::RunProps;
 
 use super::categories::{DOWNWARD, UPWARD};
+use super::columns_3d::TitleEdges;
 use super::downward::DownwardLetters;
 use super::labels::ChartText;
 use super::title::{ShapedTitleRun, StyledTitleLine, TitleLook, title_props};
@@ -100,14 +101,14 @@ impl SideTitle {
     }
 
     /// The places of the title's lines when its box starts at `start` across its side: along the
-    /// side at the corner `corner` of its box, or without one at the place `along` of the plot
-    /// area's side `side`. A box centered on the side does not start before it, so a longer title
-    /// passes the side's end only.
+    /// side at the corner `corner` of its box, or without one at the place `along` of the side
+    /// `side`. A box centered on the side does not pass the ends of the range `within`, the plot
+    /// area's side, and a longer one passes its end only.
     fn lines_at(
         &self,
         start: Length,
         corner: Option<Length>,
-        (side, along): ((Length, Length), TitleAlong),
+        (side, within, along): ((Length, Length), (Length, Length), TitleAlong),
     ) -> TitleLines {
         let inset = if self.crosses {
             CHART_TITLE_CORNER_TOP
@@ -124,7 +125,8 @@ impl SideTitle {
             (None, TitleAlong::BelowTop) => side.0 + CHART_UNIT_LABEL_END,
             (None, TitleAlong::Middle) => (side.0 + side.1 - length)
                 .div_toward_zero(2)
-                .max(side.0 + inset),
+                .min(within.1 - inset - length)
+                .max(within.0 + inset),
         };
         if self.crosses {
             return TitleLines {
@@ -147,7 +149,7 @@ fn value_title_at_right(chart: &Columns) -> bool {
     !chart.group.is_horizontal_bars()
         && !chart.group.is_3d()
         && !chart.group.is_xy_values()
-        && super::primary_value_at_right(chart) != (chart.value_crossing == ValueCrossing::Max)
+        && super::value_axis_line_at_right(chart)
 }
 
 /// Whether the labels of the primary value axis of `chart` stand beside its title at the right,
@@ -510,8 +512,65 @@ impl Layout<'_> {
         (axis, plot, at_right): (&ValueAxis, Edges<Length>, bool),
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
+        let mut items = self.value_title_items(chart, (axis, (plot, plot), at_right), frame)?;
+        items.extend(self.category_title_items(chart, (axis, (plot, plot)), frame)?);
+        Some(items)
+    }
+
+    /// The items of the axis titles of the 3-D columns or bars `chart` in the view `view`. They
+    /// stand as far from the edges `edges` of the picture as they do from the plot area `twin` of
+    /// its flat twin, in a right-angle view [`CHART_TITLE_3D_STEPS`] farther out. Each is centered
+    /// along its edge, but does not pass the end of the twin's side. A title at a corner of its own
+    /// stays there, and the titles of a manual plot area stand beside its labels as in a flat chart.
+    pub(super) fn axis_title_items_3d(
+        &mut self,
+        chart: &Columns,
+        ((axis, twin, edges), view): ((&ValueAxis, Edges<Length>, TitleEdges), ColumnView),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
+        let (left, below) = chart.axis_titles.sides(&chart.group)?;
+        let (out, down) = if view.perspective.is_some() {
+            (Length::ZERO, Length::ZERO)
+        } else {
+            CHART_TITLE_3D_STEPS
+        };
+
+        let moves = |title: Option<&AxisTitle>, by: Length| {
+            if title.is_some_and(|title| title.corner.is_none()) {
+                by
+            } else {
+                Length::ZERO
+            }
+        };
+        let right = moves(left, edges.left.left - twin.left - out);
+        let left_frame = Edges {
+            left: frame.left + right,
+            right: frame.right + right,
+            ..frame
+        };
+        let drop = moves(below, edges.below.bottom - twin.bottom + down);
+        let low_frame = Edges {
+            top: frame.top + drop,
+            bottom: frame.bottom + drop,
+            ..frame
+        };
+        let mut items =
+            self.value_title_items(chart, (axis, (edges.left, twin), false), left_frame)?;
+        items.extend(self.category_title_items(chart, (axis, (edges.below, twin)), low_frame)?);
+        Some(items)
+    }
+
+    /// The items of the title of the axis across the bottom of `chart`, below its plot area `plot`
+    /// in the frame `frame` or above it ([`category_title_above`]), and no farther along than the
+    /// plot area `within`.
+    fn category_title_items(
+        &mut self,
+        chart: &Columns,
+        (axis, (plot, within)): (&ValueAxis, (Edges<Length>, Edges<Length>)),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
         let (_, bottom) = chart.axis_titles.sides(&chart.group)?;
-        let mut items = self.value_title_items(chart, (axis, plot, at_right), frame)?;
+        let mut items = Vec::new();
         if let Some(title) = bottom {
             let above = title.corner.is_none() && category_title_above(chart, axis);
             let side = if above {
@@ -526,7 +585,9 @@ impl Layout<'_> {
             } else {
                 self.bottom_axis_title_anchor(chart, title.corner, places, laid.size())?
             };
-            let lines = laid.lines_at(start, corner, ((plot.left, plot.right), title.along));
+            let side = (plot.left, plot.right);
+            let within = (within.left, within.right);
+            let lines = laid.lines_at(start, corner, (side, within, title.along));
             self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)
@@ -555,11 +616,12 @@ impl Layout<'_> {
     }
 
     /// The items of the primary value axis' title and any enabled display unit label of `chart`
-    /// beside its plot area `plot`, at its right when `at_right`.
+    /// beside its plot area `plot`, at its right when `at_right`, and no farther along than the plot
+    /// area `within`.
     fn value_title_items(
         &mut self,
         chart: &Columns,
-        (axis, plot, at_right): (&ValueAxis, Edges<Length>, bool),
+        (axis, (plot, within), at_right): (&ValueAxis, (Edges<Length>, Edges<Length>), bool),
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
         let (title, _) = chart.axis_titles.sides(&chart.group)?;
@@ -583,7 +645,9 @@ impl Layout<'_> {
             let places = (axis, plot, at_right);
             let (start, corner) =
                 self.value_title_anchor(chart, title.corner, places, (frame, laid.size(), inset))?;
-            let lines = laid.lines_at(start, corner, ((plot.top, plot.bottom), title.along));
+            let side = (plot.top, plot.bottom);
+            let within = (within.top, within.bottom);
+            let lines = laid.lines_at(start, corner, (side, within, title.along));
             self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)
@@ -621,7 +685,8 @@ impl Layout<'_> {
                 laid.size(),
             )?;
             let start = corner.map_or(start - inset, |_| start);
-            let lines = laid.lines_at(start, corner, ((plot.top, plot.bottom), title.along));
+            let side = (plot.top, plot.bottom);
+            let lines = laid.lines_at(start, corner, (side, side, title.along));
             self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)

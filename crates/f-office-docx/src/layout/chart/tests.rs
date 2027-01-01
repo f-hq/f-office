@@ -17694,3 +17694,287 @@ fn keeps_the_right_edge_for_level_dates_that_leave_others_out() {
         },
     );
 }
+
+/// Three series of 3-D columns, or of horizontal bars when `horizontal`, over two categories in the
+/// view of `turn` degrees with the perspective `perspective`.
+fn group_3d(horizontal: bool, stacking: BarStacking, view: (i64, Option<i64>)) -> ChartGroup {
+    use crate::chart::{ColumnView, WallLook};
+    let (turn, perspective) = view;
+    ChartGroup::Columns3D {
+        horizontal,
+        gap: 0,
+        gap_depth: 150,
+        stacking,
+        depth_series: false,
+        view: ColumnView {
+            tilt: 15,
+            turn,
+            depth: 100,
+            height_percent: None,
+            perspective,
+        },
+        walls: Box::new([(); 3].map(|()| WallLook::default())),
+        shapes: Vec::new(),
+    }
+}
+
+/// `chart` with its categories reversed and its value axis crossing at their maximum.
+fn reversed_back(mut chart: Columns) -> Columns {
+    chart.axis_forms.category_order = crate::chart::CategoryOrder::Reversed;
+    chart.value_crossing = crate::chart::ValueCrossing::Max;
+    chart
+}
+
+/// The pixels of the picture of the 3-D chart `chart`.
+fn picture_pixels(chart: &Columns) -> Vec<u8> {
+    let (items, _) = font_line_items(chart);
+    let picture = items.iter().find_map(|item| match item {
+        Item::Image(picture) => Some(picture.image.data.bytes().unwrap()),
+        _ => None,
+    });
+    let bytes = picture.expect("the picture of the chart");
+    f_office_effects::draw(&bytes, u64::MAX).unwrap().pixels
+}
+
+#[test]
+fn stands_reversed_3d_columns_and_bars_in_the_reverse_order() {
+    for horizontal in [false, true] {
+        for stacking in [BarStacking::Clustered, BarStacking::Stacked] {
+            let mut chart = three_reds(group_3d(horizontal, stacking, (20, None)));
+            for (series, color) in chart.series.iter_mut().zip(["FF2020", "20FF20", "2020FF"]) {
+                let color = DrawColor::rgb(Rgb::from_hex(color).unwrap());
+                series.fill = SeriesFill::Color(color);
+            }
+            let mut mirrored = chart.clone();
+            for series in &mut mirrored.series {
+                series.values.reverse();
+            }
+            // The series of a cluster change their order too, and the parts of a stack do not.
+            if stacking == BarStacking::Clustered {
+                mirrored.series.reverse();
+            }
+            // A place may differ by a part of a pixel, which changes the tone of an edge.
+            let reversed = picture_pixels(&reversed_back(chart.clone()));
+            let apart = |other: &[u8]| {
+                let pairs = reversed.iter().zip(other);
+                pairs.filter(|(one, two)| one.abs_diff(**two) > 64).count()
+            };
+            let (same, other) = (
+                apart(&picture_pixels(&mirrored)),
+                apart(&picture_pixels(&chart)),
+            );
+            eprintln!(
+                "TMP {horizontal} {stacking:?} {same} {other} {}",
+                reversed.len()
+            );
+            assert!(same * 100 < other, "{same} against {other}");
+        }
+    }
+}
+
+#[test]
+fn keeps_the_value_labels_of_reversed_perspective_columns_at_the_left() {
+    let chart = three_reds(group_3d(false, BarStacking::Clustered, (20, Some(30))));
+    let place = |chart: &Columns, text: &str| {
+        let (items, _) = font_line_items(chart);
+        let runs = runs_of(&items);
+        runs.iter()
+            .find(|run| run.0 == text)
+            .map(|run| (run.1, run.2))
+            .expect("a label")
+    };
+    let reversed = reversed_back(chart.clone());
+    assert_eq!(place(&reversed, "0"), place(&chart, "0"));
+    assert!(place(&chart, "North").0 < place(&chart, "South").0);
+    assert!(place(&reversed, "South").0 < place(&reversed, "North").0);
+}
+
+#[test]
+fn puts_the_columns_of_a_data_table_in_the_order_of_reversed_categories() {
+    let mut chart = with_groups(table_columns(&["P", "Q", "R"]), &[&["One", "Two", ""]]);
+    chart.series.truncate(1);
+    chart.series[0].values = ["20.3", "20.7", "21.9"]
+        .map(|value| Some(decimal(value)))
+        .into();
+    let order = |chart: &Columns| {
+        let (items, _) = font_line_items(chart);
+        let texts = ["P", "Q", "R", "One", "Two", "20.3", "20.7", "21.9"];
+        let mut runs: Vec<_> = (runs_of(&items).into_iter())
+            .filter(|run| texts.contains(&run.0))
+            .map(|(text, x, y)| (y, x, text.to_owned()))
+            .collect();
+        runs.sort();
+        runs.into_iter().map(|run| run.2).collect::<Vec<_>>()
+    };
+    let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(order(&chart), words("P Q R One Two 20.3 20.7 21.9"));
+    let reversed = reversed_back(chart.clone());
+    assert_eq!(order(&reversed), words("R Q P Two One 21.9 20.7 20.3"));
+    // The group of two categories stays over both.
+    let middle = |chart: &Columns, text: &str| {
+        let (items, _) = font_line_items(chart);
+        let runs = runs_of(&items);
+        runs.iter()
+            .find(|run| run.0 == text)
+            .map(|run| run.1)
+            .unwrap()
+    };
+    assert!(middle(&reversed, "R") < middle(&reversed, "Two"));
+    assert!(middle(&reversed, "Two") < middle(&reversed, "Q"));
+}
+
+/// The place of the first glyph of the titles of `chart` beside `edges`, where the plot area of the
+/// flat twin is `twin`, in the perspective `perspective`: of the one at the left, and of the one
+/// below.
+fn titles_3d(
+    chart: &Columns,
+    (twin, edges): (Edges<Length>, [Edges<Length>; 2]),
+    perspective: Option<i64>,
+) -> [(Length, Length); 2] {
+    let ChartGroup::Columns3D { view, .. } =
+        group_3d(false, BarStacking::Clustered, (20, perspective))
+    else {
+        unreachable!()
+    };
+    let mut found = Vec::new();
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let axis = ValueAxis::of(chart).unwrap();
+            let [left, below] = edges;
+            let edges = super::columns_3d::TitleEdges { left, below };
+            let places = ((&axis, twin, edges), view);
+            let items = layout.axis_title_items_3d(chart, places, axis_title_frame());
+            found = runs_of(&items.unwrap())
+                .iter()
+                .map(|run| (run.1, run.2))
+                .collect();
+        },
+    );
+    found.try_into().expect("two titles of one line")
+}
+
+#[test]
+fn stands_the_titles_of_a_3d_chart_as_far_from_its_picture_as_from_its_twin() {
+    use crate::params::CHART_TITLE_3D_STEPS;
+    let (_, chart, _) = axis_title_charts();
+    let twin = Edges {
+        left: points(50),
+        top: points(10),
+        right: points(420),
+        bottom: points(200),
+    };
+    let moved = |right: i64, down: i64| Edges {
+        left: twin.left + points(right),
+        bottom: twin.bottom + points(down),
+        ..twin
+    };
+    let flat = titles_3d(&chart, (twin, [twin, twin]), Some(30));
+    let edges = [moved(7, 0), moved(0, -5)];
+    let [value, category] = titles_3d(&chart, (twin, edges), Some(30));
+    assert_eq!(value.0 - flat[0].0, points(7));
+    assert_eq!(category.1 - flat[1].1, points(-5));
+    // In a right-angle view they stand farther out.
+    let [far_value, far_category] = titles_3d(&chart, (twin, edges), None);
+    let (out, down) = CHART_TITLE_3D_STEPS;
+    assert_within_a_dot(value.0 - out, far_value.0);
+    assert_within_a_dot(category.1 + down, far_category.1);
+    // Each is centered along its own edge.
+    let nearer = [twin, moved(20, 0)];
+    let [_, centered] = titles_3d(&chart, (twin, nearer), Some(30));
+    assert_within_a_dot(centered.0, flat[1].0 + points(10));
+}
+
+#[test]
+fn keeps_a_title_of_a_3d_chart_within_the_side_of_its_twin() {
+    let (_, chart, _) = axis_title_charts();
+    let twin = Edges {
+        left: points(50),
+        top: points(10),
+        right: points(420),
+        bottom: points(200),
+    };
+    // Centered on so low an edge, the title would end below the twin.
+    let low = Edges {
+        top: points(190),
+        ..twin
+    };
+    let [value, _] = titles_3d(&chart, (twin, [low, twin]), Some(30));
+    assert_within_a_dot(
+        value.1,
+        twin.bottom - crate::params::CHART_TITLE_CORNER_LEFT,
+    );
+}
+
+#[test]
+fn stands_the_titles_of_a_3d_chart_beside_the_labels_of_a_manual_plot_area() {
+    let (_, chart, _) = axis_title_charts();
+    let chart = in_box(chart, true, ["0.2", "0.1", "0.7", "0.6"]);
+    let front = Edges {
+        left: points(95),
+        top: points(30),
+        right: points(380),
+        bottom: points(175),
+    };
+    let places = |twin| titles_3d(&chart, (twin, [front, front]), None);
+    let apart = Edges {
+        left: points(80),
+        bottom: points(190),
+        ..front
+    };
+    assert_eq!(places(front), places(apart));
+}
+
+#[test]
+fn draws_the_titles_of_perspective_columns_beyond_the_ends_of_their_sloping_axes() {
+    let (_, titled, _) = axis_title_charts();
+    // Views from the right and from the left, which mirror each other.
+    let middles = [30, 330].map(|turn| {
+        let mut chart = three_reds(group_3d(false, BarStacking::Clustered, (turn, Some(60))));
+        chart.axis_titles = titled.axis_titles.clone();
+        let (items, _) = font_line_items(&chart);
+        let runs = runs_of(&items);
+        let run = |text: &str| *runs.iter().find(|run| run.0 == text).expect("a text");
+        let (amount, quarter) = (run("Amount"), run("Quarter"));
+        let names = [run("North"), run("South")];
+        let farthest = (runs.iter())
+            .filter(|run| run.0.parse::<f64>().is_ok())
+            .map(|run| run.1)
+            .min();
+        // The titles clear the value farthest out and the lowest name.
+        assert!(farthest.unwrap() - amount.1 > points(5));
+        assert!(quarter.2 - names[0].2.max(names[1].2) > points(29));
+        quarter.1 + quarter.1 - names[0].1 - names[1].1
+    });
+    // The title below is as far to one side of the middle of the names as to the other. Its
+    // text starts 13 pt further left than that of a name on the same middle.
+    let [right, left] = middles;
+    let apart = right + left + points(26);
+    assert!(apart < points(1) && apart > points(-1), "{apart:?}");
+}
+
+#[test]
+fn leaves_the_titles_of_a_3d_chart_at_their_own_corners() {
+    use crate::chart::{AxisTitles, LayoutCorner, LayoutMode};
+    let (_, mut chart, _) = axis_title_charts();
+    let corner = LayoutCorner {
+        x: decimal("0.1"),
+        y: decimal("0.2"),
+        h: None,
+        modes: [LayoutMode::Edge; 2],
+    };
+    let AxisTitles::Drawn { value, category } = &mut chart.axis_titles else {
+        panic!("the chart has titles");
+    };
+    for title in [value, category].into_iter().flatten() {
+        title.corner = Some(corner);
+    }
+    let twin = axis_title_frame();
+    let edge = Edges {
+        left: points(30),
+        bottom: points(190),
+        ..twin
+    };
+    let moved = titles_3d(&chart, (twin, [edge, edge]), None);
+    assert_eq!(moved, titles_3d(&chart, (twin, [twin, twin]), None));
+}

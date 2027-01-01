@@ -10547,3 +10547,76 @@ fn a_reversed_axis_exchanges_the_ends_that_the_other_axis_labels_name() {
     });
     assert_eq!(level, [(true, false), (false, true)]);
 }
+
+#[test]
+fn reads_reversed_3d_columns_only_where_the_value_axis_stands_back_at_their_start() {
+    use super::{CategoryCrossing, ValueCrossing};
+    use crate::quirks::{ChartColumns3D, ChartStyleLook};
+
+    let read = |reversed: bool, crosses: &str| {
+        let order = if reversed { "maxMin" } else { "minMax" };
+        let scaling = format!(r#"<c:catAx><c:scaling><c:orientation val="{order}"/></c:scaling>"#);
+        let value = format!(r#"<c:valAx><c:crosses val="{crosses}"/>"#);
+        let xml = columns_3d_chart(RIGHT_ANGLE_VIEW, "", "")
+            .replaced("<c:catAx>", &scaling)
+            .replaced("<c:valAx>", &value);
+        let doc = parse(&xml);
+        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_columns_3d(ChartColumns3D::Picture)
+            .with_style_look(ChartStyleLook::StyleTwo);
+        let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules);
+        part.map(|part| {
+            let chart = part.columns;
+            let reversed = chart.axis_forms.is_reversed();
+            (chart.category_crossing, chart.value_crossing, reversed)
+        })
+    };
+    let start = Some(CategoryCrossing::AutoZero);
+    assert_eq!(
+        read(false, "autoZero"),
+        Ok((start, ValueCrossing::Start, false))
+    );
+    assert_eq!(read(true, "max"), Ok((start, ValueCrossing::Max, true)));
+    // The value axis at the other side is not drawn, so neither is the reverse order alone.
+    assert_eq!(
+        read(true, "autoZero"),
+        Ok((start, ValueCrossing::Start, false))
+    );
+    assert_eq!(read(false, "max"), Err(ChartReason::SetCrossing));
+}
+
+#[test]
+fn reads_the_axis_titles_of_3d_columns() {
+    use crate::quirks::ChartColumns3D;
+    let xml = columns_3d_chart(RIGHT_ANGLE_VIEW, "", "").replaced(
+        "<c:catAx>",
+        &format!("<c:catAx>{}", rich_title("", "", "", &["Kind"])),
+    );
+    let doc = parse(&xml);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_columns_3d(ChartColumns3D::Picture);
+    let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
+    let super::AxisTitles::Drawn { value, category } = part.columns.axis_titles else {
+        panic!("expected the title");
+    };
+    assert!(value.is_none());
+    assert_eq!(category.unwrap().text.lines, ["Kind"]);
+}
+
+#[test]
+fn leaves_out_reversed_3d_areas_whose_value_axis_crosses_at_their_maximum() {
+    let view = r#"<c:view3D><c:rotX val="20"/><c:rotY val="25"/><c:rAngAx val="1"/></c:view3D>"#;
+    let plain = scene_3d_test_xml("area3DChart", r#"<c:grouping val="stacked"/>"#, false);
+    let plot = plain
+        .replacen(
+            r#"<c:orientation val="minMax"/>"#,
+            r#"<c:orientation val="maxMin"/>"#,
+            1,
+        )
+        .replaced(
+            r#"<c:crossAx val="1"/><c:crosses val="autoZero"/>"#,
+            r#"<c:crossAx val="1"/><c:crosses val="max"/>"#,
+        );
+    let reason = read_3d_chart_test_xml(view, &plot).err();
+    assert_eq!(reason, Some(ChartReason::SetCrossing));
+}

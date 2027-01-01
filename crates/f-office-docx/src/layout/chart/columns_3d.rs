@@ -78,6 +78,14 @@ pub(super) struct Bars3dForm<'a> {
     pub(super) shapes: &'a [BarShape],
 }
 
+/// The edges of a 3-D chart's picture from which its axis titles stand.
+pub(super) struct TitleEdges {
+    /// The edges for the title at the left: it stands beside the left one, centered along it.
+    pub(super) left: Edges<Length>,
+    /// The edges for the title below: it stands under the bottom one, centered along it.
+    pub(super) below: Edges<Length>,
+}
+
 /// Resolved 2-D twin geometry for a 3-D column, horizontal 3-D bar, or 3-D scene chart.
 pub(super) struct Twin3d {
     pub(super) axis: ValueAxis,
@@ -134,13 +142,18 @@ impl Layout<'_> {
         });
         let all_data_labels = holds_all_data_labels(chart, data_labels.is_some());
         items.extend(data_labels.into_iter().flatten());
-        let axes_and_legend = self.columns_3d_texts(
+        let mut axes_and_legend = self.columns_3d_texts(
             chart,
             shape,
             (&resolved, plot, front_h, front, &picture),
             frame,
             &mut items,
         );
+        let edges = picture.title_edges(front, (plot, front_h), shape.view)?;
+        let places = (&resolved.axis, resolved.twin, edges);
+        let titles = self.axis_title_items_3d(chart, (places, shape.view), frame);
+        axes_and_legend &= titles.is_some();
+        items.extend(titles.into_iter().flatten());
         Some((
             items,
             DrawnParts {
@@ -191,6 +204,7 @@ impl Layout<'_> {
                 items,
             ),
         };
+
         if shape.depth_series {
             let width = plot.right - plot.left;
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
@@ -419,7 +433,7 @@ impl Layout<'_> {
         ) else {
             return (Vec::new(), false);
         };
-        let at_right = super::primary_value_at_right(chart);
+        let at_right = super::value_axis_line_at_right(chart);
         let axis_x = if at_right { width } else { Length::ZERO };
         let color = self.label_color(chart.value_label_fill.as_ref());
         let props = chart_props(chart, chart.value_label_size);
@@ -690,7 +704,7 @@ impl Layout<'_> {
         let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let span = if shape.horizontal { height } else { width };
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
-        let clusters = Clusters::of(chart, (shape.gap, overlap), span)?;
+        let clusters = Clusters::of(chart, (shape.gap, overlap), span)?.in_order_of(chart);
         let spans = column_spans(chart, shape.stacking)?;
         let (_, row_depth, front_pad) = shape_depths(chart, shape, (clusters.thickness, span))?;
         let value_span = if shape.horizontal { width } else { height };
@@ -1040,7 +1054,7 @@ impl Layout<'_> {
         let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let cluster_span = if shape.horizontal { height } else { width };
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
-        let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?;
+        let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?.in_order_of(chart);
         let (depth, row_depth, front_depth) =
             shape_depths(chart, shape, (clusters.thickness, cluster_span))?;
         let floor_depth = total_floor_depth(chart, row_depth, shape.depth_series)?;
@@ -1493,14 +1507,16 @@ fn push_depth_series_columns(
 ) -> Option<()> {
     for (idx, series) in chart.bar_series().iter().enumerate().rev() {
         let index = i64::try_from(idx).ok()?;
-        for category in 0..cats {
+        for category in fronts.categories(cats) {
             fronts.push_column(scene, series, (category, index), spans, looks)?;
         }
     }
     Some(())
 }
 
-/// Pushes single-depth-row clustered or stacked 3-D columns in category order.
+/// Pushes single-depth-row clustered or stacked 3-D columns in the order in which they stand, so
+/// that each paints over the side of the one before it. The columns of a stack go from its bottom
+/// to its top.
 fn push_clustered_columns(
     chart: &Columns,
     cats: i64,
@@ -1508,8 +1524,12 @@ fn push_clustered_columns(
     (spans, looks): (&BarSpans, (&ShapeTheme, &crate::quirks::Quirks)),
     scene: &mut ColumnChart,
 ) -> Option<()> {
-    for category in 0..cats {
-        for (index, series) in (0_i64..).zip(chart.bar_series()) {
+    let mut cluster: Vec<_> = (0_i64..).zip(chart.bar_series()).collect();
+    if fronts.clusters.reversed && matches!(spans, BarSpans::Clustered) {
+        cluster.reverse();
+    }
+    for category in fronts.categories(cats) {
+        for &(index, series) in &cluster {
             fronts.push_column(scene, series, (category, index), spans, looks)?;
         }
     }
@@ -1728,6 +1748,12 @@ impl ColumnFronts<'_> {
                 apex: pixels(self.largest)?,
             },
         })
+    }
+
+    /// The `count` categories in the order in which their columns stand along the axis.
+    fn categories(&self, count: i64) -> impl Iterator<Item = i64> + use<> {
+        let reversed = self.clusters.reversed;
+        (0..count).map(move |step| if reversed { count - 1 - step } else { step })
     }
 
     /// Front-face `(left, right, bottom, height)` rectangle of one 3-D column or horizontal bar.
@@ -2094,6 +2120,42 @@ impl ColumnPicture {
     /// front edge lands on the page.
     fn page_point(&self, across: PixelLength, up: PixelLength) -> Option<(Length, Length)> {
         self.page_point_px(across, up, PixelLength::ZERO)
+    }
+
+    /// The edges from which the axis titles of a picture over the plot area `plot` stand, its walls
+    /// `height` high in the view `view`: the front `front`, in a perspective view with the
+    /// outermost points of its two axes, which slope. The left edge of `below`, along which the
+    /// title below is centered, is the near corner of the floor.
+    fn title_edges(
+        &self,
+        front: Edges<Length>,
+        (plot, height): (Edges<Length>, Length),
+        view: ColumnView,
+    ) -> Option<TitleEdges> {
+        if view.perspective.is_none() {
+            return Some(TitleEdges {
+                left: front,
+                below: front,
+            });
+        }
+        let depth = match &self.picture.scene {
+            Scene::Columns(scene) if view.looks_from_left() => scene.floor_depth,
+            _ => PixelLength::ZERO,
+        };
+        let top = self.page_point_px(PixelLength::ZERO, pixels(height)?, depth)?;
+        let near = self.page_point(PixelLength::ZERO, PixelLength::ZERO)?;
+        let far = self.page_point(pixels(plot.right - plot.left)?, PixelLength::ZERO)?;
+        Some(TitleEdges {
+            left: Edges {
+                left: front.left.min(top.0),
+                ..front
+            },
+            below: Edges {
+                left: near.0,
+                bottom: near.1.max(far.1),
+                ..front
+            },
+        })
     }
 
     /// Where the 3-D point `(across, up, depth)` (in [`Length`]) lands on the page.

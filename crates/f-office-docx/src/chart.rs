@@ -8016,7 +8016,7 @@ impl Part {
         let title = drawn_title(chart.title, rules, &chart.text, &mut warnings)?;
         let plot_place = plot_place(chart.plot_layout.as_ref());
         let (category_crossing, value_crossing) =
-            axis_crossings(&resolved.group, (category_axis.crosses, value_axis.crosses))
+            axis_crossings(&resolved.group, (&category_axis, &value_axis))
                 .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
         let value_format = primary_format(&resolved, &value_axis, secondary_axis.is_some(), rules);
         let group = resolved.group;
@@ -8938,20 +8938,36 @@ fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
     }
 }
 
-/// Resolves `(category_crossing, value_crossing)` for `group` from the written `(category, value)`
-/// axis crossings. Scatter and bubble charts use two numeric value axes, and the crossing of
-/// their y axis is in [`ScatterCrossBetween::y_crossing`]; 3-D columns keep only the start value crossing and non-`max` category crossings.
+/// Resolves `(category_crossing, value_crossing)` for `group` from the crossings that its category
+/// and its value axis write. Scatter and bubble charts use two numeric value axes, and the crossing
+/// of their y axis is in [`ScatterCrossBetween::y_crossing`]. 3-D columns and bars keep the value
+/// axis at the start of the categories: its crossing at the start, or at the maximum of reversed
+/// categories, which stands there too.
 fn axis_crossings(
     group: &ChartGroup,
-    (category, value): (Crossing, Crossing),
+    (category_axis, value_axis): (&Axis, &Axis),
 ) -> Option<(CategoryCrossing, ValueCrossing)> {
+    let (category, value) = (category_axis.crosses, value_axis.crosses);
     if group.is_xy_values() {
         return xy_crossing(category)
             .filter(|_| xy_crossing(value).is_some())
             .map(|x_crossing| (x_crossing, ValueCrossing::Start));
     }
-    let allow_extended = !group.is_3d();
-    PlotRules::axis_crossings(category, value, allow_extended)
+    if group.is_3d() {
+        let back = crosses_back_at_start(group, (category_axis, value_axis));
+        return PlotRules::axis_crossings(category, value, back)
+            .filter(|(category, _)| *category != CategoryCrossing::Max);
+    }
+    PlotRules::axis_crossings(category, value, true)
+}
+
+/// Whether `group` has 3-D columns or bars whose value axis `value` crosses the reversed categories
+/// of `category` at their maximum, which puts it where it stands without either: at the left of
+/// columns and below horizontal bars.
+const fn crosses_back_at_start(group: &ChartGroup, (category, value): (&Axis, &Axis)) -> bool {
+    matches!(group, ChartGroup::Columns3D { .. })
+        && category.is_reversed()
+        && matches!(value.crosses, Crossing::Max)
 }
 
 /// Where an axis of a scatter or bubble chart that writes `crossing` crosses the other axis, a
@@ -10162,7 +10178,7 @@ fn drawn_axes(
     );
     let unit_label = drawn_unit_label(
         &mut value_axis,
-        titled_group && !forms.value_labels.absent(),
+        titled_group && !group.is_3d() && !forms.value_labels.absent(),
         text,
         &mut warnings,
     );
@@ -10276,6 +10292,7 @@ fn supports_axis_titles(group: &ChartGroup) -> bool {
             | ChartGroup::Bubble(_)
             | ChartGroup::Radar(_)
             | ChartGroup::Combo { .. }
+            | ChartGroup::Columns3D { .. }
     )
 }
 
@@ -10546,7 +10563,7 @@ fn axis_forms(
     let reversed = category.is_reversed()
         && rules.draws_style_look()
         && !matches!(group, ChartGroup::Scatter { .. } | ChartGroup::Bubble(_))
-        && !group.is_3d();
+        && (!group.is_3d() || crosses_back_at_start(group, (category, value)));
     // In a flat chart of vertical values with two axes, a reversed axis exchanges the ends that
     // the other axis' labels name.
     let upright = allow_edges && secondary.is_none() && !matches!(group, ChartGroup::Bars { .. });

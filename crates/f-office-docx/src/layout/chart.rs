@@ -1047,6 +1047,13 @@ pub(super) const fn primary_value_at_right(chart: &Columns) -> bool {
     chart.axis_forms.is_reversed() && chart.secondary_axis.is_none()
 }
 
+/// Whether the line of the primary value axis of `chart` stands at the right of its plot area:
+/// where its categories are reversed or it crosses at their maximum, and not where both are, which
+/// puts it back at the left.
+fn value_axis_line_at_right(chart: &Columns) -> bool {
+    primary_value_at_right(chart) != (chart.value_crossing == crate::chart::ValueCrossing::Max)
+}
+
 /// The direction in which a drawn chart's bars run from the category axis to their values.
 /// The categories' bands share the plot area's other side, their **run**, from its start.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2752,6 +2759,8 @@ struct Clusters {
     parts: i64,
     /// A bar's thickness, a hundred parts.
     thickness: Length,
+    /// Whether the bars stand from the run's end to its start ([`Self::in_order_of`]).
+    reversed: bool,
 }
 
 impl Clusters {
@@ -2775,7 +2784,15 @@ impl Clusters {
             span,
             parts,
             thickness,
+            reversed: false,
         })
+    }
+
+    /// The same bars from the run's end to its start for a `chart` whose categories are reversed.
+    /// Flat charts turn the direction of the run instead.
+    const fn in_order_of(mut self, chart: &Columns) -> Self {
+        self.reversed = chart.axis_forms.is_reversed();
+        self
     }
 
     /// How far the bar of the series `index` in the category `category` starts from the run's
@@ -2798,7 +2815,12 @@ impl Clusters {
             .checked_mul(index)?
             .checked_mul(PERCENT.checked_sub(self.overlap)?)?
             .div_toward_zero(self.parts);
-        Some(band + gap + beside)
+        let start = band + gap + beside;
+        Some(if self.reversed {
+            self.span - start - self.thickness
+        } else {
+            start
+        })
     }
 }
 
