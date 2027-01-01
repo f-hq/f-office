@@ -261,6 +261,36 @@ fn removing_a_column_keeps_the_marks_of_comments_in_pairs() {
     assert_eq!(body(&applied.source), table(2, &kept) + AFTER);
 }
 
+/// The comment stays at its reference, without the end of its range that the table left alone.
+#[test]
+fn a_rejected_table_takes_the_other_end_of_a_comment_range_with_it() {
+    let inserted = r#"<w:trPr><w:ins w:id="7" w:author="Ada"/></w:trPr>"#;
+    let marked = cell("A", "").replace("<w:p>", &format!("<w:p>{}", comment_mark(true, 1)));
+    let rows = [inserted.to_owned() + &marked];
+    let reference = r#"<w:r><w:commentReference w:id="1"/></w:r>"#;
+    let after = |marks: &str| format!("<w:p><w:r><w:t>after</w:t></w:r>{marks}</w:p>");
+    let original = word_package(
+        &(table(1, &rows) + &after(&comment_mark(false, 1))),
+        |builder| {
+            let comment = r#"<w:comment w:id="1" w:author="Ada"><w:p/></w:comment>"#;
+            builder.word_part(
+                "rIdComments",
+                "comments",
+                "comments.xml",
+                "comments",
+                comment,
+            )
+        },
+    );
+    let applied = apply_checked(&original, |_| {
+        vec![Edit::ReviewAll {
+            author: None,
+            accept: false,
+        }]
+    });
+    assert_eq!(body(&applied.source), after(reference));
+}
+
 #[test]
 fn a_removed_table_leaves_the_caret_in_the_paragraph_after_it() {
     let rows = [cell("A", "") + &cell("B", "")];

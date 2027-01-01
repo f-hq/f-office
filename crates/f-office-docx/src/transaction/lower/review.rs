@@ -97,12 +97,12 @@ pub(crate) enum Targets<'a> {
 }
 
 /// What one review takes: the revisions it acts on, whether it accepts or rejects, and the
-/// comments whose references it drops.
+/// comments whose ranges it drops.
 #[derive(Clone, Copy)]
 struct ReviewCtx<'a> {
     targets: Targets<'a>,
     accept: bool,
-    dropped_comments: &'a BTreeSet<String>,
+    dropped_ranges: &'a BTreeSet<String>,
 }
 
 /// The rewrites of the operation `edit` that accept (`accept`) or reject the tracked change
@@ -132,62 +132,82 @@ pub(crate) fn review_of(
     accept: bool,
     root: NodeKey,
 ) -> Vec<Rewrite> {
-    let dropped_comments = collect_dropped_comment_ids(part, root, targets, accept);
+    let marks = ReviewedMarks::of(part, root, targets, accept);
+    let mut dropped_ranges = marks.dropped_comments();
+    dropped_ranges.extend(marks.cut_ranges);
     let ctx = ReviewCtx {
         targets,
         accept,
-        dropped_comments: &dropped_comments,
+        dropped_ranges: &dropped_ranges,
     };
     let mut rewrites = Vec::new();
     collect_rewrites(part, edit, root, ctx, &mut rewrites);
     rewrites
 }
 
-/// Collects comment IDs whose `<w:commentReference>` lies strictly inside revisions/rows/tables
-/// removed by this review action so any orphaned `<w:commentRangeStart>` / `<w:commentRangeEnd>`
-/// left outside the revision wrapper is stripped alongside it.
+/// The IDs of the comments whose references the review `accept` of `targets` below `root` removes,
+/// with the text that holds them.
 pub(crate) fn collect_dropped_comment_ids(
     part: &XmlPart,
     root: NodeKey,
     targets: Targets<'_>,
     accept: bool,
 ) -> BTreeSet<String> {
-    let mut removed = BTreeSet::new();
-    let mut surviving = BTreeSet::new();
-    walk_comment_refs(
-        part,
-        root,
-        targets,
-        accept,
-        false,
-        &mut removed,
-        &mut surviving,
-    );
-    removed.difference(&surviving).cloned().collect()
+    ReviewedMarks::of(part, root, targets, accept).dropped_comments()
 }
 
-fn walk_comment_refs(
-    part: &XmlPart,
-    node: NodeKey,
-    targets: Targets<'_>,
-    accept: bool,
-    in_removed: bool,
-    removed: &mut BTreeSet<String>,
-    surviving: &mut BTreeSet<String>,
-) {
-    let drops_here = in_removed || node_drops_content(part, node, targets, accept);
-    if part.is(node, W, "commentReference")
-        && let Some(id) = part.attribute(node, Some(W), "id")
-    {
-        if drops_here {
-            removed.insert(id.to_owned());
-        } else {
-            surviving.insert(id.to_owned());
+/// The comments by what a review does to their marks.
+#[derive(Default)]
+struct ReviewedMarks {
+    /// Those with a reference in the content that the review removes.
+    removed: BTreeSet<String>,
+    /// Those with a reference that stays.
+    surviving: BTreeSet<String>,
+    /// Those with an end of their range in the content that the review removes. The other end
+    /// goes too, since a range with one end is none, and the comment stays at its reference.
+    cut_ranges: BTreeSet<String>,
+}
+
+impl ReviewedMarks {
+    fn of(part: &XmlPart, root: NodeKey, targets: Targets<'_>, accept: bool) -> Self {
+        let mut marks = Self::default();
+        marks.walk(part, root, (targets, accept), false);
+        marks
+    }
+
+    fn walk(
+        &mut self,
+        part: &XmlPart,
+        node: NodeKey,
+        (targets, accept): (Targets<'_>, bool),
+        in_removed: bool,
+    ) {
+        let drops_here = in_removed || node_drops_content(part, node, targets, accept);
+        let is_reference = part.is(node, W, "commentReference");
+        let into = match (is_reference, drops_here) {
+            (true, true) => Some(&mut self.removed),
+            (true, false) => Some(&mut self.surviving),
+            (false, true) if is_range_mark(part, node) => Some(&mut self.cut_ranges),
+            (false, _) => None,
+        };
+        if let Some(into) = into
+            && let Some(id) = part.attribute(node, Some(W), "id")
+        {
+            into.insert(id.to_owned());
+        }
+        for child in part.element_children(node) {
+            self.walk(part, child, (targets, accept), drops_here);
         }
     }
-    for child in part.element_children(node) {
-        walk_comment_refs(part, child, targets, accept, drops_here, removed, surviving);
+
+    fn dropped_comments(&self) -> BTreeSet<String> {
+        self.removed.difference(&self.surviving).cloned().collect()
     }
+}
+
+/// Whether `node` is an end of the range of a comment.
+fn is_range_mark(part: &XmlPart, node: NodeKey) -> bool {
+    part.is(node, W, "commentRangeStart") || part.is(node, W, "commentRangeEnd")
 }
 
 fn is_deletion_element(local: &str) -> bool {
@@ -215,10 +235,10 @@ fn node_drops_content(part: &XmlPart, node: NodeKey, targets: Targets<'_>, accep
 }
 
 fn is_dropped_comment_anchor(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> bool {
-    (part.is(node, W, "commentRangeStart") || part.is(node, W, "commentRangeEnd"))
+    is_range_mark(part, node)
         && part
             .attribute(node, Some(W), "id")
-            .is_some_and(|id| ctx.dropped_comments.contains(id))
+            .is_some_and(|id| ctx.dropped_ranges.contains(id))
 }
 
 /// Returns whether any tracked revision element below `root` carries `w:id == id`.
@@ -242,7 +262,7 @@ fn matches_target(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
 }
 
 /// Whether the subtree rooted at `node` contains any revision matching `ctx.targets` or an
-/// orphaned comment anchor whose reference is dropped.
+/// end of a comment's range that is dropped.
 fn subtree_matches(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> bool {
     any_match(part, node, ctx, |_| false)
 }

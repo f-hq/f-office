@@ -3,7 +3,7 @@
 //! moves them too, a listed change is reviewed and answered by its shown text in every mode,
 //! and the review of all the changes takes those of every story, or those of one author.
 
-use super::super::{Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
+use super::super::{BlockChange, Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
 use super::package::{
     all_paragraphs, apply_checked, apply_checked_by, body, open, open_accepted, part_text,
     word_package,
@@ -102,6 +102,28 @@ fn an_undo_and_a_redo_in_another_mode_move_the_places_of_that_mode() {
     let redone = source.redo().unwrap();
     assert_eq!(texts(&source)[0], "abcde!!");
     assert_eq!(read(&source, redone.selection.unwrap().end), (0, 7));
+}
+
+/// Without markup, the text of a paragraph whose mark is deleted stands in the next one.
+#[test]
+fn an_undo_and_a_redo_in_another_mode_name_the_paragraph_whose_text_the_next_one_showed() {
+    let mut source = open(&word_package(CHANGED, |builder| builder));
+    let first = source.paragraphs()[1];
+    source.set_markup_mode(MarkupMode::NoMarkup);
+    let typed = Edit::ReplaceText {
+        range: EditRange::caret(place(&source, 2, 1)),
+        text: "!!".to_owned(),
+    };
+    source.apply(&[typed], None, HistoryMode::New).unwrap();
+    assert_eq!(texts(&source), ["abcde", "o!!netwo", "end"]);
+    source.set_markup_mode(MarkupMode::AllMarkup);
+    let changed = BlockChange::Changed { node: first };
+    let undone = source.undo().unwrap();
+    assert_eq!(source.text(first).unwrap().text(), "one");
+    assert!(undone.changes.blocks.contains(&changed));
+    let redone = source.redo().unwrap();
+    assert_eq!(source.text(first).unwrap().text(), "o!!ne");
+    assert!(redone.changes.blocks.contains(&changed));
 }
 
 #[test]

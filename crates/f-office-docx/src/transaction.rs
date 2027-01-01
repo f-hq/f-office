@@ -2125,14 +2125,16 @@ impl SourceDocument {
         named.parts.clone_from(&changes.parts);
         for block in &changes.blocks {
             named.record(*block);
-            if let BlockChange::Changed { node } = *block
-                && let Some(reader) = shown::reader_of(
-                    version.2.xml_numbered(node.part()).unwrap_or(&then),
-                    node,
-                    self.markup_mode,
-                )
-            {
-                named.record(BlockChange::Changed { node: reader });
+            let BlockChange::Changed { node } = *block else {
+                continue;
+            };
+            let part = version.2.xml_numbered(node.part()).unwrap_or(&then);
+            // The text that the paragraph shows in `markup` is that of each paragraph that
+            // joins it there.
+            for segment in lower::segments(part, node, markup) {
+                if let Some(reader) = shown::reader_of(part, segment, self.markup_mode) {
+                    named.record(BlockChange::Changed { node: reader });
+                }
             }
         }
         (
