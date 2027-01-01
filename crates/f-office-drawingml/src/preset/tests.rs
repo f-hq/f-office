@@ -288,3 +288,44 @@ fn lays_the_text_rectangle_of_a_preset_on_its_box() {
     assert_eq!(whole.insets_in(width, height), Some(Edges::default()));
     assert_eq!(text_rect("no such preset", &[]), None);
 }
+
+#[test]
+fn draws_circular_arrows_and_every_preset_at_page_sizes() {
+    let black = Rgb::BLACK;
+    let line = Some((black, Length::from_units(10)));
+    // Sizes in box units (2 units per EMU): 1 pt, ~0.5 in x 0.45 in, 1 in, and 10 in.
+    let sizes = [
+        [25_400, 25_400],
+        [956_918, 832_104],
+        [1_828_800, 1_828_800],
+        [18_288_000, 18_288_000],
+    ];
+    for (name, _) in DEFINITIONS {
+        let mut warnings = Warnings::new();
+        let found = geometry(name, &[], &mut warnings).unwrap();
+        for [width, height] in sizes {
+            assert!(
+                items(&found, &place(width, height), Some(black), line).is_ok(),
+                "{name} {width} {height}"
+            );
+        }
+    }
+    // Even beyond 50 in, the circular arrows' degree-4 intermediates stay exact in `Wide`.
+    for name in [
+        "circularArrow",
+        "leftCircularArrow",
+        "leftRightCircularArrow",
+    ] {
+        let mut warnings = Warnings::new();
+        let found = geometry(name, &[], &mut warnings).unwrap();
+        let drawn = items(&found, &place(91_440_000, 73_152_000), Some(black), line).unwrap();
+        assert!(!drawn.is_empty(), "{name}");
+        assert!(
+            text_rect(name, &[])
+                .unwrap()
+                .insets_in(Length::from_units(956_918), Length::from_units(832_104),)
+                .is_some(),
+            "{name} text_rect"
+        );
+    }
+}

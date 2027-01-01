@@ -8,7 +8,8 @@ fn last(guides: &[(&str, &str)], size: [i128; 2]) -> Option<i128> {
     for (name, formula) in guides {
         list.add(name, formula).unwrap();
     }
-    values(&list.into_formulas(), size.map(|side| side * ONE)).map(|all| *all.last().unwrap())
+    values(&list.into_formulas(), size.map(|side| side * ONE))
+        .and_then(|all| all.last().copied()?.to_limited())
 }
 
 /// The value of one formula in a shape 600 wide and 400 high.
@@ -151,4 +152,60 @@ fn leaves_out_the_words_after_the_arguments_and_reads_an_operand() {
     assert_eq!(guides.operand("g"), Some(Operand::Guide(BUILT_IN.len())));
     assert_eq!(guides.operand("-3"), Some(Operand::Number(-3)));
     assert_eq!(guides.operand("nothing"), None);
+}
+
+#[test]
+fn keeps_degree_four_intermediates_exact_beyond_fixed_limit() {
+    // `(10^10)^4 / (10^10)^2 = (10^10)^2`, and taking sqrt yields `10^10` even though
+    // `q5 = 10^20` is far above `fixed::LIMIT` (~1.4e14).
+    let guides = [
+        ("a", "val 10000000000"),
+        ("a2", "*/ a a 1"),
+        ("q5", "*/ a2 a2 1"),
+        ("q6", "*/ q5 1 1"),
+        ("s", "sqrt q6"),
+        ("back", "*/ s 1 a"),
+    ];
+    assert_eq!(last(&guides, [1, 1]), Some(10_000_000_000 * ONE));
+    // Dividing a huge intermediate directly by a small value still fails the output limit.
+    let huge = [("a", "val 10000000000"), ("a2", "*/ a a 1")];
+    assert_eq!(last(&huge, [1, 1]), None);
+    // Exercises the U512 slow path with operands well beyond `i128` (`> 2^127`).
+    let wide_chain = [
+        ("a", "val 10000000000000"),
+        ("b", "*/ a a 1"),
+        ("c", "*/ b b 1"),
+        ("d", "*/ c 1 b"),
+        ("e", "*/ d 1 a"),
+    ];
+    assert_eq!(last(&wide_chain, [1, 1]), Some(10_000_000_000_000 * ONE));
+}
+
+#[test]
+fn wide_mul_div_handles_full_width_and_sqrt_boundaries() {
+    use super::wide::{U256, U512, Wide};
+    let one = Wide::from_i128(1);
+    let max_u256 = U256([u64::MAX; 4]);
+    let big_den = U256([0, 0, 0, 1u64 << 63]); // 2^255
+    // (2^255 * 2 + 2^254) / 2^255 = 2.5 -> rounds half away from 0 to 3.
+    let num = max_u256.mul_wide(U256([1, 0, 0, 0]));
+    assert_eq!(num.div_round_u256(max_u256), Some(U256([1, 0, 0, 0])));
+    let two_half = U512([0, 0, 0, 1u64 << 62, 1, 0, 0, 0]); // 2^256 + 2^254
+    assert_eq!(two_half.div_round_u256(big_den), Some(U256([3, 0, 0, 0])));
+    // Exact floor square root of `(2^256 - 1)^2` and `(2^256 - 1)^2 + 1`.
+    let sq = max_u256.mul_wide(max_u256);
+    assert_eq!(sq.isqrt(), max_u256);
+    assert_eq!(
+        sq.add_checked(U512([1, 0, 0, 0, 0, 0, 0, 0]))
+            .unwrap()
+            .isqrt(),
+        max_u256
+    );
+    assert_eq!(Wide::from_i128(-5).rem_euclid_positive(3), 1);
+    assert_eq!(
+        one.neg()
+            .mul_div_round(Wide::from_i128(3), Wide::from_i128(-2)),
+        Some(Wide::from_i128(2))
+    );
+    assert_eq!(Wide::from_i128(i128::MIN).to_i128(), Some(i128::MIN));
 }

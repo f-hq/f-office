@@ -157,7 +157,8 @@ impl TextRect {
         let size = [width, height].map(|side| i128::from(side.units()) * ONE / 2);
         let values = guide::values(&self.formulas, size)?;
         let place = |operand| {
-            i64::try_from(rounded(guide::value(&values, operand) * 2, ONE))
+            let scaled = guide::value(&values, operand)?.checked_mul(2)?;
+            i64::try_from(rounded(scaled, ONE))
                 .ok()
                 .map(Length::from_units)
         };

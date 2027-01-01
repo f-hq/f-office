@@ -3,12 +3,17 @@
 //! size (20.1.10.56) and the guides before it. The adjust values (`a:avLst`, 20.1.9.5) and the
 //! guides (`a:gdLst`, 20.1.9.12) of a geometry are guides of one list, in this order.
 //!
-//! F-Office computes the guides in whole numbers of 65,536ths of their unit ([`fixed`]), and
-//! a value beyond [`fixed::LIMIT`] leaves the geometry out of range.
+//! F-Office computes the guides in whole numbers of 65,536ths of their unit ([`fixed`]),
+//! keeping wider exact intermediates for formulas whose unnormalized terms exceed
+//! [`fixed::LIMIT`] (such as `circularArrow`), and rejecting any coordinate or text-rect edge
+//! beyond [`fixed::LIMIT`] when read.
 
 use crate::COORDINATE_LIMIT;
-use f_office_units::fixed::{self, ONE, product, root, rounded};
+use f_office_units::fixed::{self, ONE, rounded};
 use f_office_units::scale::QUARTER_TURN;
+
+mod wide;
+pub(crate) use wide::Wide;
 
 /// An operand of a formula or of a path: a whole number, or the value of a guide by its place
 /// in the values of the geometry ([`values`]).
@@ -161,87 +166,90 @@ pub(crate) struct Formula {
 }
 
 impl Formula {
-    /// The value of the formula, with the values of the guides before it in `values`, or
-    /// `None` when it lies beyond [`fixed::LIMIT`] or is the root of a value below 0.
-    fn value(self, values: &[i128]) -> Option<i128> {
-        let [x, y, z] = self.operands.map(|operand| value(values, operand));
-        let result = match self.operation {
-            Operation::MultiplyDivide => rounded(x * y, z),
-            Operation::AddSubtract => x + y - z,
-            Operation::AddDivide => rounded((x + y) * ONE, z),
-            Operation::IfElse => {
-                if x > 0 {
-                    y
+    /// The exact value of the formula, with the values of the guides before it in `values`, or
+    /// `None` when it is the root of a value below 0 or overflows [`Wide`].
+    fn value(self, values: &[Wide]) -> Option<Wide> {
+        let [x, y, z] = self.operands.map(|operand| wide_value(values, operand));
+        match self.operation {
+            Operation::MultiplyDivide => x.mul_div_round(y, z),
+            Operation::AddSubtract => x.add(y)?.sub(z),
+            Operation::AddDivide => x.add(y)?.mul_div_round(Wide::from_i128(ONE), z),
+            Operation::IfElse => Some(if x.is_positive() { y } else { z }),
+            Operation::Absolute => Some(x.abs()),
+            Operation::ArcTangent => {
+                let [sx, sy] = Wide::shift_pair_to_i128(x, y);
+                Some(Wide::from_i128(fixed::angle_of(sx, sy)))
+            }
+            Operation::CosineArcTangent => {
+                let hyp = Wide::modulus(y, z, Wide::ZERO)?;
+                if hyp.is_zero() {
+                    Some(x)
                 } else {
-                    z
+                    x.mul_div_round(y, hyp)
                 }
             }
-            Operation::Absolute => x.abs(),
-            Operation::ArcTangent => fixed::angle_of(x, y),
-            Operation::CosineArcTangent => match hypotenuse(y, z) {
-                0 => x,
-                side => rounded(x * y, side),
-            },
-            Operation::Cosine => product(x, fixed::sin_cos(y)[1]),
-            Operation::Maximum => x.max(y),
-            Operation::Minimum => x.min(y),
-            Operation::Modulus => root(square(x) + square(y) + square(z)),
-            Operation::Pin => pinned(x, y, z),
-            Operation::SineArcTangent => rounded(x * z, hypotenuse(y, z)),
-            Operation::Sine => product(x, fixed::sin_cos(y)[0]),
-            Operation::SquareRoot => {
-                let x = u128::try_from(x).ok()?;
-                root(x * ONE.cast_unsigned())
+            Operation::Cosine => {
+                let [_, cos] = fixed::sin_cos(y.rem_euclid_positive(fixed::FULL_TURN));
+                x.mul_div_round(Wide::from_i128(cos), Wide::from_i128(fixed::UNIT))
             }
+            Operation::Maximum => Some(x.max(y)),
+            Operation::Minimum => Some(x.min(y)),
+            Operation::Modulus => Wide::modulus(x, y, z),
+            Operation::Pin => Some(pinned(x, y, z)),
+            Operation::SineArcTangent => {
+                let hyp = Wide::modulus(y, z, Wide::ZERO)?;
+                x.mul_div_round(z, hyp)
+            }
+            Operation::Sine => {
+                let [sin, _] = fixed::sin_cos(y.rem_euclid_positive(fixed::FULL_TURN));
+                x.mul_div_round(Wide::from_i128(sin), Wide::from_i128(fixed::UNIT))
+            }
+            Operation::SquareRoot => x.sqrt_fixed(),
             Operation::Tangent => {
-                let [sin, cos] = fixed::sin_cos(y);
-                rounded(x * sin, cos)
+                let [sin, cos] = fixed::sin_cos(y.rem_euclid_positive(fixed::FULL_TURN));
+                x.mul_div_round(Wide::from_i128(sin), Wide::from_i128(cos))
             }
-            Operation::Value => x,
-        };
-        (result.abs() <= fixed::LIMIT).then_some(result)
+            Operation::Value => Some(x),
+        }
     }
-}
-
-/// The square of a value, in 65,536ths of 65,536ths: three such squares fit in a `u128`.
-fn square(value: i128) -> u128 {
-    value.unsigned_abs() * value.unsigned_abs()
-}
-
-/// √(`a`² + `b`²), a value.
-fn hypotenuse(a: i128, b: i128) -> i128 {
-    root(square(a) + square(b))
 }
 
 /// `value`, but `low` where it is below `low` and `high` where it is above `high`, in this
 /// order, as the formula `pin` says; unlike `Ord::clamp`, it takes a `low` above `high`.
-fn pinned(low: i128, value: i128, high: i128) -> i128 {
-    if value < low {
+fn pinned(low: Wide, value: Wide, high: Wide) -> Wide {
+    if value.cmp_signed(low) == std::cmp::Ordering::Less {
         low
-    } else if value > high {
+    } else if value.cmp_signed(high) == std::cmp::Ordering::Greater {
         high
     } else {
         value
     }
 }
 
-/// The value of `operand` among the values of a geometry: a whole number in 65,536ths, or
-/// the value of a guide.
-pub(crate) fn value(values: &[i128], operand: Operand) -> i128 {
+/// The exact value of `operand` among the values of a geometry.
+fn wide_value(values: &[Wide], operand: Operand) -> Wide {
     match operand {
-        Operand::Number(number) => i128::from(number) * ONE,
+        Operand::Number(number) => Wide::from_i128(i128::from(number) * ONE),
         Operand::Guide(place) => values.get(place).copied().unwrap_or_default(),
     }
+}
+
+/// The value of `operand` among the values of a geometry: a whole number in 65,536ths, or
+/// the value of a guide when it lies within [`fixed::LIMIT`].
+pub(crate) fn value(values: &[Wide], operand: Operand) -> Option<i128> {
+    wide_value(values, operand).to_limited()
 }
 
 /// The values of the built-in guides of a shape whose width and height are the values `size`,
 /// in EMUs, followed by the values of `formulas` in order: the values that an
 /// [`Operand::Guide`] names by its place. `None` when a formula has no value
 /// ([`Formula::value`]).
-pub(crate) fn values(formulas: &[Formula], size: [i128; 2]) -> Option<Vec<i128>> {
-    let mut values: Vec<i128> = BUILT_IN
+pub(crate) fn values(formulas: &[Formula], size: [i128; 2]) -> Option<Vec<Wide>> {
+    let mut values: Vec<Wide> = BUILT_IN
         .iter()
-        .map(|&(_, measure, divisor)| rounded(measure.of(size), i128::from(divisor)))
+        .map(|&(_, measure, divisor)| {
+            Wide::from_i128(rounded(measure.of(size), i128::from(divisor)))
+        })
         .collect();
     values.reserve(formulas.len());
     for formula in formulas {

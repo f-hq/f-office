@@ -10,7 +10,7 @@ use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::dash::{DashStyle, MAX_DASHES};
-use crate::guide::{self, Formula, Guides, Operand};
+use crate::guide::{self, Formula, Guides, Operand, Wide};
 use crate::line_end::{LineEnds, head_tangent, tail_tangent, trim_polyline};
 use crate::shape::LineJoin;
 use crate::{A, COORDINATE_LIMIT, Warning, element_name, enumeration};
@@ -799,13 +799,13 @@ impl Axis {
     }
 
     /// The coordinate of `operand` with the values `values` of the geometry.
-    fn place(self, values: &[i128], operand: Operand) -> Result<i64, OutOfRange> {
+    fn place(self, values: &[Wide], operand: Operand) -> Result<i64, OutOfRange> {
         match operand {
             Operand::Number(number) => number
                 .checked_mul(self.scale)
                 .filter(|place| place.abs() <= POINT_LIMIT)
                 .ok_or(OutOfRange),
-            Operand::Guide(_) => self.whole(guide::value(values, operand)),
+            Operand::Guide(_) => self.whole(guide::value(values, operand).ok_or(OutOfRange)?),
         }
     }
 
@@ -824,12 +824,14 @@ impl Axis {
 impl PathDefinition {
     /// The path with the values `values` of its geometry, in a box whose sides are `sides`
     /// units.
-    fn in_box(&self, values: &[i128], sides: [i64; 2]) -> Result<CustomPath, OutOfRange> {
+    fn in_box(&self, values: &[Wide], sides: [i64; 2]) -> Result<CustomPath, OutOfRange> {
         let axes = [
             Axis::new(self.size[0], sides[0])?,
             Axis::new(self.size[1], sides[1])?,
         ];
-        let value = |operand| guide::value(values, operand);
+        let value = |operand| guide::value(values, operand).ok_or(OutOfRange);
+        let pair =
+            |[x, y]: [Operand; 2]| -> Result<[i128; 2], OutOfRange> { Ok([value(x)?, value(y)?]) };
         let place = |[x, y]: [Operand; 2]| -> Result<[i64; 2], OutOfRange> {
             Ok([axes[0].place(values, x)?, axes[1].place(values, y)?])
         };
@@ -843,24 +845,24 @@ impl PathDefinition {
         for step in &self.steps {
             match *step {
                 Step::Move(p) => {
-                    (start, pen) = (p.map(value), p.map(value));
+                    (start, pen) = (pair(p)?, pair(p)?);
                     segments.push(Segment::Move(place(p)?));
                 }
                 Step::Line(p) => {
-                    pen = p.map(value);
+                    pen = pair(p)?;
                     segments.push(Segment::Line(place(p)?));
                 }
                 Step::Quad([c, p]) => {
-                    pen = p.map(value);
+                    pen = pair(p)?;
                     segments.push(Segment::Quad([place(c)?, place(p)?]));
                 }
                 Step::Cubic([c1, c2, p]) => {
-                    pen = p.map(value);
+                    pen = pair(p)?;
                     segments.push(Segment::Cubic([place(c1)?, place(c2)?, place(p)?]));
                 }
                 Step::Arc([wr, hr, angle, swing]) => {
-                    let radii = [value(wr), value(hr)];
-                    for [c1, c2, end] in arc(pen, radii, [value(angle), value(swing)])? {
+                    let radii = [value(wr)?, value(hr)?];
+                    for [c1, c2, end] in arc(pen, radii, [value(angle)?, value(swing)?])? {
                         segments.push(Segment::Cubic([whole(c1)?, whole(c2)?, whole(end)?]));
                         pen = end;
                     }
