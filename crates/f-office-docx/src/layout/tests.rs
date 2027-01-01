@@ -9657,3 +9657,89 @@ fn compressed_mark_sides_follow_glyph_east_asian_language() {
         )
     );
 }
+
+#[test]
+fn smartart_blip_fill_uses_drawing_part_relationships() {
+    let make_png = |w: u32, h: u32| {
+        [
+            &b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..],
+            &w.to_be_bytes(),
+            &h.to_be_bytes(),
+            &[8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89],
+        ]
+        .concat()
+    };
+    let (parent_png, diagram_png) = (make_png(2, 2), make_png(1, 1));
+    let data_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<dgm:ptLst/><dgm:extLst><a:ext uri="http://schemas.microsoft.com/office/drawing/2008/diagram">"#,
+        r#"<dsp:dataModelExt xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" relId="rIdDgmDraw"/></a:ext></dgm:extLst></dgm:dataModel>"#,
+    );
+    let drawing_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>"#,
+        r#"<dsp:sp modelId="{1}"><dsp:nvSpPr><dsp:cNvPr id="1" name="Icon"/><dsp:cNvSpPr/></dsp:nvSpPr>"#,
+        r#"<dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+        r#"<a:blipFill><a:blip r:embed="rId1"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+        r#"<a:ln><a:noFill/></a:ln></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>"#,
+    );
+    let drawing_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/diagram.png"/></Relationships>"#,
+    );
+    let doc = crate::testing::DOCUMENT;
+    let body = inline_diagram_run(72, 72);
+    let bytes = crate::testing::docx(&format!(
+        r#"<w:p>{body}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>"#
+    ))
+    .relationship(doc, "rId1", "image", "media/parent.png")
+    .relationship(doc, "rIdDgmData", "diagramData", "diagrams/data1.xml")
+    .relationship(
+        doc,
+        "rIdDgmDraw",
+        "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing",
+        "diagrams/drawing1.xml",
+    )
+    .part("word/media/parent.png", parent_png)
+    .part("word/media/diagram.png", diagram_png.clone())
+    .part("word/diagrams/data1.xml", data_xml.as_bytes().to_vec())
+    .part(
+        "word/diagrams/drawing1.xml",
+        drawing_xml.as_bytes().to_vec(),
+    )
+    .part(
+        "word/diagrams/_rels/drawing1.xml.rels",
+        drawing_rels.as_bytes().to_vec(),
+    )
+    .zip()
+    .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let mut found = Vec::new();
+    let mut stack: Vec<(_, bool)> = list.pages()[0].items().iter().map(|i| (i, false)).collect();
+    while let Some((item, under_clip)) = stack.pop() {
+        match item {
+            f_office_paint::Item::Image(img) => found.push((img, under_clip || img.clip.is_some())),
+            f_office_paint::Item::Group(g) => {
+                let c = under_clip || g.clip.is_some();
+                stack.extend(g.items.iter().map(|child| (child, c)));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(found.len(), 1);
+    assert!(found[0].1);
+    assert_eq!(
+        found[0].0.image.load_bytes().unwrap().as_ref(),
+        diagram_png.as_slice()
+    );
+}

@@ -171,33 +171,35 @@ fn draws_a_distributed_paragraph_justified_with_a_warning() {
 }
 
 #[test]
-fn warns_of_a_picture_fill_of_a_shape_that_it_does_not_draw() {
-    let fill_kinds = |fill: &str| {
+fn reads_a_picture_fill_of_a_shape_and_warns_only_for_unlinked_or_invalid_blips() {
+    let read_fill = |fill: &str| {
         let shapes = DRAWING.replaced(
             r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#,
             fill,
         );
         let doc = parse(&format!(
-            r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
+            r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}" xmlns:r="{R}">{shapes}</dsp:drawing>"#
         ));
         let mut reader = PartReader::new(&doc);
         let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
-        assert!(parts[0].2.picture.is_none());
         let kinds: Vec<(&str, u32)> = reader
             .drawing_warnings()
             .iter()
             .map(|(warning, count)| (warning.kind(), count))
             .collect();
-        kinds
+        (parts[0].2.picture.clone(), kinds)
     };
-    assert_eq!(
-        fill_kinds("<a:blipFill><a:blip/></a:blipFill>"),
-        [("drawingml-picture-fill-not-supported", 1)]
+    let (pic, kinds) = read_fill(
+        r#"<a:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
     );
-    assert_eq!(
-        fill_kinds(r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#),
-        []
-    );
+    assert_eq!(pic.as_ref().map(|p| p.embed.as_str()), Some("rId1"));
+    assert_eq!(kinds, []);
+    let (missing, kinds) = read_fill("<a:blipFill><a:blip/></a:blipFill>");
+    assert!(missing.is_none());
+    assert_eq!(kinds, []);
+    let (solid, kinds) = read_fill(r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#);
+    assert!(solid.is_none());
+    assert_eq!(kinds, []);
 }
 
 #[test]

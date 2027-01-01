@@ -2086,29 +2086,33 @@ fn attach_parts(
 ) {
     // Each finder holds the reading until the end of its block.
     {
-        let mut find = diagrams(package, part, &theme.shapes, reading);
-        for blocks in stories.iter_mut() {
-            smartart::attach_drawings(blocks, &mut find);
-        }
-    }
-    {
         let mut find = charts(package, part, (theme, image_loader), reading);
         for blocks in stories.iter_mut() {
             chart::attach_charts(blocks, &mut find);
         }
     }
-    let inks = reading.settings.ink_conversion();
-    let mut find = images(
-        package,
-        image_loader,
-        part,
-        inks,
-        reading.metafiles,
-        reading.warnings,
-    );
-    for blocks in stories.iter_mut() {
-        picture::attach_images(blocks, &mut find);
-        body::links::give_addresses(blocks, part.1);
+    {
+        let inks = reading.settings.ink_conversion();
+        let mut find = images(
+            package,
+            image_loader,
+            part,
+            inks,
+            reading.metafiles,
+            reading.warnings,
+        );
+        for blocks in stories.iter_mut() {
+            picture::attach_images(blocks, &mut find);
+            body::links::give_addresses(blocks, part.1);
+        }
+    }
+    // SmartArt drawing parts resolve their own image relationships after parent-part images are
+    // attached, so `visit_floating` does not overwrite SmartArt fills with parent relationships.
+    {
+        let mut find = diagrams(package, image_loader, part, &theme.shapes, reading);
+        for blocks in stories.iter_mut() {
+            smartart::attach_drawings(blocks, &mut find);
+        }
     }
 }
 
@@ -2184,6 +2188,7 @@ fn images<'a>(
 /// graphic without a saved drawing, or with a part that does not read, has no parts.
 fn diagrams<'a>(
     package: &'a Package,
+    image_loader: &'a Arc<PackageImageLoader>,
     part: (&'a str, &'a [Relationship]),
     theme: &'a f_office_drawingml::theme::ShapeTheme,
     reading: &'a mut Reading<'_>,
@@ -2229,9 +2234,11 @@ fn diagrams<'a>(
         };
         match related_xml(package, part, &drawing, reading.warnings) {
             Ok((name, doc, root)) => {
-                parts::read_with(&doc, (&name, root), reading, |reader, root| {
+                let mut parts = parts::read_with(&doc, (&name, root), reading, |reader, root| {
                     smartart::read_drawing(reader, root, theme, &text_colors)
-                })
+                });
+                attach_part_shape_images(package, image_loader, &name, &mut parts, reading);
+                parts
             }
             Err((name, reason)) => {
                 reading
@@ -2395,24 +2402,39 @@ fn chart_shapes(
     let mut shapes = parts::read_with(&doc, (&name, root), reading, |reader, root| {
         chart::user_shapes::read(reader, root, frame, theme)
     });
-    let Ok(relationships) = parts::relationships(package, &name, reading.warnings) else {
-        return shapes;
+    attach_part_shape_images(package, image_loader, &name, &mut shapes, reading);
+    shapes
+}
+
+/// Attaches embedded images referenced by shape picture fills in `shapes` from `part_name`'s
+/// relationships.
+fn attach_part_shape_images(
+    package: &Package,
+    image_loader: &Arc<PackageImageLoader>,
+    part_name: &str,
+    shapes: &mut smartart::Parts,
+    reading: &mut Reading<'_>,
+) {
+    if !shapes.iter().any(|(_, _, shape)| shape.picture.is_some()) {
+        return;
+    }
+    let Ok(relationships) = parts::relationships(package, part_name, reading.warnings) else {
+        return;
     };
     let inks = reading.settings.ink_conversion();
     let mut find = images(
         package,
         image_loader,
-        (&name, relationships),
+        (part_name, relationships),
         inks,
         reading.metafiles,
         reading.warnings,
     );
-    for (_, _, shape) in &mut shapes {
+    for (_, _, shape) in shapes {
         if let Some(picture) = shape.picture.as_mut() {
             picture::attach_image(picture, &mut find);
         }
     }
-    shapes
 }
 
 /// The XML part that a relationship ID of a part names, with its name and its root element;

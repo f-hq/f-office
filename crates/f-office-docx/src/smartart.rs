@@ -171,22 +171,20 @@ fn shape(reader: &mut PartReader, sp: NodeId, context: &Context, parts: &mut Par
     else {
         return;
     };
-    // F-Office does not draw a picture fill of a shape of a SmartArt graphic.
-    reader.warn_of_picture_fill(props);
-    parts.push((
-        shape_box.left,
-        shape_box.top,
-        Floating {
-            width: shape_box.width(),
-            height: shape_box.height(),
-            look: Some(ShapeLook::read(
-                doc,
-                (props, style),
-                reader.drawing_warnings(),
-            )),
-            ..Floating::in_part(reader.part())
-        },
-    ));
+    let mut floating = Floating {
+        width: shape_box.width(),
+        height: shape_box.height(),
+        look: Some(ShapeLook::read(
+            doc,
+            (props, style),
+            reader.drawing_warnings(),
+        )),
+        ..Floating::in_part(reader.part())
+    };
+    if let Some(props) = props {
+        crate::floating::read_picture_fill(reader, props, &mut floating);
+    }
+    parts.push((shape_box.left, shape_box.top, floating));
     let Some(text) = doc.child(sp, DSP, "txBody") else {
         return;
     };

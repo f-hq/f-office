@@ -1332,7 +1332,7 @@ fn read_canvas(reader: &mut PartReader, canvas: NodeId, floating: &mut Floating)
 /// the shape's look and size. The picture is drawn over the shape's whole box, in its own
 /// colors: a shape whose outline is not a rectangle, and a color effect of the picture, each
 /// warn. A linked image is left out with a warning.
-fn read_picture_fill(reader: &mut PartReader, props: NodeId, floating: &mut Floating) {
+pub(crate) fn read_picture_fill(reader: &mut PartReader, props: NodeId, floating: &mut Floating) {
     let doc = reader.doc;
     let Some(fill) = picture_fill(doc, props) else {
         return;
