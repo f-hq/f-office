@@ -13,6 +13,7 @@ use super::random::{Seeded, is_no_suggestion, random_edit, review_edit};
 use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
 use crate::attributions::Claims;
+use crate::comments::CommentContent;
 use crate::content::{MARK_KEY, PARAGRAPH_ID, PARAGRAPH_MARK};
 use crate::doc::{BASE_ACTOR, DRAWINGS_ACTOR, STORIES_ACTOR};
 use crate::stamp::{
@@ -30,7 +31,7 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    fn of(docx: &[u8]) -> Self {
+    pub(super) fn of(docx: &[u8]) -> Self {
         let mut room = Room::new(docx, &[1, 2]);
         sign_in(room.client(0), "Ada", Some(ADA));
         sign_in(room.client(1), "Bo", Some(BO));
@@ -1260,6 +1261,30 @@ fn forged_comments_do_not_pass() {
     }
     let edited = shared.forged(|doc| put(doc, &mine, another.clone().into()));
     assert_eq!(edited, Some(true));
+    // A reply that says the paragraph ID of another comment, or none that a file may hold.
+    let id = |value: &str| {
+        let content = CommentContent::parse(value).unwrap();
+        content.paragraph_id().unwrap().to_owned()
+    };
+    let (theirs, own) = (id(&ada_value), id(&my_value));
+    let reply = another.replace("\"parent\":null", &format!("\"parent\":\"{ada}\""));
+    for (said, wanted) in [
+        ("0ABCDEF1", true),
+        (theirs.as_str(), false),
+        (&theirs.to_lowercase(), false),
+        (&own, false),
+        ("00000000", false),
+        ("80000000", false),
+        ("1234", false),
+        ("1\\\"/><w:p", false),
+    ] {
+        let reply = reply.replace(&own, said);
+        let verdict = shared.forged(|doc| put(doc, "4d.1", reply.into()));
+        assert_eq!(verdict, Some(wanted), "{said}");
+    }
+    let renamed = my_value.replace(&own, "0ABCDEF1");
+    let renamed = shared.forged(|doc| put(doc, &mine, renamed.into()));
+    assert_eq!(renamed, Some(false));
 }
 
 #[test]
@@ -1911,7 +1936,7 @@ fn a_commenter_changes_no_picture() {
 #[test]
 fn a_commenter_inserts_no_picture_also_not_by_a_paste() {
     let mut shared = with_pictures();
-    shared.refused_plain(|client| super::objects::picture(client.source().start().unwrap(), 4));
+    shared.refused(|client| super::objects::picture(client.source().start().unwrap(), 4));
     shared.refused(pasted);
     // The host gets no picture to store that the room refused.
     let copied = {

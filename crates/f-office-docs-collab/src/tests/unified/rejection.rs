@@ -39,6 +39,7 @@ fn relabeled(key: &str, value: &str, imported: &Imported) -> String {
             came.then_some(stamp.author_name.as_str()),
         ),
         date: stamp.date,
+        moved: stamp.moved,
         ..Stamp::default()
     };
     revision_value(&named, xml)

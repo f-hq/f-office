@@ -120,6 +120,7 @@ impl Bridge {
     ) -> Result<Vec<String>, CollabError> {
         let elements = host.source().paragraph_elements(node)?;
         let engine = paragraph_of(host.source(), &elements, &self.reading());
+        let id = wanted.id.as_deref().unwrap_or_default();
         let (held, wanted) = (&engine.properties, &wanted.properties);
         let mut edits = Vec::new();
         let mut kept = Vec::new();
@@ -148,18 +149,20 @@ impl Bridge {
         }
         let mut stories = Vec::new();
         for (key, value) in wanted.iter().filter(|(key, _)| is_floating(key)) {
-            if kept.contains(key) {
+            if kept.contains(key) || self.hidden.holds(key, id) {
                 continue;
             }
             let (keys, markup) = object_parts(value);
             let before = floating_in(host.source(), node)?;
-            commits.push(host.transact(&[Edit::InsertFloating {
+            let mut insert = [Edit::InsertFloating {
                 paragraph: node,
                 xml: markup.to_owned(),
                 files: self.media.files_of(markup),
                 inserted: mark_of(revision(wanted, key, FLOATING_INSERTED)),
                 deleted: mark_of(revision(wanted, key, FLOATING_DELETED)),
-            }])?);
+            }];
+            self.name_moves(&mut insert);
+            commits.push(host.transact(&insert)?);
             let added = floating_in(host.source(), node)?
                 .into_iter()
                 .find(|object| before.iter().all(|old| old.drawing != object.drawing));
@@ -182,7 +185,7 @@ impl Bridge {
     ) -> Result<Option<Commit>, CollabError> {
         let source = host.source();
         let mut edits = Vec::new();
-        for drawing in source.drawings() {
+        for drawing in source.picture_holders() {
             let files: Vec<ObjectFile> = source
                 .picture_files(drawing)
                 .into_iter()

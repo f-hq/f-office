@@ -208,10 +208,10 @@ impl SourceHost for SessionHost {
         }
     }
 
-    fn set_first_list_id(&mut self, first: Option<u32>) {
+    fn set_first_new_id(&mut self, first: Option<u32>) {
         match self {
-            Self::Solo(host) => host.set_first_list_id(first),
-            Self::Room(room) => room.set_first_list_id(first),
+            Self::Solo(host) => host.set_first_new_id(first),
+            Self::Room(room) => room.set_first_new_id(first),
         }
     }
 

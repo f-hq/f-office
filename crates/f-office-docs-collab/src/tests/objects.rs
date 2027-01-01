@@ -605,3 +605,152 @@ fn no_value_of_the_shared_document_holds_the_bytes_of_a_picture() {
     }
     assert_eq!(names, 1);
 }
+
+/// The edit that moves the drawing `object` beside the paragraph `index` of the body of `client`.
+fn beside(client: &Client, object: NodeKey, index: usize) -> Edit {
+    let to = ObjectPlace::WithText {
+        paragraph: body_paragraphs(client.source())[index],
+        left: inches(10),
+        top: inches(10),
+    };
+    Edit::MoveObject { object, to }
+}
+
+/// The count of the floating drawings of each paragraph of the body of `source`.
+fn floating_counts(source: &SourceDocument) -> Vec<usize> {
+    let paragraphs = body_paragraphs(source).into_iter();
+    paragraphs
+        .map(|one| source.paragraph_elements(one).unwrap().floating.len())
+        .collect()
+}
+
+#[test]
+fn a_floating_picture_that_two_people_move_at_once_has_one_place() {
+    // Each of the two moves it before the other one once.
+    for (first, second) in [(0, 2), (2, 0)] {
+        let mut room = Room::new(&file(), &[1, 2, 3]);
+        for (copy, to) in [(0, first), (1, second)] {
+            let object = drawing(&room.clients[copy], 1);
+            let change = beside(&room.clients[copy], object, to);
+            edit(room.client(copy), change);
+        }
+        room.sync();
+        room.check();
+        let counts = floating_counts(room.clients[2].source());
+        assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
+        let docx = room.clients[2].doc().export_docx().unwrap();
+        assert_eq!(floating_counts(&open_source(&docx).unwrap()), counts);
+        // Edits beside each place leave it, and the next move takes it alone.
+        for paragraph in [0, 1, 2] {
+            type_at(room.client(2), paragraph, 0, "t");
+        }
+        room.sync();
+        room.check();
+        assert_eq!(floating_counts(room.clients[0].source()), counts);
+        let holder = counts.iter().position(|count| *count == 1).unwrap();
+        let source = room.clients[2].source();
+        let held = source.paragraph_elements(body_paragraphs(source)[holder]);
+        let object = held.unwrap().floating[0].drawing;
+        let change = beside(&room.clients[2], object, 1);
+        edit(room.client(2), change);
+        room.sync();
+        room.check();
+        assert_eq!(floating_counts(room.clients[0].source()), [0, 1, 0]);
+        SourceHost::undo(room.client(2)).unwrap().unwrap();
+        room.sync();
+        room.check();
+        assert_eq!(floating_counts(room.clients[1].source()), counts);
+        // A deletion takes it from every place.
+        let source = room.clients[1].source();
+        let held = source.paragraph_elements(body_paragraphs(source)[holder]);
+        let object = held.unwrap().floating[0].drawing;
+        edit(room.client(1), Edit::DeleteObject { object });
+        room.sync();
+        room.check();
+        assert_eq!(floating_counts(room.clients[0].source()), [0, 0, 0]);
+    }
+}
+
+#[test]
+fn a_picture_stays_when_a_paragraph_that_it_moved_to_goes() {
+    for (first, second) in [(0, 2), (2, 0)] {
+        let mut room = Room::new(&file(), &[1, 2, 3]);
+        for (copy, to) in [(0, first), (1, second)] {
+            let object = drawing(&room.clients[copy], 1);
+            let change = beside(&room.clients[copy], object, to);
+            edit(room.client(copy), change);
+        }
+        // The third copy takes the last paragraph away at the same time.
+        delete(room.client(2), (1, 3), (2, 5));
+        room.sync();
+        room.check();
+        let counts = floating_counts(room.clients[0].source());
+        assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
+        SourceHost::undo(room.client(2)).unwrap().unwrap();
+        room.sync();
+        room.check();
+        let counts = floating_counts(room.clients[0].source());
+        assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
+    }
+}
+
+#[test]
+fn an_undo_of_one_of_two_moves_leaves_the_picture_once() {
+    for undone in [0, 1] {
+        let mut room = Room::new(&file(), &[1, 2]);
+        for (copy, to) in [(0, 0), (1, 2)] {
+            let object = drawing(&room.clients[copy], 1);
+            let change = beside(&room.clients[copy], object, to);
+            edit(room.client(copy), change);
+        }
+        room.sync();
+        room.check();
+        for copy in [undone, 1 - undone] {
+            // The second undo shows nothing new where the picture is back in its place already.
+            SourceHost::undo(room.client(copy)).unwrap();
+            room.sync();
+            room.check();
+            let counts = floating_counts(room.clients[copy].source());
+            assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
+        }
+        assert_eq!(floating_counts(room.clients[0].source()), [0, 1, 0]);
+    }
+}
+
+#[test]
+fn a_picture_inserted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
+    let mut room = Room::new(&file(), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    let source = room.clients[0].source();
+    let at = typing(source, body_paragraphs(source)[2], 2);
+    suggest(room.client(0), picture(at, 5));
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let changes = client.source().tracked_changes();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].author, "Ada");
+        let by = client.change_attributions(&changes);
+        assert_eq!(by, [Some(Attribution::user(ADA))]);
+    }
+    assert!(
+        shown_pictures(&room.clients[1])
+            .iter()
+            .any(|bytes| **bytes == *png(5))
+    );
+    for (accept, count) in [(false, 3), (true, 4)] {
+        let all = Edit::ReviewAll {
+            author: None,
+            accept,
+        };
+        edit(room.client(1), all);
+        room.sync();
+        room.check();
+        let source = room.clients[0].source();
+        assert_eq!(source.drawings().len(), count);
+        assert!(source.tracked_changes().is_empty());
+        SourceHost::undo(room.client(1)).unwrap().unwrap();
+        room.sync();
+        room.check();
+    }
+}

@@ -13,6 +13,7 @@ use super::super::{
     BlockChange, Edit, EditPosition, EditRange, ObjectFile, PropertyOwner, Refusal, RevisionMark,
 };
 use super::Work;
+use super::moves::is_half;
 use super::order::{
     CELL, PARAGRAPH, ROW, ROW_PROPERTIES, RUN, TABLE, TABLE_CHILDREN, TABLE_EXCEPTIONS,
 };
@@ -229,6 +230,8 @@ impl Work<'_> {
             .part
             .children(parent)
             .position(|child| self.part.is(child, &namespace, local));
+        let held = own.and_then(|index| self.part.child(parent, index));
+        self.frees_moves |= held.is_some_and(|held| is_half(&self.part, held));
         let Some(markup) = markup else {
             if let Some(index) = own {
                 self.part.replace_children(parent, index..index + 1, "")?;
@@ -274,6 +277,9 @@ impl Work<'_> {
         };
         if !is_revision(&self.part, element) {
             return Err(Refusal::InvalidValue);
+        }
+        if let Some(name) = mark.move_name().filter(|_| is_half(&self.part, element)) {
+            self.moved.insert(element, name.to_owned());
         }
         self.part
             .set_attribute(element, Some(W), "author", &mark.author)?;

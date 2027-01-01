@@ -42,6 +42,10 @@ pub const ASVG: &str = "http://schemas.microsoft.com/office/drawing/2016/SVG/mai
 /// Extension URI of `a:ext` wrapping `<asvg:svgBlip>` inside `a:blip/a:extLst`.
 pub const SVG_BLIP_URI: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
 
+/// Word 2010's additions to DrawingML, such as the layers of a picture's artistic effects
+/// (`a14:imgLayer`).
+pub const A14: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
+
 /// VML, the older drawing markup of ECMA-376 Part 4, which `w:pict` and `w:object` hold.
 pub const V: &str = "urn:schemas-microsoft-com:vml";
 

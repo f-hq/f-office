@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    NodeKey, ParagraphElements, PropertyElement, SourceDocument, StoryKey, TextSpan,
+    MarkupText, NodeKey, ParagraphElements, PropertyElement, SourceDocument, StoryKey, TextSpan,
 };
 
-use crate::drawing::{FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, HeldObject, declared};
+use crate::drawing::{FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, HeldObject};
+use crate::moves::halves_of;
 use crate::stamp::{DELETED, INSERTED, Stamp, revision_value};
 use crate::stories::{Reading, keyed_object, object_parts, without_own_margins};
 
@@ -36,14 +37,19 @@ pub(crate) const OBJECT_CHARACTER: char = '\u{FFFC}';
 /// The elements that stand in the text as another character.
 const CHARACTERS: [(&str, char); 4] = [("tab", '\t'), ("ptab", '\t'), ("br", '\n'), ("cr", '\n')];
 
+/// The local name of the element that `markup` is; none for markup that does not read.
+pub(crate) fn element_name(markup: &str) -> Option<String> {
+    MarkupText::of(markup).map(|markup| markup.name().to_owned())
+}
+
 /// Whether the character `ch` stands for the object of the value `value`: a tab, a line break or
 /// the object replacement character, as the engine gives it. The mark of two equal objects beside
 /// each other also reaches the text that another person typed between them, which stands for none.
 pub(crate) fn stands_for(ch: char, value: &str) -> bool {
-    let markup = object_parts(value).1.trim_start_matches('<');
-    let name = markup.split([' ', '/', '>']).next().unwrap_or("");
-    let own = name.split_once(':').map_or(name, |(_, own)| own);
-    let known = CHARACTERS.iter().find(|(element, _)| *element == own);
+    let own = element_name(object_parts(value).1);
+    let known = CHARACTERS
+        .iter()
+        .find(|(element, _)| own.as_deref() == Some(*element));
     ch == known.map_or(OBJECT_CHARACTER, |(_, known)| *known)
 }
 
@@ -295,28 +301,31 @@ pub(crate) fn element_value(element: &PropertyElement, plain: bool) -> Option<St
 
 /// Whether the span `span` is the mark of a note.
 fn is_note_mark(span: &TextSpan) -> bool {
-    let name = span.object.as_deref().and_then(|markup| {
-        let name = markup.strip_prefix('<')?.split([' ', '/', '>']).next()?;
-        Some(name.rsplit(':').next().unwrap_or(name))
-    });
-    name.is_some_and(|name| NOTE_MARKS.contains(&name))
+    let name = span.object.as_deref().and_then(element_name);
+    name.is_some_and(|name| NOTE_MARKS.contains(&name.as_str()))
 }
 
-/// The value of an object of the markup `markup` with the stories `stories`, which is or holds
-/// the drawing `drawing` of `source`: its stories by their keys and the markup `shell` without
+/// The value of an object of the markup `markup` with the stories `stories`, which is the element
+/// `element` of `source`, or is or holds the drawing `drawing`: its stories by their keys and the markup `shell` without
 /// them, or the whole markup while a story has no key, which `reading` then keeps; its pictures
 /// by their names.
 fn object_value(
-    (source, drawing): (&SourceDocument, Option<NodeKey>),
+    (source, [drawing, element]): (&SourceDocument, [Option<NodeKey>; 2]),
     (markup, stories, shell): (&str, &[StoryKey], Option<&str>),
     reading: &Reading<'_>,
 ) -> String {
-    let named = |markup: &str| match (drawing, reading.pictures) {
-        (Some(drawing), Some(first)) => {
-            let markup = declared(markup, &own_scope(source, drawing));
+    let named = |markup: &str| match (drawing, element, reading.pictures) {
+        (Some(drawing), _, Some(first)) => {
+            let scope = own_scope(source, drawing);
+            let markup = MarkupText::of(markup)
+                .map_or_else(|| markup.to_owned(), |markup| markup.declared(&scope));
             reading
                 .media
                 .shared_markup((source, first), drawing, &markup)
+        }
+        // An older picture stands as the file writes it.
+        (None, Some(element), Some(first)) => {
+            (reading.media).shared_markup((source, first), element, markup)
         }
         _ => markup.to_owned(),
     };
@@ -372,7 +381,10 @@ fn span_marks(
         .collect();
     for (key, mark) in [(INSERTED, &span.inserted), (DELETED, &span.deleted)] {
         if let Some(mark) = mark.as_ref().filter(|_| !plain) {
-            marks.insert(key.to_owned(), revision_value(&Stamp::shown(mark), None));
+            marks.insert(
+                key.to_owned(),
+                revision_value(&reading.moves.stamp(mark), None),
+            );
         }
     }
     if let Some(link) = &span.link {
@@ -391,7 +403,7 @@ fn span_marks(
         );
         marks.insert(
             OBJECT.to_owned(),
-            object_value((source, span.drawing), object, reading),
+            object_value((source, [span.drawing, span.element]), object, reading),
         );
     }
     marks
@@ -407,7 +419,11 @@ fn property_keys(
     let keyed = |prefix: &str, elements: &[PropertyElement]| {
         elements
             .iter()
-            .filter_map(|element| {
+            .zip(halves_of(elements, reading))
+            .filter_map(|(element, half)| {
+                if let Some((name, value)) = half {
+                    return Some((format!("{prefix}{name}"), value));
+                }
                 let mut value = element_value(element, reading.plain)?;
                 if element.name.ends_with(SECTION) {
                     value = without_own_margins(&value, reading.margins);
@@ -449,7 +465,7 @@ fn floating_keys(
             if let Some(mark) = mark.as_ref().filter(|_| !reading.plain) {
                 found.insert(
                     format!("{key}{name}"),
-                    revision_value(&Stamp::shown(mark), None),
+                    revision_value(&reading.moves.stamp(mark), None),
                 );
             }
         }
@@ -458,7 +474,7 @@ fn floating_keys(
             object.stories.as_slice(),
             object.shell.as_deref(),
         );
-        let value = object_value((source, Some(object.drawing)), markup, reading);
+        let value = object_value((source, [Some(object.drawing), None]), markup, reading);
         found.insert(key, value);
     }
     found

@@ -4,6 +4,7 @@
 mod cases;
 mod commenter;
 mod definitions;
+mod moves;
 mod objects;
 mod random;
 mod regressions;
@@ -18,8 +19,8 @@ use std::fmt::Write as _;
 
 use f_office::transaction::{
     Affinity, Block, Commit, DefinitionKey, Edit, EditPosition, EditRange, HistoryMode, NewTable,
-    NodeKey, ObjectMarkup, PropertyElement, Refusal, RunProperty, SourceDocument, StoryKey,
-    ThreadComment,
+    NodeKey, ObjectMarkup, ObjectPart, PropertyElement, Refusal, RunProperty, SourceDocument,
+    StoryKey, ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
@@ -28,8 +29,8 @@ use loro::LoroValue;
 
 use crate::content::{NOTE_SEPARATOR, Paragraph, paragraph_of};
 use crate::doc::open_source;
-use crate::drawing::undeclared;
 use crate::media::{FirstPictures, Media};
+use crate::moves::MoveNames;
 use crate::stories::Reading;
 use crate::{Attribution, CollabDoc, CollabError, CollabHost};
 
@@ -432,6 +433,7 @@ pub(super) fn dump_stories(source: &SourceDocument) -> String {
     out.push_str(&margins.concat());
     let section = crate::stories::last_section(source, &BTreeSet::new());
     writeln!(out, "last section {section}").unwrap();
+    out.push_str(&dump_moves(source));
     for story in source.stories() {
         if matches!(story, StoryKey::TextBox(_)) && seen.insert(story) {
             out.push_str("text box\n");
@@ -446,6 +448,34 @@ pub(super) fn dump_stories(source: &SourceDocument) -> String {
     out
 }
 
+/// The moves of which the text of the body of `source` and its tables holds halves, each by its
+/// place in the order in which the text names them.
+fn dump_moves(source: &SourceDocument) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut out = String::from("moves");
+    for paragraph in source.paragraphs() {
+        if paragraph.part() != 0 {
+            continue;
+        }
+        let elements = source.paragraph_elements(paragraph).unwrap();
+        let text = elements.spans.into_iter();
+        let marks = text.flat_map(|span| [span.inserted, span.deleted]);
+        let marks = marks.chain(elements.mark.into_iter().map(|one| one.revision));
+        for name in marks.filter_map(|mark| mark?.moved) {
+            let at = names.iter().position(|known| *known == name);
+            let at = at.unwrap_or_else(|| {
+                names.push(name);
+                names.len() - 1
+            });
+            // Two copies may cut the text of a half into runs of their own.
+            if !out.ends_with(&format!(" {at}")) {
+                write!(out, " {at}").unwrap();
+            }
+        }
+    }
+    out + "\n"
+}
+
 /// The comment threads of `source` whose text the body holds, in one order.
 pub(super) fn dump_comments(source: &SourceDocument) -> String {
     let place = |at: EditPosition| {
@@ -453,7 +483,11 @@ pub(super) fn dump_comments(source: &SourceDocument) -> String {
         (text.text().to_owned(), at.offset)
     };
     let said = |comment: &ThreadComment| {
-        format!("{} {:?} {:?}", comment.author, comment.date, comment.text)
+        let key = comment.key();
+        format!(
+            "{} {:?} {:?} {key}",
+            comment.author, comment.date, comment.text
+        )
     };
     let mut threads: Vec<String> = source
         .comment_threads()
@@ -484,6 +518,21 @@ pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph 
         .chain(boxes)
         .filter_map(|story| Some((story.element()?, "story".to_owned())))
         .collect();
+    // So are the names of the moves, whose order [`dump_moves`] tells.
+    let revisions = elements
+        .spans
+        .iter()
+        .flat_map(|span| [&span.inserted, &span.deleted]);
+    let marks = elements.mark.iter().map(|element| &element.revision);
+    let boxed = elements
+        .floating
+        .iter()
+        .flat_map(|one| [&one.inserted, &one.deleted]);
+    let moves = revisions
+        .chain(marks)
+        .chain(boxed)
+        .filter_map(|mark| Some((mark.as_ref()?.moved.clone()?, "move".to_owned())))
+        .collect();
     let read_with = |floating: &HashMap<NodeKey, String>| {
         let reading = Reading {
             plain: false,
@@ -491,6 +540,7 @@ pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph 
             stories: &names,
             margins: &BTreeSet::new(),
             unknown: RefCell::default(),
+            moves: MoveNames::new(&moves),
             floating,
             unnamed: RefCell::default(),
             pictures: Some(&FirstPictures::new()),
@@ -530,13 +580,8 @@ fn in_one_order(value: &mut String) {
         None => (String::new(), value.as_str()),
     };
     if let Some(read) = ObjectMarkup::of(markup) {
-        let markup = undeclared(&read.markup());
-        let (start, named) = markup.split_once("docPr").unwrap();
-        let number = named
-            .split_once(" id=\"")
-            .and_then(|(_, rest)| rest.split_once('"'));
-        let named = named.replace(&format!(" id=\"{}\"", number.unwrap_or_default().0), "");
-        *value = format!("{keys}{start}docPr{named}");
+        let parts = ObjectPart::ALL.map(|part| read.value(part));
+        *value = format!("{keys}{}{parts:?}", read.undeclared_shell());
     }
 }
 
@@ -808,8 +853,8 @@ impl SourceHost for Refusing {
         SourceHost::set_own_tracking(&mut self.source, on);
     }
 
-    fn set_first_list_id(&mut self, first: Option<u32>) {
-        SourceHost::set_first_list_id(&mut self.source, first);
+    fn set_first_new_id(&mut self, first: Option<u32>) {
+        SourceHost::set_first_new_id(&mut self.source, first);
     }
 
     fn set_markup_mode(&mut self, mode: f_office::MarkupMode) -> Result<Commit, Self::Failure> {

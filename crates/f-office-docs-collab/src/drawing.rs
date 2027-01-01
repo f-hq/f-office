@@ -6,8 +6,6 @@
 //! change; the bridge reads the two together as one markup. Beside a floating drawing stand the
 //! tracked changes that inserted and deleted it.
 
-use std::fmt::Write as _;
-
 use f_office::transaction::{ObjectMarkup, ObjectPart};
 
 use crate::content::{Marks, NOTE_SEPARATOR, OBJECT};
@@ -77,6 +75,12 @@ pub(crate) fn is_drawing_key(key: &str) -> bool {
 /// Whether the key `key` of a property of a paragraph belongs to a floating drawing.
 pub(crate) fn is_floating_key(key: &str) -> bool {
     key.starts_with(FLOATING_KEY)
+}
+
+/// Whether the key `key` is that of the floating drawing of the key `drawing`, or says something of
+/// it.
+pub(crate) fn is_drawing_of(key: &str, drawing: &str) -> bool {
+    key.split_once(PART_SEPARATOR).map_or(key, |(own, _)| own) == drawing
 }
 
 /// Whether the key `key` of a property is that of a floating drawing itself.
@@ -155,46 +159,6 @@ pub(crate) fn fold(marks: &mut Marks) {
     }
 }
 
-/// The markup `markup` without the declarations of namespaces, which say where it stood and not
-/// what it is.
-pub(crate) fn undeclared(markup: &str) -> String {
-    let mut out = String::with_capacity(markup.len());
-    let mut rest = markup;
-    while let Some(at) = rest.find(" xmlns") {
-        let (before, own) = rest.split_at(at);
-        out.push_str(before);
-        let end = own.find('=').and_then(|equals| {
-            let quote = own.get(equals + 1..)?.chars().next()?;
-            let value = own.get(equals + 2..)?;
-            Some(equals + 2 + value.find(quote)? + 1)
-        });
-        rest = own.get(end.unwrap_or(own.len())..).unwrap_or("");
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The markup `markup`, which stands where the prefixes `scope` have their namespaces, with a
-/// declaration of each that it uses and does not declare, so that it reads anywhere else.
-pub(crate) fn declared(markup: &str, scope: &[(String, String)]) -> String {
-    let Some(end) = markup.find(|ch: char| ch.is_whitespace() || matches!(ch, '/' | '>')) else {
-        return markup.to_owned();
-    };
-    let tag = markup.split('>').next().unwrap_or("");
-    let (name, rest) = markup.split_at(end);
-    let mut out = name.to_owned();
-    for (prefix, uri) in scope {
-        let used = [format!("<{prefix}:"), format!(" {prefix}:")]
-            .iter()
-            .any(|start| markup.contains(start.as_str()));
-        if used && !tag.contains(&format!("xmlns:{prefix}=")) {
-            let _ = write!(out, " xmlns:{prefix}=\"{uri}\"");
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// The parts by which the drawing of the value `new` differs from that of the value `old`, with
 /// their values in `new`: none when the two differ in more than their parts, so that one is not
 /// the other after an edit of its parts.
@@ -203,8 +167,7 @@ pub(crate) fn changed_parts(old: &str, new: &str) -> Option<Vec<(ObjectPart, Str
         return Some(Vec::new());
     }
     let (old, new) = (Value::of(old)?, Value::of(new)?);
-    let same = old.object.shell() == new.object.shell()
-        || undeclared(old.object.shell()) == undeclared(new.object.shell());
+    let same = old.object.undeclared_shell() == new.object.undeclared_shell();
     if old.keys != new.keys || !same {
         return None;
     }
@@ -235,7 +198,7 @@ pub(crate) struct HeldObject {
 impl HeldObject {
     pub(crate) fn new(value: String) -> Self {
         let shell = Value::of(&value).map(|read| {
-            let shell = undeclared(read.object.shell());
+            let shell = read.object.undeclared_shell();
             format!("{}{NOTE_SEPARATOR}{shell}", read.keys)
         });
         Self { value, shell }
@@ -291,9 +254,9 @@ pub(crate) fn changes(key: &str, stored: &Marks, wanted: Option<&str>) -> Vec<Ch
 
 #[cfg(test)]
 mod tests {
-    use f_office::transaction::ObjectPart;
+    use f_office::transaction::{MarkupText, ObjectPart};
 
-    use super::{HeldObject, changed_parts, changes, declared, fold, part_key, same};
+    use super::{HeldObject, changed_parts, changes, fold, part_key, same};
     use crate::content::{Marks, OBJECT};
 
     /// An inline picture of the size `size` with the description `alt`.
@@ -335,13 +298,14 @@ mod tests {
         let scope = [("wp", "u:wp"), ("w", "u:w"), ("a", "u:a"), ("x", "u:x")]
             .map(|(prefix, uri)| (prefix.to_owned(), uri.to_owned()));
         let own = picture(5, "a > b");
-        let whole = declared(&own, &scope);
+        let declared = |markup: &str| MarkupText::of(markup).unwrap().declared(&scope);
+        let whole = declared(&own);
         assert!(
             whole.starts_with(
                 r#"<w:drawing xmlns:wp="u:wp" xmlns:w="u:w" xmlns:a="u:a"><wp:inline>"#
             )
         );
-        assert_eq!(declared(&whole, &scope), whole);
+        assert_eq!(declared(&whole), whole);
         assert!(same(&own, &whole));
         assert_eq!(HeldObject::new(own), HeldObject::new(whole));
     }

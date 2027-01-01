@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use f_office_xml::{NodeKey, XmlPart};
+use f_office_xml::{NodeKey, XmlPart, escaped};
 
+use super::revise::HOLDERS;
 use super::revisions::{RevisionStamp, prefix, track_attrs};
 use super::tracked::MarkChange;
-use super::{Work, first_key, joins};
+use super::{Work, joins};
 use crate::ns::W;
 use crate::source_tree::SourceTree;
 use crate::transaction::markup::{check_unlocked, index_in_parent, next_block, w_child};
@@ -43,12 +44,27 @@ impl Half {
     }
 }
 
-/// The tracked changes and the marks of the ranges of one move, in the order of the part.
+/// One half of a move: its tracked changes and the marks of its range, in the order of the text.
+#[derive(Debug, Default)]
+struct HalfMove {
+    changes: Vec<NodeKey>,
+    markers: Vec<NodeKey>,
+}
+
+/// The two halves of a move.
 #[derive(Debug, Default)]
 struct Move {
-    from: BTreeSet<NodeKey>,
-    to: BTreeSet<NodeKey>,
-    markers: Vec<NodeKey>,
+    from: HalfMove,
+    to: HalfMove,
+}
+
+impl Move {
+    const fn half(&mut self, half: Half) -> &mut HalfMove {
+        match half {
+            Half::From => &mut self.from,
+            Half::To => &mut self.to,
+        }
+    }
 }
 
 /// The elements in `node` in the order of the text: the mark of a paragraph, which its
@@ -61,8 +77,13 @@ fn in_text_order(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
     children
 }
 
-/// The moves of `part` by the names of their ranges.
-fn moves(part: &XmlPart, root: NodeKey) -> BTreeMap<String, Move> {
+/// The moves of `part` by the names of their ranges; a tracked change of `marked` belongs to the
+/// move that it says, whatever range holds it.
+fn moves(
+    part: &XmlPart,
+    root: NodeKey,
+    marked: &BTreeMap<NodeKey, String>,
+) -> BTreeMap<String, Move> {
     let mut found: BTreeMap<String, Move> = BTreeMap::new();
     // The open ranges: the half, the ID that its two marks share, and its name.
     let mut open: Vec<(Half, String, String)> = Vec::new();
@@ -74,32 +95,54 @@ fn moves(part: &XmlPart, root: NodeKey) -> BTreeMap<String, Move> {
                 let id = part.attribute(node, Some(W), "id");
                 id.unwrap_or_default().to_owned()
             };
+            let mut marker = |name: String| {
+                let one = found.entry(name).or_default();
+                one.half(half).markers.push(node);
+            };
             if part.is(node, W, start) {
                 let name = part.attribute(node, Some(W), "name").unwrap_or_default();
                 open.push((half, id(), name.to_owned()));
-                found.entry(name.to_owned()).or_default().markers.push(node);
+                marker(name.to_owned());
             } else if part.is(node, W, end) {
                 let id = id();
                 if let Some(at) = open
                     .iter()
                     .rposition(|(of, own, _)| *of == half && *own == id)
                 {
-                    let (_, _, name) = open.remove(at);
-                    found.entry(name).or_default().markers.push(node);
+                    marker(open.remove(at).2);
                 }
-            } else if part.is(node, W, change)
-                && let Some((_, _, name)) = open.iter().rev().find(|(of, _, _)| *of == half)
-            {
-                let one = found.entry(name.clone()).or_default();
-                match half {
-                    Half::From => one.from.insert(node),
-                    Half::To => one.to.insert(node),
-                };
+            } else if part.is(node, W, change) {
+                let around = open.iter().rev().find(|(of, _, _)| *of == half);
+                let name = marked.get(&node).or(around.map(|(_, _, name)| name));
+                if let Some(name) = name {
+                    let one = found.entry(name.clone()).or_default();
+                    one.half(half).changes.push(node);
+                }
             }
         }
         stack.extend(in_text_order(part, node).into_iter().rev());
     }
     found
+}
+
+/// The name of the move of each tracked change of `part` that is a half of one.
+pub(in crate::transaction) fn move_names(part: &XmlPart) -> BTreeMap<NodeKey, String> {
+    let Ok(root) = part.root_element() else {
+        return BTreeMap::new();
+    };
+    let mut names = BTreeMap::new();
+    for (name, one) in moves(part, root, &BTreeMap::new()) {
+        let changes = one.from.changes.into_iter().chain(one.to.changes);
+        names.extend(changes.map(|node| (node, name.clone())));
+    }
+    names
+}
+
+/// Whether `node` is a half of a move.
+pub(in crate::transaction) fn is_half(part: &XmlPart, node: NodeKey) -> bool {
+    [Half::From, Half::To]
+        .iter()
+        .any(|half| part.is(node, W, half.names()[0]))
 }
 
 impl Work<'_> {
@@ -131,6 +174,7 @@ impl Work<'_> {
         // The copy first: its marks move no place of the text.
         self.mark_half(Half::To, to, (&mark, &name))?;
         self.mark_half(Half::From, from, (&mark, &name))?;
+        self.settle_moves()?;
         Ok(to)
     }
 
@@ -192,8 +236,8 @@ impl Work<'_> {
         Ok(start..end)
     }
 
-    /// Makes the content of `range` the half `half` of the move `name` by `mark`: its runs, the
-    /// marks of the paragraphs that it runs over, and the marks of the range around them.
+    /// Makes the content of `range` the half `half` of the move `name` by `mark`: its runs and the
+    /// marks of the paragraphs that it runs over.
     fn mark_half(
         &mut self,
         half: Half,
@@ -203,7 +247,6 @@ impl Work<'_> {
         let [local, _, _] = half.names();
         let paragraphs = self.range_paragraphs(range)?;
         let last = paragraphs.len().saturating_sub(1);
-        let mut holders = Vec::new();
         for (at, &paragraph) in paragraphs.iter().enumerate() {
             check_unlocked(&self.part, paragraph)?;
             let bytes = self.bytes_in(range, paragraph)?;
@@ -214,11 +257,18 @@ impl Work<'_> {
                 }
                 let runs = self.runs_of_range(paragraph, &bytes)?;
                 for stretch in self.stretches_of(&runs) {
-                    holders.extend(self.wrap(&stretch, local, mark)?);
+                    let change = self.wrap(&stretch, local, mark)?;
+                    let change = change.map(|change| (change, name.to_owned()));
+                    self.moved.extend(change);
                 }
             }
             if at < last {
                 self.track_mark(paragraph, half.mark())?;
+                let change = w_child(&self.part, paragraph, "pPr")
+                    .and_then(|properties| w_child(&self.part, properties, "rPr"))
+                    .and_then(|properties| w_child(&self.part, properties, local));
+                let change = change.map(|change| (change, name.to_owned()));
+                self.moved.extend(change);
             }
             // A view without the deleted text loses what moved away.
             let hidden = length.saturating_sub(self.text_map(paragraph)?.text().len());
@@ -230,52 +280,108 @@ impl Work<'_> {
                     .record(BlockChange::Changed { node: paragraph });
             }
         }
-        self.mark_ends(half, &paragraphs, &holders, (mark, name))
+        Ok(())
     }
 
-    /// Puts the marks of the range `name` of the half `half` around its tracked changes
-    /// `holders` in `paragraphs`, up to the start of the last paragraph when the range goes
-    /// over the mark before it.
-    fn mark_ends(
+    /// Puts the marks of the ranges of the moves around the tracked changes that the edits made
+    /// halves of them ([`Work::moved`]), in the part at work, and takes away the marks around
+    /// those that an edit freed of their last one.
+    pub(super) fn settle_moves(&mut self) -> Result<(), Refusal> {
+        let marked = std::mem::take(&mut self.moved);
+        let freed = std::mem::take(&mut self.frees_moves);
+        if marked.is_empty() && !freed {
+            return Ok(());
+        }
+        let named: BTreeSet<&String> = marked.values().collect();
+        let found = moves(&self.part, self.part.root_element()?, &marked);
+        for (name, one) in found {
+            for (half, one) in [(Half::From, one.from), (Half::To, one.to)] {
+                let is_left = one.changes.is_empty()
+                    && one.markers.iter().any(|marker| {
+                        let paragraph = self.paragraph_of(*marker);
+                        paragraph.is_some_and(|node| {
+                            self.changes
+                                .blocks
+                                .iter()
+                                .any(|change| change.node() == node)
+                        })
+                    });
+                if !named.contains(&name) && !is_left {
+                    continue;
+                }
+                for marker in one.markers {
+                    self.record_paragraph_of(marker);
+                    self.remove(marker)?;
+                }
+                if let (Some(first), Some(last)) = (one.changes.first(), one.changes.last()) {
+                    self.mark_range(half, (*first, *last), &name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts the marks of the range `name` of the half `half` around its tracked changes from
+    /// `first` to `last`. That of a paragraph's mark stands between the paragraph's content and
+    /// the next paragraph's.
+    fn mark_range(
         &mut self,
         half: Half,
-        paragraphs: &[NodeKey],
-        holders: &[NodeKey],
-        (mark, name): (&RevisionMark, &str),
+        (first, last): (NodeKey, NodeKey),
+        name: &str,
     ) -> Result<(), Refusal> {
-        let (Some(&first), Some(&last)) = (paragraphs.first(), paragraphs.last()) else {
-            return Ok(());
-        };
         let [_, start, end] = half.names();
         let w = prefix(&self.part, first).map_err(|_| Refusal::NotEditable)?;
         let id = (self.numbers.take_annotation()).ok_or(Refusal::NoFreeNumber)?;
         let stamp = RevisionStamp {
-            author: &mark.author,
-            date: mark.date.as_deref(),
+            author: self
+                .part
+                .attribute(first, Some(W), "author")
+                .unwrap_or_default(),
+            date: self.part.attribute(first, Some(W), "date"),
         };
-        let within = |work: &Self, node: NodeKey, paragraph: NodeKey| {
-            let mut at = Some(node);
-            while let Some(of) = at.filter(|of| *of != paragraph) {
-                at = work.part.parent(of);
-            }
-            at.is_some()
+        let attributes = track_attrs(&w, id, stamp);
+        let markup = format!(
+            r#"<{w}:{start} {attributes} {w}:name="{}"/>"#,
+            escaped(name)
+        );
+        let (parent, index) = match self.marked_paragraph(first) {
+            Some(paragraph) => (paragraph, self.part.child_count(paragraph)),
+            None => self.place_of(self.outermost_change(first), false)?,
         };
-        let closing = holders.last().copied();
-        let (parent, index) = match closing.filter(|node| within(self, *node, last)) {
-            Some(node) => self.place_of(node, true)?,
-            None => (last, self.properties_count(last)),
+        self.part.replace_children(parent, index..index, &markup)?;
+        self.record_paragraph_of(parent);
+        let (parent, index) = match self.marked_paragraph(last) {
+            Some(paragraph) => match next_block(&self.part, paragraph) {
+                Some(next) if self.part.is(next, W, "p") => (next, self.properties_count(next)),
+                _ => (paragraph, self.part.child_count(paragraph)),
+            },
+            None => self.place_of(self.outermost_change(last), true)?,
         };
         let markup = format!(r#"<{w}:{end} {w}:id="{id}"/>"#);
         self.part.replace_children(parent, index..index, &markup)?;
-        let opening = holders.first().copied();
-        let (parent, index) = match opening.filter(|node| within(self, *node, first)) {
-            Some(node) => self.place_of(node, false)?,
-            None => (first, self.part.child_count(first)),
-        };
-        let attributes = track_attrs(&w, id, stamp);
-        let markup = format!(r#"<{w}:{start} {attributes} {w}:name="{name}"/>"#);
-        let keys = self.part.replace_children(parent, index..index, &markup)?;
-        first_key(&keys).map(|_| ())
+        self.record_paragraph_of(parent);
+        Ok(())
+    }
+
+    /// The paragraph whose mark the tracked change `change` holds, when it stands in the
+    /// properties of one.
+    fn marked_paragraph(&self, change: NodeKey) -> Option<NodeKey> {
+        let properties = self.part.parent(change)?;
+        let is_mark = self.part.is(properties, W, "rPr");
+        is_mark.then(|| self.paragraph_of(change)).flatten()
+    }
+
+    /// The outermost of the tracked changes that stand in each other around `change`.
+    fn outermost_change(&self, change: NodeKey) -> NodeKey {
+        let mut outer = change;
+        while let Some(parent) = self.part.parent(outer).filter(|parent| {
+            let mut holders = HOLDERS.iter();
+            holders.any(|local| self.part.is(*parent, W, local))
+        }) {
+            outer = parent;
+        }
+        outer
     }
 
     /// The parent of `node` and the index before it, or after it for `after`.
@@ -289,22 +395,20 @@ impl Work<'_> {
     /// changes of its other half and the marks of its ranges.
     pub(super) fn other_halves(&self, found: &BTreeSet<NodeKey>) -> (Vec<NodeKey>, Vec<NodeKey>) {
         let (mut others, mut markers) = (Vec::new(), Vec::new());
-        let holds_move = found.iter().any(|node| {
-            [Half::From, Half::To]
-                .iter()
-                .any(|half| self.part.is(*node, W, half.names()[0]))
-        });
+        let holds_move = found.iter().any(|node| is_half(&self.part, *node));
         let Some(root) = self.part.root_element().ok().filter(|_| holds_move) else {
             return (others, markers);
         };
-        for one in moves(&self.part, root).into_values() {
-            let taken = |half: &BTreeSet<NodeKey>| !half.is_empty() && half.is_subset(found);
-            if one.from.is_empty() || one.to.is_empty() {
+        for Move { from, to } in moves(&self.part, root, &BTreeMap::new()).into_values() {
+            if from.changes.is_empty() || to.changes.is_empty() {
                 continue;
             }
-            if taken(&one.from) || taken(&one.to) {
-                others.extend(one.from.union(&one.to).filter(|node| !found.contains(node)));
-                markers.extend(one.markers);
+            let taken = |half: &HalfMove| half.changes.iter().all(|node| found.contains(node));
+            if taken(&from) || taken(&to) {
+                let changes: BTreeSet<NodeKey> =
+                    from.changes.into_iter().chain(to.changes).collect();
+                others.extend(changes.into_iter().filter(|node| !found.contains(node)));
+                markers.extend(from.markers.into_iter().chain(to.markers));
             }
         }
         (others, markers)

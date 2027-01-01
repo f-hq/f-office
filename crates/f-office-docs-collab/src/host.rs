@@ -25,23 +25,23 @@ use crate::stamp::{Attribution, public_name};
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
 const SKIPPED_STEPS: usize = 64;
 
-/// The binary digits of the count of the IDs of the block of list IDs of each copy.
-const LIST_BLOCK_BITS: u32 = 10;
+/// The binary digits of the count of the IDs of the block of new IDs of each copy.
+const ID_BLOCK_BITS: u32 = 10;
 
-/// The count of the IDs of the block of list IDs of each copy, 1024.
-const LIST_BLOCK: u32 = 1 << LIST_BLOCK_BITS;
+/// The count of the IDs of the block of new IDs of each copy, 1024.
+const ID_BLOCK: u32 = 1 << ID_BLOCK_BITS;
 
-/// The count of the blocks of list IDs, so that every ID of the last block stays below 2^31,
+/// The count of the blocks of new IDs, so that every ID of the last block stays below 2^31,
 /// above which a 32-bit signed number cannot hold it.
-const LIST_BLOCKS: u64 = (1 << (31 - LIST_BLOCK_BITS)) - 1;
+const ID_BLOCKS: u64 = (1 << (31 - ID_BLOCK_BITS)) - 1;
 
-/// The first ID of the lists and the abstract lists that the copy of the actor `actor` adds:
-/// the start of a block of [`LIST_BLOCK`] IDs that the actor picks, so that copies that add
-/// lists at the same time, also offline, take IDs of their own. Two copies share a block only
+/// The first ID of the lists, the abstract lists and the comments that the copy of `actor` adds:
+/// the start of a block of [`ID_BLOCK`] IDs that the actor picks, so that copies that add
+/// them at the same time, also offline, take IDs of their own. Two copies share a block only
 /// when their actors leave one remainder.
-fn first_list_id(actor: u64) -> u32 {
-    let block = u32::try_from(actor % LIST_BLOCKS).unwrap_or(0);
-    1 + block * LIST_BLOCK
+fn first_new_id(actor: u64) -> u32 {
+    let block = u32::try_from(actor % ID_BLOCKS).unwrap_or(0);
+    1 + block * ID_BLOCK
 }
 
 /// The source host `H` as the bridge drives it: the bridge reads and edits the text that shows
@@ -129,7 +129,7 @@ impl<H: SourceHost> CollabHost<H> {
     /// engine's refusals.
     pub fn join(mut host: H, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
         host.set_own_tracking(false);
-        host.set_first_list_id(Some(first_list_id(doc.actor())));
+        host.set_first_new_id(Some(first_new_id(doc.actor())));
         let base = doc.base_docx()?;
         let mut bridge = {
             let shown = host.source().shown();
@@ -754,8 +754,8 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
 
     /// Sets the first ID of the copy's lists in place of the one that the copy took from its
     /// actor when it joined.
-    fn set_first_list_id(&mut self, first: Option<u32>) {
-        self.host.set_first_list_id(first);
+    fn set_first_new_id(&mut self, first: Option<u32>) {
+        self.host.set_first_new_id(first);
     }
 
     fn heading_sections(&self) -> Vec<HeadingSection> {

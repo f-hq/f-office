@@ -8,6 +8,7 @@
 //! hold before it and after it. A change of anything else is none that a commenter makes. What
 //! the operations of the update write is read too, where another operation wins over them.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,18 +24,20 @@ use loro::{
 use crate::CollabError;
 use crate::attributions::changes_since;
 use crate::comments::{
-    CommentContent, RANGE, RESOLVED, comment_of_key, is_content_key, key_of, range_at,
+    CommentContent, RANGE, RESOLVED, comment_of_key, is_content_key, is_paragraph_id, key_of,
+    range_at,
 };
 use crate::content::{
     LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
-    stands_for,
+    element_name, stands_for,
 };
 use crate::delta::{keys_of, path_keys};
 use crate::doc::{is_first_actor, is_raise};
 use crate::drawing::{is_drawing_key, is_floating_key};
+use crate::moves::is_copy_id;
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
-    RUN_REVISION, Stamp, is_revision_key, revision_of,
+    RUN_REVISION, Stamp, each_revision, is_revision_key, revision_of,
 };
 use crate::store::{
     BODY, BODY_PARAGRAPHS, COMMENTS, META, STORIES, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES,
@@ -141,13 +144,11 @@ fn brings(
 }
 
 /// Whether the mark `value` of a character says that it stands for a picture, a shape or another
-/// graphic.
+/// graphic, or for something that does not read.
 fn is_graphic(value: Option<&LoroValue>) -> bool {
     const GRAPHICS: [&str; 4] = ["drawing", "pict", "object", "AlternateContent"];
     string_of(value).is_some_and(|value| {
-        let markup = object_parts(&value).1.trim_start_matches('<');
-        let name = markup.split([' ', '/', '>']).next().unwrap_or("");
-        GRAPHICS.contains(&name.rsplit(':').next().unwrap_or(name))
+        element_name(object_parts(&value).1).is_none_or(|name| GRAPHICS.contains(&name.as_str()))
     })
 }
 
@@ -450,6 +451,9 @@ struct Check<'a> {
     /// one in the room made.
     imported: &'a HashSet<(String, String)>,
     looks: Looks,
+    /// The IDs of the moves of which another person's tracked change, or one of the first
+    /// version, is a half.
+    others_moves: OnceCell<HashSet<String>>,
 }
 
 impl Check<'_> {
@@ -461,8 +465,33 @@ impl Check<'_> {
                 stamp.attribution() == *self.actor
                     && xml.is_some() == property
                     && is_written(&stamp)
+                    && self.is_own_move(&stamp)
             })
         })
+    }
+
+    /// Whether the tracked change of the stamp `stamp` is no half of a move, or a half of one of
+    /// the commenter's own: a review of one half takes the other one too, so that a half of
+    /// another person's move would take effect with theirs.
+    fn is_own_move(&self, stamp: &Stamp) -> bool {
+        let Some(id) = &stamp.moved else {
+            return true;
+        };
+        let others = self.others_moves.get_or_init(|| {
+            let mut found = HashSet::new();
+            for doc in [self.before, self.after] {
+                each_revision(doc, &mut |key, value, _| {
+                    if let Some((stamp, _)) = revision_of(value)
+                        && let Some(id) = stamp.moved.clone()
+                        && !self.is_own(&stamp.attribution(), key, value)
+                    {
+                        found.insert(id);
+                    }
+                });
+            }
+            found
+        });
+        !stamp.date.is_empty() && is_copy_id(id) && !others.contains(id)
     }
 
     /// Whether what `found` signed and the document holds as the value `value` of `key` is the
@@ -978,9 +1007,17 @@ impl Check<'_> {
         let content = match (&old, &new) {
             (None, None) => false,
             (Some(old), None) => own(old) && !maps.iter().any(|map| self.answered(map, id)),
-            (None, Some(new)) => self.writes(new) && is_answer(new_map, new),
+            (None, Some(new)) => {
+                self.writes(new)
+                    && is_answer(new_map, new)
+                    && has_own_paragraph_id(new_map, id, new)
+            }
             (Some(old), Some(new)) => {
-                old == new || (own(old) && self.writes(new) && old.parent() == new.parent())
+                old == new
+                    || (own(old)
+                        && self.writes(new)
+                        && old.parent() == new.parent()
+                        && old.paragraph_id() == new.paragraph_id())
             }
         };
         let ranged = self.marks_the_same(old_map, new_map, id)
@@ -1083,6 +1120,22 @@ fn is_answer(map: &LoroMap, content: &CommentContent) -> bool {
     content.parent().is_none_or(|parent| {
         is_content_key(parent)
             && matches!(content_at(map, parent), Ok(Some(parent)) if parent.parent().is_none())
+    })
+}
+
+/// Whether the comment `id` of `map`, whose content is `content`, says a paragraph ID that no other
+/// comment of `map` says, or none: what is kept beside a comment is found by it.
+fn has_own_paragraph_id(map: &LoroMap, id: &str, content: &CommentContent) -> bool {
+    content.paragraph_id().is_none_or(|own| {
+        is_paragraph_id(own)
+            && crate::store::string_values(map)
+                .iter()
+                .filter(|(key, _)| is_content_key(key) && *key != id)
+                .filter_map(|(_, value)| CommentContent::parse(value))
+                .all(|other| {
+                    let other = other.paragraph_id();
+                    !other.is_some_and(|other| other.eq_ignore_ascii_case(own))
+                })
     })
 }
 
@@ -1245,6 +1298,7 @@ pub(crate) fn is_commenter_update(
         actor,
         imported,
         looks: Looks::default(),
+        others_moves: OnceCell::new(),
     };
     let tables = (before.get_map(TABLES), copy.get_map(TABLES));
     let fills =

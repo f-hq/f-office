@@ -16,6 +16,7 @@ mod formatting;
 mod history;
 pub(crate) mod lower;
 mod markup;
+mod markup_text;
 mod navigation;
 mod object_files;
 mod object_markup;
@@ -29,7 +30,7 @@ pub(crate) mod styles;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -54,6 +55,7 @@ pub use lower::clipboard::{Fragment, PasteFormat};
 pub use lower::definitions::BuiltInStyle;
 pub use lower::format::{FirstLine, FontSlot, ParagraphProperty, RunProperty, TabStopKind};
 pub use lower::lists::{LevelDefinition, ListDefinition, ListPlace};
+pub use lower::numbers::named_number;
 pub use lower::people::{PersonEntry, WordAccount};
 pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
@@ -61,6 +63,7 @@ pub use lower::shared_definitions::DefinitionKey;
 pub use lower::table::{
     CellAlignment, CellBlock, CellBorderSides, CellProperty, NewTable, TableFit, TablePart,
 };
+pub use markup_text::MarkupText;
 pub use object_files::PictureFile;
 pub use object_markup::{ObjectMarkup, ObjectPart};
 pub use objects::{
@@ -774,6 +777,16 @@ pub enum Edit {
         /// The date of the reply, as `w:date` holds it, when the caller gives one.
         date: Option<String>,
     },
+    /// Gives the comment or the reply `comment`, which an earlier edit added, the paragraph ID
+    /// `paragraph_id` of the same comment in another copy of the document
+    /// ([`ThreadComment::key`]), and its replies that of their parent. An ID that another
+    /// paragraph has is refused.
+    SetCommentParagraphId {
+        /// The ID (`w:id`) of the comment.
+        comment: String,
+        /// The paragraph ID (`w14:paraId`), eight hexadecimal digits.
+        paragraph_id: String,
+    },
     /// Marks the thread of the comment `comment` resolved, or open again, as Word's Resolve
     /// and Reopen commands do (`w15:done`).
     ResolveComment {
@@ -1370,11 +1383,14 @@ pub struct SourceDocument {
     /// whatever the switch of its settings part says (**Own tracking**).
     own_tracking: bool,
     /// The first ID of the lists and the abstract lists that the source's edits add, when they
-    /// take IDs of the source's own ([`Self::set_first_list_id`]).
+    /// take IDs of the source's own ([`Self::set_first_new_id`]).
     first_list_id: Option<u32>,
     /// Cached body section layout for O(1) `page_setup` queries across repeated single-paragraph
     /// edits in large documents; cleared whenever any edit can change section breaks or setup.
     sections: std::cell::RefCell<Option<query::SectionCache>>,
+    /// The names of the moves of the tracked changes of the parts last asked for them, each with
+    /// the version of its part.
+    moves: std::cell::RefCell<Vec<(XmlPart, BTreeMap<NodeKey, String>)>>,
 }
 
 impl SourceDocument {
@@ -1403,6 +1419,7 @@ impl SourceDocument {
             own_tracking: false,
             first_list_id: None,
             sections: std::cell::RefCell::new(None),
+            moves: std::cell::RefCell::default(),
         }
     }
 
@@ -1576,13 +1593,15 @@ impl SourceDocument {
         self.own_tracking = on;
     }
 
-    /// Makes each list and each abstract list that an edit adds, by a new list or a paste, take
-    /// the lowest ID from `first` on that no list of its kind holds, so that copies of one
-    /// document that add lists at the same time each take IDs of their own. With none, the
-    /// default, each takes the ID above the largest of its kind, as Word gives them. No new ID
-    /// is above the largest 32-bit signed integer: past it, a list takes the lowest ID left.
-    pub fn set_first_list_id(&mut self, first: Option<u32>) {
+    /// Makes each list and each abstract list that an edit adds, by a new list or a paste, and the
+    /// last paragraph of each new comment (`w14:paraId`), take the lowest ID from `first` on that
+    /// none of its kind holds, so that copies of one document that add lists or comments at the
+    /// same time each take IDs of their own. With none, the default, each list takes the ID above
+    /// the largest of its kind, as Word gives them, and a comment the lowest. No new ID is above
+    /// the largest 32-bit signed integer: past it, each takes the lowest ID left.
+    pub fn set_first_new_id(&mut self, first: Option<u32>) {
         self.first_list_id = first;
+        self.numbers.start_paragraph_ids(first);
     }
 
     /// Whether the source tracks the edits of its writer whatever the switch of its settings

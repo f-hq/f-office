@@ -133,7 +133,7 @@ fn check_new_lists(first: Option<u32>, named: [&str; 2], defined: &[&str]) {
         )
     });
     let mut source = open(&original);
-    source.set_first_list_id(first);
+    source.set_first_new_id(first);
     for paragraph in 0..2 {
         let list = ListDefinition::new(vec![LevelDefinition::new("decimal", "%1.", 1, (720, 360))]);
         let edit = Edit::NewList {

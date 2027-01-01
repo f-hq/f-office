@@ -7,6 +7,7 @@ use f_office::transaction::{
 };
 use f_office::{Alignment, Underline};
 
+use super::super::moves::moving;
 use super::super::random::{
     Seeded, definition_edits, object_edit, place, random_edit, review_edit, span,
 };
@@ -26,6 +27,8 @@ pub(super) enum Kind {
     Review,
     /// The review of one listed change.
     Card,
+    /// Text moved to another place of its story.
+    Move,
     /// Pictures and shapes, which a commenter never changes.
     Object,
 }
@@ -42,7 +45,8 @@ impl Plan {
     pub(super) fn random(seeded: &mut Seeded) -> Self {
         let kind = match seeded.below(100) {
             0..20 => Kind::Any,
-            20..45 => Kind::Text,
+            20..38 => Kind::Text,
+            38..45 => Kind::Move,
             45..68 => Kind::Format,
             68..73 => Kind::Definitions,
             73..88 => Kind::Review,
@@ -63,7 +67,7 @@ impl Plan {
 
     /// A random plan of what a commenter may do anywhere: text or formatting.
     pub(super) fn suggestion(seeded: &mut Seeded) -> Self {
-        let kind = [Kind::Text, Kind::Format][seeded.below(2)];
+        let kind = [Kind::Text, Kind::Format, Kind::Move][seeded.below(3)];
         let seed = seeded.next();
         Self { kind, seed }
     }
@@ -78,6 +82,7 @@ impl Plan {
             Kind::Definitions => definition_edits(seeded, source),
             Kind::Review => review_edit(seeded, source).into_iter().collect(),
             Kind::Card => card_edit(seeded, source, name).into_iter().collect(),
+            Kind::Move => move_edits(seeded, source).unwrap_or_default(),
             Kind::Object => object_edit(seeded, source).into_iter().collect(),
         }
     }
@@ -109,6 +114,20 @@ fn text_edit(seeded: &mut Seeded, source: &SourceDocument) -> Edit {
             kind: BreakKind::Line,
         },
     }
+}
+
+/// The edits that move text to another place, in the same story for most.
+fn move_edits(seeded: &mut Seeded, source: &SourceDocument) -> Option<Vec<Edit>> {
+    let taken = span(seeded, source);
+    let (paragraph, text, at) = place(seeded, source);
+    let at = EditPosition::typing(paragraph, super::super::random::byte(&text, at));
+    let is_empty =
+        (taken.start.paragraph, taken.start.offset) == (taken.end.paragraph, taken.end.offset);
+    let within = source.order(taken.start, at).is_le() && source.order(at, taken.end).is_le();
+    if is_empty || within || source.copy(taken).is_err() {
+        return None;
+    }
+    Some(moving(source, taken, at))
 }
 
 /// An edit of the formatting.

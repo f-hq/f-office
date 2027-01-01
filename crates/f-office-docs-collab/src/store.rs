@@ -17,6 +17,7 @@ use loro::{
 };
 
 use crate::CollabError;
+use crate::anchors::with_hidden;
 use crate::content::{
     BlockContent, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
     TABLE_MARK, stands_for,
@@ -225,10 +226,13 @@ impl Story {
             if let (BlockContent::Paragraph(stored), BlockContent::Paragraph(wanted)) =
                 (block, source)
                 && let Some(id) = &stored.id
-                && !same_values(&self.properties(id), &wanted.properties)
             {
-                let id = self.own_id(id, end - 1, pen)?;
-                self.write_properties(&id, &wanted.properties, pen)?;
+                let held = self.properties(id);
+                let wanted = with_hidden(&wanted.properties, (id, &held), &pen.hidden);
+                if !same_values(&held, &wanted) {
+                    let id = self.own_id(id, end - 1, pen)?;
+                    self.write_properties(&id, &wanted, pen)?;
+                }
             }
         }
         self.read(start..start + new_chars.len())

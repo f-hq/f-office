@@ -131,6 +131,7 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::SetEvenAndOddHeaders { .. }
         | Edit::ReviewAll { .. }
         | Edit::ReplyToComment { .. }
+        | Edit::SetCommentParagraphId { .. }
         | Edit::ResolveComment { .. }
         | Edit::DeleteComment { .. } => return None,
     })
@@ -222,6 +223,7 @@ impl Work<'_> {
     /// Makes the main part the part at work again, and keeps the part that was at work among the
     /// parts beside it when an edit changed it.
     pub(super) fn leave_focus(&mut self) -> Result<(), Refusal> {
+        self.settle_moves()?;
         self.follow_text_boxes()?;
         let Some(main) = self.main.take() else {
             return Ok(());

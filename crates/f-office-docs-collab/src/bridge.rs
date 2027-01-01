@@ -23,6 +23,7 @@ use f_office::transaction::{
 use loro::{ContainerID, ContainerTrait, Index, LoroDoc, LoroText};
 
 use crate::CollabError;
+use crate::anchors::Hidden;
 use crate::comments::Comments;
 use crate::content::{BlockContent, BlockKind, Marks, Paragraph, complete, paragraph_of};
 use crate::definitions::{self, BaseDefinitions, Writing};
@@ -79,11 +80,11 @@ impl EngineHost for SourceDocument {
 /// A block of a story of the engine as the shared document holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
-    node: NodeKey,
+    pub(crate) node: NodeKey,
     kind: BlockKind,
     /// The ID of its paragraph mark or of its table; none for a paragraph that the shared
     /// document holds without a paragraph mark.
-    id: Option<String>,
+    pub(crate) id: Option<String>,
     /// The number of its characters in the story's text.
     len: usize,
 }
@@ -394,8 +395,13 @@ pub(crate) struct Bridge {
     pub(crate) comments: Comments,
     /// The definitions and the switch of Track Changes of the first version.
     pub(crate) base: BaseDefinitions,
+    /// The IDs of the tracked moves in the shared document by the names by which the engine knows
+    /// them, but for those whose names tell their IDs.
+    pub(crate) moves: BTreeMap<String, String>,
     /// The IDs of the floating drawings in the shared document by their elements.
     pub(crate) floating: HashMap<NodeKey, String>,
+    /// The paragraphs that hold a floating drawing which another paragraph shows.
+    pub(crate) hidden: Hidden,
     /// The pictures of the first version, which keep the IDs of the file: none while the bridge
     /// writes the first version for the forms that know no floating drawing.
     pub(crate) pictures: Option<FirstPictures>,
@@ -458,6 +464,7 @@ impl Bridge {
         };
         if let Some((was, known)) = read {
             bridge.know_as_in(source, (was, known));
+            pen.hidden = known.hidden.of_drawings(&bridge.floating).kept();
         }
         let story = Story::body(doc);
         let stored = story.read_all()?;
@@ -574,11 +581,13 @@ impl Bridge {
         {
             pen.learn(doc);
         }
+        let left = self.left_behind(source);
         let touched: Vec<NodeKey> = changes
             .text
             .iter()
             .map(|change| change.paragraph)
             .chain(changes.blocks.iter().copied().map(BlockChange::node))
+            .chain(left)
             .collect();
         self.write_touched(doc, source, &touched, pen)?;
         // A change of the settings may turn the even pages' own headers and footers on or off.
@@ -605,6 +614,7 @@ impl Bridge {
         touched: &[NodeKey],
         pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
+        pen.hidden = self.hidden.kept();
         let nodes = source.body_blocks();
         let body_nodes: HashSet<NodeKey> = self
             .body
@@ -760,9 +770,11 @@ impl Bridge {
             let table_id = |node: NodeKey| self.table_of.get(&node).cloned();
             let blocks = engine_blocks(source, nodes, &table_id, &reading)?;
             let (stories, drawings) = (reading.unknown.take(), reading.unnamed.take());
-            if stories.is_empty() && drawings.is_empty() {
+            let moves = reading.moves.unknown.take();
+            if stories.is_empty() && drawings.is_empty() && moves.is_empty() {
                 return Ok((blocks, unknown));
             }
+            self.know_moves(moves, pen);
             // A new floating drawing may hold text boxes, which the next reading finds.
             self.name_drawings(&drawings, pen);
             self.name_stories(&stories, pen);
@@ -1058,6 +1070,7 @@ impl Bridge {
         self.sync_tables(doc, host, &work, (&mut commits, &mut synced))?;
         self.sync_stories(doc, host, &work, (&mut commits, &mut synced))?;
         self.prune(host.source());
+        self.settle_drawings(doc, host, &mut commits)?;
         // A comment moves with its text, and one whose text was gone comes back with it.
         let commented = !self.comments.is_empty() || !doc.get_map(COMMENTS).is_empty();
         if !self.plain && (work.has(Other::Comments) || commented) {
@@ -1377,13 +1390,14 @@ impl Bridge {
             .get(first..first + wanted.len())
             .ok_or(CollabError::Diverged)?;
         let Pass {
-            format,
+            mut format,
             tables,
             mut stories,
             floating,
             entries,
         } = self.compare(host.source(), region, wanted)?;
         if !format.is_empty() {
+            self.name_moves(&mut format);
             commits.push(host.transact(&format)?);
         }
         // The edits of the tracked changes of a range reach the floating drawings in it too, so that
@@ -1584,7 +1598,7 @@ impl Bridge {
     }
 
     /// The story of `doc` that holds the paragraph `paragraph` of `source`, with its entries.
-    fn story_with_entries(
+    pub(crate) fn story_with_entries(
         &self,
         doc: &LoroDoc,
         source: &SourceDocument,
@@ -1792,7 +1806,7 @@ fn lengths(entries: Option<&[Entry]>) -> usize {
 }
 
 /// Whether the element `node` is in the current version of its part of `source`.
-fn attached(source: &SourceDocument, node: NodeKey) -> bool {
+pub(crate) fn attached(source: &SourceDocument, node: NodeKey) -> bool {
     let part = source.part_of(node);
     let Ok(root) = part.root_element() else {
         return false;

@@ -861,3 +861,75 @@ fn a_suggested_heading_and_a_suggested_list_reach_every_copy_with_their_definiti
     room.check();
     assert_eq!(dump(room.clients[0].source()), plain);
 }
+
+/// The keys of the comments and the replies of `source`, by their texts.
+fn comment_keys(source: &SourceDocument) -> Vec<(String, String)> {
+    let threads = source.comment_threads().into_iter();
+    let mut found: Vec<(String, String)> = threads
+        .flat_map(|thread| std::iter::once(thread.comment).chain(thread.replies))
+        .map(|comment| (comment.text.clone(), comment.key()))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn a_comment_has_one_key_in_every_copy_and_in_every_save() {
+    let mut room = Room::new(&reviewed(), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Bo", Some(BO));
+    // Both comment at once, and then answer.
+    for (copy, text) in [(0, "one"), (1, "other")] {
+        let comment = commenting(&room.clients[copy], (0, 2), text);
+        edit(room.client(copy), comment);
+    }
+    room.sync();
+    let thread = room.clients[1].source().comment_threads();
+    let on = thread.iter().find(|thread| thread.comment.text == "one");
+    let reply = Edit::ReplyToComment {
+        comment: on.unwrap().comment.id.clone(),
+        text: "an answer".to_owned(),
+        date: Some(DATE.to_owned()),
+    };
+    edit(room.client(1), reply);
+    room.sync();
+    room.check();
+    let keys = comment_keys(room.clients[0].source());
+    assert_eq!(comment_keys(room.clients[1].source()), keys);
+    let mut unique: Vec<&String> = keys.iter().map(|(_, key)| key).collect();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "{keys:?}");
+    // The file, a copy that joins, and a room that begins with the file.
+    let docx = room.clients[0].doc().export_docx().unwrap();
+    assert_eq!(comment_keys(&open_source(&docx).unwrap()), keys);
+    let joined = join(&room.clients[0].doc().export_snapshot().unwrap(), 7);
+    assert_eq!(comment_keys(joined.source()), keys);
+    let again = Room::new(&docx, &[1, 2]);
+    assert_eq!(comment_keys(again.clients[1].source()), keys);
+    // An undo and a redo bring a comment back with its key.
+    SourceHost::undo(room.client(0)).unwrap().unwrap();
+    room.sync();
+    SourceHost::redo(room.client(0)).unwrap().unwrap();
+    room.sync();
+    room.check();
+    assert_eq!(comment_keys(room.clients[1].source()), keys);
+}
+
+#[test]
+fn two_comments_that_say_one_paragraph_id_get_two_in_every_copy() {
+    let mut room = room(&["one two"]);
+    // Two copies whose actors share a block of new IDs.
+    for copy in [0, 1] {
+        SourceHost::set_first_new_id(room.client(copy), Some(77));
+        let comment = commenting(&room.clients[copy], (0, 2), ["one", "other"][copy]);
+        edit(room.client(copy), comment);
+    }
+    room.sync();
+    room.check();
+    let keys = comment_keys(room.clients[0].source());
+    assert_eq!(comment_keys(room.clients[1].source()), keys);
+    assert_ne!(keys[0].1, keys[1].1);
+    let docx = room.clients[1].doc().export_docx().unwrap();
+    assert_eq!(comment_keys(&open_source(&docx).unwrap()), keys);
+}

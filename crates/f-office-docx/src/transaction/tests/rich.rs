@@ -9,10 +9,10 @@ use f_office_opc::{Limits, Package};
 use f_office_units::Length;
 
 use super::super::{
-    BlockChange, BreakKind, Edit, EditPosition, EditRange, PageOrientation, SectionProperty,
-    SectionStart, SourceDocument,
+    BlockChange, BreakKind, Edit, EditPosition, EditRange, HistoryMode, PageOrientation,
+    SectionProperty, SectionStart, SourceDocument,
 };
-use super::package::{all_paragraphs, apply_checked, body, part_text, section, word_package};
+use super::package::{all_paragraphs, apply_checked, body, open, part_text, section, word_package};
 use crate::LinkTarget;
 use crate::testing::DOCUMENT;
 use crate::text_source::Affinity;
@@ -391,4 +391,46 @@ fn page_setup_writes_the_section_in_the_order_of_the_schema() {
         applied.commit.changes.blocks.as_slice(),
         [BlockChange::Changed { .. }]
     ));
+}
+
+#[test]
+fn a_picture_that_someone_suggests_is_a_tracked_insertion() {
+    let text = concat!(
+        "<w:p><w:r><w:t>ab</w:t></w:r>",
+        r#"<w:ins w:id="1" w:author="Bo" w:date="2027-01-01T10:00:00Z"><w:r><w:t>cd</w:t></w:r></w:ins></w:p>"#
+    );
+    let original = word_package(text, |builder| builder);
+    for (offset, count) in [(1, 2), (3, 3)] {
+        let mut source = open(&original);
+        source.set_revision_author(Some("Alice".to_owned()));
+        source.set_own_tracking(true);
+        let at = EditPosition::new(all_paragraphs(&source)[0], offset, Affinity::After);
+        let picture = square();
+        source
+            .apply(
+                &[Edit::InsertPicture { at, picture }],
+                None,
+                HistoryMode::New,
+            )
+            .unwrap();
+        let xml = body(&source);
+        // The insertion of another person stands on both sides of the picture, not around it.
+        assert_eq!(xml.matches("<w:ins ").count(), count, "{xml}");
+        let change = xml
+            .split("<w:ins ")
+            .find(|part| part.contains("<w:drawing>"))
+            .unwrap();
+        assert!(
+            change.contains(r#"w:author="Alice""#) && !change.contains("<w:t>"),
+            "{xml}"
+        );
+        assert_eq!(source.tracked_changes().len(), count);
+        for accept in [true, false] {
+            let author = Some("Alice".to_owned());
+            let review = Edit::ReviewAll { author, accept };
+            source.apply(&[review], None, HistoryMode::New).unwrap();
+            assert_eq!(source.drawings().len(), usize::from(accept));
+            source.undo().unwrap();
+        }
+    }
 }

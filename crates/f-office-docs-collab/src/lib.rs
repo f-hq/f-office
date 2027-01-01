@@ -3,6 +3,7 @@
 //! and in the room on the server, so that every copy shows the same document once it has seen
 //! the same updates, in whatever order they came.
 
+mod anchors;
 mod attributions;
 mod bridge;
 mod commenter;
@@ -19,6 +20,7 @@ mod floating;
 mod host;
 mod marked;
 mod media;
+mod moves;
 mod stamp;
 mod store;
 mod stories;

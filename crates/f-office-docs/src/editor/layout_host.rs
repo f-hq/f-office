@@ -167,8 +167,8 @@ impl SourceHost for LayoutHost {
         self.engine.set_own_tracking(on);
     }
 
-    fn set_first_list_id(&mut self, first: Option<u32>) {
-        self.engine.set_first_list_id(first);
+    fn set_first_new_id(&mut self, first: Option<u32>) {
+        self.engine.set_first_new_id(first);
     }
 
     fn heading_sections(&self) -> Vec<HeadingSection> {

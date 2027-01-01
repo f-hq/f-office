@@ -7,16 +7,17 @@ use loro::{Container, LoroDoc, LoroMap, LoroText, LoroValue, TextDelta, ValueOrC
 use super::super::random::Seeded;
 use super::super::review::DATE;
 use crate::Attribution;
+use crate::comments::{CommentContent, is_content_key};
 use crate::content::{OBJECT, PARAGRAPH_ID};
 use crate::drawing::is_floating;
 use crate::stamp::{
-    DELETED, INSERTED, MARK_INSERTED, PARAGRAPH_REVISION, RUN_REVISION, Stamp, is_revision_key,
-    revision_value,
+    DELETED, INSERTED, MARK_INSERTED, PARAGRAPH_REVISION, RUN_REVISION, Stamp, each_revision,
+    is_revision_key, revision_of, revision_value,
 };
-use crate::store::{DEFINITIONS, META, SETTINGS, Story, stories, string_values};
+use crate::store::{COMMENTS, DEFINITIONS, META, SETTINGS, Story, stories, string_values};
 
 /// The count of the kinds of forgery.
-pub(super) const KINDS: usize = 20;
+pub(super) const KINDS: usize = 22;
 
 /// The count of the kinds of forgery of a picture, after the others.
 pub(super) const PICTURES: usize = 6;
@@ -186,6 +187,62 @@ fn claim_text(seeded: &mut Seeded, text: &LoroText, by: &Attribution, typed: boo
     true
 }
 
+/// Makes letters of `text` a half, signed by `by`, of a move of another person; false where the
+/// document has none.
+fn join_move(seeded: &mut Seeded, doc: &LoroDoc, text: &LoroText, by: &Attribution) -> bool {
+    let mut others = Vec::new();
+    each_revision(doc, &mut |_, value, _| {
+        let (stamp, _) = revision_of(value).unwrap();
+        others.extend(stamp.moved.clone().filter(|_| stamp.attribution() != *by));
+    });
+    let (Some(id), Some(range)) = (others.pop(), letters(seeded, text)) else {
+        return false;
+    };
+    let stamp = Stamp {
+        author_name: "Ada".to_owned(),
+        date: DATE.to_owned(),
+        moved: Some(id),
+        ..Stamp::default()
+    };
+    let value = revision_value(&stamp.by(by), None);
+    if seeded.chance(50) {
+        text.insert(range.start, "x").unwrap();
+        text.mark(range.start..range.start + 1, INSERTED, value)
+            .unwrap();
+    } else {
+        text.mark(range, DELETED, value).unwrap();
+    }
+    true
+}
+
+/// Adds a reply of `by` that says the paragraph ID of a comment that the document has; false where
+/// it has none.
+fn take_key(doc: &LoroDoc, by: &Attribution) -> bool {
+    let comments = doc.get_map(COMMENTS);
+    let held = string_values(&comments)
+        .into_iter()
+        .find_map(|(key, value)| {
+            let content = CommentContent::parse(&value).filter(|_| is_content_key(&key))?;
+            let id = content.paragraph_id()?.to_owned();
+            Some((content.parent().map_or(key, str::to_owned), id))
+        });
+    let Some((thread, id)) = held else {
+        return false;
+    };
+    let reply = serde_json::json!({
+        "user_id": by.user_id,
+        "connector_id": by.connector_id,
+        "verified": by.verified,
+        "author_name": "Ada",
+        "date": DATE,
+        "text": "forged",
+        "parent": thread,
+        "paragraph_id": id,
+    });
+    comments.insert("4d.77", reply.to_string()).unwrap();
+    true
+}
+
 /// Changes a picture of one of the stories `all` in the way `kind`; false where they have none of
 /// the kind that it changes.
 fn forge_picture(kind: usize, seeded: &mut Seeded, all: &[Story], by: &Attribution) -> bool {
@@ -253,7 +310,9 @@ pub(super) fn forge(kind: usize, seeded: &mut Seeded, doc: &LoroDoc, by: &Attrib
         }
         17 => claim_text(seeded, text, by, true),
         18 => claim_text(seeded, text, by, false),
-        20.. => forge_picture(kind - KINDS, seeded, &all, by),
+        20 => join_move(seeded, doc, text, by),
+        21 => take_key(doc, by),
+        22.. => forge_picture(kind - KINDS, seeded, &all, by),
         19 => paragraph(seeded, story).is_some_and(|map| {
             let value = signed(by, Some("<w:ins/>"));
             map.insert(MARK_INSERTED, value).unwrap();

@@ -13,7 +13,7 @@ mod focus;
 pub(super) mod format;
 pub(super) mod lists;
 mod merge_look;
-mod moves;
+pub(super) mod moves;
 pub(crate) mod numbers;
 mod object_parts;
 mod objects;
@@ -37,6 +37,7 @@ mod tracked;
 
 use records::Recorded;
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart, escaped};
@@ -94,6 +95,11 @@ pub(super) struct Work<'d> {
     formats: Option<&'d Formats>,
     /// Whether the transaction comes from outside the editing, whose edits are never tracked.
     outside: bool,
+    /// The tracked changes of the part at work that the edits made halves of moves, each with the
+    /// name of its move, whose ranges have no marks around them yet ([`Work::settle_moves`]).
+    moved: BTreeMap<NodeKey, String>,
+    /// Whether an edit took a half of a move away from its content.
+    frees_moves: bool,
     /// How the source shows its text, for a transaction from outside the editing whose places
     /// are those of the shown text while the source shows another.
     display: Option<Display>,
@@ -132,6 +138,7 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::CommentOnRevision { .. }
             | Edit::AddComment { .. }
             | Edit::ReplyToComment { .. }
+            | Edit::SetCommentParagraphId { .. }
             | Edit::ResolveComment { .. }
             | Edit::DeleteComment { .. }
             | Edit::MoveComment { .. }
@@ -170,6 +177,7 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::NewList { .. }
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. }
+            | Edit::InsertPicture { .. }
             | Edit::MoveObject { .. }
             | Edit::DeleteObject { .. }
             | Edit::Paste { .. }
@@ -490,6 +498,8 @@ impl<'d> Work<'d> {
             first_list_id: None,
             formats: None,
             outside: false,
+            moved: BTreeMap::new(),
+            frees_moves: false,
             display: None,
         }
     }
@@ -702,6 +712,7 @@ impl<'d> Work<'d> {
             Edit::CommentOnRevision { .. }
             | Edit::AddComment { .. }
             | Edit::ReplyToComment { .. }
+            | Edit::SetCommentParagraphId { .. }
             | Edit::ResolveComment { .. }
             | Edit::MoveComment { .. }
             | Edit::DeleteComment { .. } => self.comment(edit).map(|()| None),

@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use f_office_xml::NodeKey;
+use f_office_xml::{NodeKey, XmlPart};
 
 use super::SourceDocument;
 use super::markup::{elements, elements_within};
 use super::objects::{ObjectProperties, paragraph_of, properties};
-use crate::ns::{A, ASVG, R, W};
+use crate::ns::{A, A14, ASVG, R, V, W};
 
 /// The file of a picture as the markup of a drawing of the source names it (**Picture file**).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +22,23 @@ pub struct PictureFile {
     pub added: bool,
 }
 
+/// The attribute of the namespace of relationships by which the element `node` of `part` names the
+/// file of a picture: a picture of DrawingML, its vector form, the file of its effects, or the
+/// picture of a VML shape. None for another element.
+pub(super) fn file_attribute(part: &XmlPart, node: NodeKey) -> Option<&'static str> {
+    let embeds = [(A, "blip"), (ASVG, "svgBlip"), (A14, "imgLayer")];
+    if embeds.iter().any(|(ns, local)| part.is(node, ns, local)) {
+        return Some("embed");
+    }
+    part.is(node, V, "imagedata").then_some("id")
+}
+
+/// The ID of the relationship by which the element `node` of `part` names the file of a picture,
+/// if it names one.
+pub(super) fn file_id(part: &XmlPart, node: NodeKey) -> Option<&str> {
+    part.attribute(node, Some(R), file_attribute(part, node)?)
+}
+
 impl SourceDocument {
     /// The files of the pictures that the element `node`, such as a drawing, names, in the order
     /// of its markup; without those that no part of the package holds.
@@ -31,10 +48,7 @@ impl SourceDocument {
         let owner = self.part_name(node);
         let mut found: Vec<PictureFile> = Vec::new();
         for element in elements_within(part, node) {
-            if !part.is(element, A, "blip") && !part.is(element, ASVG, "svgBlip") {
-                continue;
-            }
-            let Some(id) = part.attribute(element, Some(R), "embed") else {
+            let Some(id) = file_id(part, element) else {
                 continue;
             };
             if found.iter().any(|known| known.id == id) {
@@ -82,11 +96,24 @@ impl SourceDocument {
     /// The drawings (`w:drawing`) of every story of the source.
     #[must_use]
     pub fn drawings(&self) -> Vec<NodeKey> {
+        self.elements_named(&["drawing"])
+    }
+
+    /// The elements of every story of the source that hold drawings or pictures: the drawings,
+    /// and the older pictures and the embedded objects (`w:pict`, `w:object`), whose markup is VML.
+    #[must_use]
+    pub fn picture_holders(&self) -> Vec<NodeKey> {
+        self.elements_named(&["drawing", "pict", "object"])
+    }
+
+    /// The elements of `WordprocessingML` of every story whose local names `locals` holds.
+    fn elements_named(&self, locals: &[&str]) -> Vec<NodeKey> {
         let names = self.parts.text_parts();
         let parts = names.iter().filter_map(|name| self.parts.xml(name));
+        let is_one = |part: &XmlPart, node| locals.iter().any(|local| part.is(node, W, local));
         std::iter::once(self.main())
             .chain(parts)
-            .flat_map(|part| elements(part).filter(|node| part.is(*node, W, "drawing")))
+            .flat_map(|part| elements(part).filter(move |node| is_one(part, *node)))
             .collect()
     }
 }

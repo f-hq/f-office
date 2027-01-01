@@ -21,6 +21,7 @@ use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{check_unlocked, elements_within, index_in_parent, is_marker, w_child};
+use super::super::object_files::{file_attribute, file_id};
 use super::super::objects::{ObjectParts, child, extent, paragraph_of};
 use super::super::stories::{box_contents, story_of};
 use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument, StoryKey};
@@ -28,7 +29,7 @@ use super::lists::{ABSTRACT_LIST_IDS, LIST_IDS, ListIds};
 use super::{REMOVED_STOPS, Work, check_range, first_key, is_empty};
 use crate::kinds;
 use crate::ns::{
-    A, ASVG, MC, PIC, R, REL_ENDNOTES, REL_FOOTNOTES, REL_NUMBERING, REL_STYLES, W, W14, WP,
+    A, MC, PIC, R, REL_ENDNOTES, REL_FOOTNOTES, REL_NUMBERING, REL_STYLES, W, W14, WP,
 };
 use crate::text::OBJECT_REPLACEMENT;
 use crate::text_source::Affinity;
@@ -37,13 +38,17 @@ use crate::text_source::Affinity;
 const CLIPBOARD_NS: &str = "urn:f-office:clipboard";
 
 /// Range and annotation markers stripped from copied clipboard subtrees so pasted fragments never
-/// introduce orphaned or duplicate bookmark/comment anchors.
-const STRIPPED_MARKERS: [&str; 6] = [
+/// introduce orphaned or duplicate bookmark/comment anchors, or a second range of a move.
+const STRIPPED_MARKERS: [&str; 10] = [
     "bookmarkStart",
     "bookmarkEnd",
     "commentRangeStart",
     "commentRangeEnd",
     "commentReference",
+    "moveFromRangeStart",
+    "moveFromRangeEnd",
+    "moveToRangeStart",
+    "moveToRangeEnd",
     "proofErr",
 ];
 
@@ -108,8 +113,8 @@ struct ParsedFragment {
     styles_xml: Option<String>,
     /// Optional `<w:numbering ...>...</w:numbering>` element carrying referenced list definitions.
     numbering_xml: Option<String>,
-    /// External hyperlink relationships `(old_rid, url)`.
-    external_rels: Vec<(String, String)>,
+    /// Its hyperlinks and the pictures that it only links to.
+    external_rels: Vec<OutsideLink>,
     /// The files of its pictures `(old_rid, extension, bytes)`.
     media: Vec<(String, String, Vec<u8>)>,
     /// The texts of the copied notes, each a fragment of its own.
@@ -123,6 +128,21 @@ struct CopiedNote {
     id: String,
     /// The `<fo:clipboard>` envelope of the text after the note's mark.
     ooxml: String,
+}
+
+/// The kind of the relationship of a hyperlink, and of one of a fragment that says none.
+const HYPERLINK: &str = "hyperlink";
+
+/// The kind of the relationship of a picture, also of one that the file only links to.
+const IMAGE: &str = "image";
+
+/// A relationship of a fragment to an outside address.
+struct OutsideLink {
+    /// Its ID in the fragment.
+    id: String,
+    /// Its kind, [`HYPERLINK`] or [`IMAGE`].
+    kind: &'static str,
+    target: String,
 }
 
 /// The elements of a run that refer to a note, each with the relationship type of the notes.
@@ -868,15 +888,13 @@ impl Work<'_> {
     /// returning a map from fragment `rId` to newly allocated target `rId`.
     fn merge_rels_and_media(
         &mut self,
-        external_rels: &[(String, String)],
+        external_rels: &[OutsideLink],
         media: &[(String, String, Vec<u8>)],
     ) -> Result<HashMap<String, String>, Refusal> {
         let mut rel_map = HashMap::new();
-        for (old_rid, target_url) in external_rels {
-            let new_rid = self
-                .parts
-                .add_story_relationship("hyperlink", target_url, true)?;
-            rel_map.insert(old_rid.clone(), new_rid);
+        for OutsideLink { id, kind, target } in external_rels {
+            let new_rid = self.parts.add_story_relationship(kind, target, true)?;
+            rel_map.insert(id.clone(), new_rid);
         }
         for (old_rid, extension, bytes) in media {
             let new_rid = self.picture_relationship(bytes, extension, false)?;
@@ -901,12 +919,30 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Makes the pasted picture element `node` name its file by `id`, or no file where the fragment
-    /// brings none: the ID that it had names another file here.
-    fn name_pasted_file(&mut self, node: NodeKey, id: Option<&String>) -> Result<(), Refusal> {
-        match id {
-            Some(id) => self.part.set_attribute(node, Some(R), "embed", id)?,
-            None => self.part.remove_attribute(node, Some(R), "embed")?,
+    /// Makes the pasted element `node` of a drawing name its file and its address by the IDs that
+    /// `ids` gives those that it has, and none where the fragment brings none: the ID that it had
+    /// names another one here.
+    fn name_pasted_targets(
+        &mut self,
+        node: NodeKey,
+        ids: &HashMap<String, String>,
+    ) -> Result<(), Refusal> {
+        let attributes = [
+            file_attribute(&self.part, node),
+            link_attribute(&self.part, node),
+        ];
+        for local in attributes.into_iter().flatten() {
+            let Some(old) = self.part.attribute(node, Some(R), local) else {
+                continue;
+            };
+            match ids.get(old.trim()) {
+                Some(id) => self.part.set_attribute(node, Some(R), local, id)?,
+                // The schema asks for the ID of a link, which names nothing when it is empty.
+                None if self.part.is(node, A, "blip") || local != "id" => {
+                    self.part.remove_attribute(node, Some(R), local)?;
+                }
+                None => self.part.set_attribute(node, Some(R), local, "")?,
+            }
         }
         Ok(())
     }
@@ -933,13 +969,6 @@ impl Work<'_> {
             && let Some(new) = rel_map.get(&old)
         {
             self.part.set_attribute(node, Some(R), "id", new)?;
-        } else if (self.part.is(node, A, "blip") || self.part.is(node, ASVG, "svgBlip"))
-            && let Some(old) = self
-                .part
-                .attribute(node, Some(R), "embed")
-                .map(str::to_owned)
-        {
-            self.name_pasted_file(node, rel_map.get(&old))?;
         } else if self.part.is(node, WP, "docPr") || self.part.is(node, PIC, "cNvPr") {
             let id = (self.numbers.take_drawing())
                 .ok_or(Refusal::NoFreeNumber)?
@@ -955,7 +984,7 @@ impl Work<'_> {
                 .to_string();
             self.part.set_attribute(node, Some(W), "id", &id)?;
         }
-        Ok(())
+        self.name_pasted_targets(node, rel_map)
     }
 }
 
@@ -1036,6 +1065,18 @@ fn direct_child_of(part: &XmlPart, ancestor: NodeKey, mut node: NodeKey) -> Opti
     }
 }
 
+/// The attribute of the namespace of relationships by which the element `node` of a drawing of
+/// `part` names an address: that of a picture that the file only links to, or that of the link of
+/// a drawing. None for another element.
+fn link_attribute(part: &XmlPart, node: NodeKey) -> Option<&'static str> {
+    if part.is(node, A, "blip") {
+        return Some("link");
+    }
+    let links = ["hlinkClick", "hlinkHover"];
+    let is_link = links.iter().any(|local| part.is(node, A, local));
+    is_link.then_some("id")
+}
+
 /// Scans `root` recursively for referenced styles, list IDs, hyperlink relationships, and picture
 /// media relationships.
 fn collect_subtree_refs(part: &XmlPart, root: NodeKey, refs: &mut CopiedRefs) {
@@ -1056,11 +1097,15 @@ fn collect_subtree_refs(part: &XmlPart, root: NodeKey, refs: &mut CopiedRefs) {
             && !id.trim().is_empty()
         {
             refs.hyperlinks.insert(id.trim().to_owned());
-        } else if (part.is(node, A, "blip") || part.is(node, ASVG, "svgBlip"))
-            && let Some(id) = part.attribute(node, Some(R), "embed")
-            && !id.trim().is_empty()
-        {
-            refs.images.insert(id.trim().to_owned());
+        }
+        let file = file_id(part, node).map(|id| (id, &mut refs.images));
+        let link = link_attribute(part, node)
+            .and_then(|local| part.attribute(node, Some(R), local))
+            .map(|id| (id, &mut refs.hyperlinks));
+        for (id, named) in file.into_iter().chain(link) {
+            if !id.trim().is_empty() {
+                named.insert(id.trim().to_owned());
+            }
         }
         stack.extend(part.children(node));
     }
@@ -1209,11 +1254,12 @@ fn prune_root_children(part: &XmlPart, keep: impl Fn(&XmlPart, NodeKey) -> bool)
 fn serialize_external_rels(parts: &super::super::SourceParts, ids: &BTreeSet<String>) -> String {
     let mut items = String::new();
     for id in ids {
-        if let Some((_, target, true)) = parts.story_relationship(id) {
+        if let Some((kind, target, true)) = parts.story_relationship(id) {
             let _ = write!(
                 items,
-                r#"<fo:rel id="{}" target="{}"/>"#,
+                r#"<fo:rel id="{}" kind="{}" target="{}"/>"#,
                 escaped(id),
+                escaped(kind.rsplit('/').next().unwrap_or(HYPERLINK)),
                 escaped(&target)
             );
         }
@@ -1280,6 +1326,7 @@ pub(super) fn media_extension_and_type(part_name: &str, bytes: &[u8]) -> (String
             Some("png") => ("png".to_owned(), "image/png"),
             Some("jpg" | "jpeg") => ("jpg".to_owned(), "image/jpeg"),
             Some("webp") => ("webp".to_owned(), "image/webp"),
+            Some("wdp") => ("wdp".to_owned(), "image/vnd.ms-photo"),
             Some(other) => (other.to_owned(), "application/octet-stream"),
             None => ("bin".to_owned(), "application/octet-stream"),
         },
@@ -1449,7 +1496,7 @@ fn extract_raw_wml(part: &XmlPart) -> Result<ParsedFragment, Refusal> {
 }
 
 /// Reads `<fo:rel id="..." target="..."/>` entries from `<fo:relationships>`.
-fn read_external_rels(part: &XmlPart, rels_node: NodeKey, out: &mut Vec<(String, String)>) {
+fn read_external_rels(part: &XmlPart, rels_node: NodeKey, out: &mut Vec<OutsideLink>) {
     for child in part.children(rels_node) {
         if part.is(child, CLIPBOARD_NS, "rel")
             && let (Some(id), Some(target)) = (
@@ -1459,7 +1506,12 @@ fn read_external_rels(part: &XmlPart, rels_node: NodeKey, out: &mut Vec<(String,
             && !id.is_empty()
             && !target.trim().is_empty()
         {
-            out.push((id.to_owned(), target.to_owned()));
+            let is_image = part.attribute(child, None, "kind") == Some(IMAGE);
+            out.push(OutsideLink {
+                id: id.to_owned(),
+                kind: if is_image { IMAGE } else { HYPERLINK },
+                target: target.to_owned(),
+            });
         }
     }
 }

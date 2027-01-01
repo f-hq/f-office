@@ -418,3 +418,98 @@ fn the_marks_of_comments_at_one_place_do_not_depend_on_the_side_that_each_names(
     });
     assert_eq!(written[0], written[1]);
 }
+
+/// The keys of the comments and the replies of `source`.
+fn keys(source: &super::super::SourceDocument) -> Vec<String> {
+    let threads = source.comment_threads().into_iter();
+    threads
+        .flat_map(|thread| std::iter::once(thread.comment).chain(thread.replies))
+        .map(|comment| comment.key())
+        .collect()
+}
+
+#[test]
+fn a_comment_takes_the_paragraph_id_of_another_copy_with_its_thread() {
+    let with_reply = |source: &mut super::super::SourceDocument| {
+        let edit = comment_on(source, 0..4, "first");
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+        let comment = source.comment_threads()[0].comment.id.clone();
+        let reply = Edit::ReplyToComment {
+            comment: comment.clone(),
+            text: "answer".to_owned(),
+            date: None,
+        };
+        source.apply(&[reply], None, HistoryMode::New).unwrap();
+        comment
+    };
+    let original = plain();
+    let mut source = open(&original);
+    source.set_revision_author(Some(AUTHOR.to_owned()));
+    source.set_first_new_id(Some(0x1000));
+    let comment = with_reply(&mut source);
+    assert_eq!(keys(&source), ["00001000", "00001001"]);
+    let name = |id: &str| Edit::SetCommentParagraphId {
+        comment: comment.clone(),
+        paragraph_id: id.to_owned(),
+    };
+    for id in ["00001001", "00000000", "80000000", "12", "+0001234"] {
+        let refused = source.apply(&[name(id)], None, HistoryMode::New);
+        assert!(refused.is_err(), "{id}");
+    }
+    source
+        .apply(&[name("0ABC0001")], None, HistoryMode::New)
+        .unwrap();
+    assert_eq!(keys(&source), ["0ABC0001", "00001001"]);
+    let bytes = source.write_package(&original, &Limits::default()).unwrap();
+    let again = open(&bytes);
+    assert_eq!(keys(&again), ["0ABC0001", "00001001"]);
+    assert_eq!(again.comment_threads()[0].replies.len(), 1);
+}
+
+#[test]
+fn a_comment_without_a_paragraph_id_is_known_by_its_id_until_an_edit_gives_it_one() {
+    let bare = edited(&plain(), |source| vec![comment_on(source, 0..4, "first")]);
+    let package = Package::open(&bare, &Limits::default()).unwrap();
+    let text = part_text(&bare, "word/comments.xml").unwrap();
+    let start = text.find(" w14:paraId=").unwrap();
+    let end = start
+        + text
+            .get(start..)
+            .unwrap()
+            .match_indices('"')
+            .nth(1)
+            .unwrap()
+            .0
+        + 1;
+    let without = format!("{}{}", &text[..start], &text[end..]);
+    let parts = package.part_names().map(|name| {
+        let bytes = if name == "word/comments.xml" {
+            without.clone().into_bytes()
+        } else {
+            package.read_part(name).unwrap().unwrap()
+        };
+        (name.to_owned(), bytes)
+    });
+    let bytes = f_office_opc::testing::zip(parts).unwrap();
+    let given = || {
+        let mut source = open(&bytes);
+        source.set_revision_author(Some(AUTHOR.to_owned()));
+        let comment = source.comment_threads()[0].comment.id.clone();
+        assert_eq!(keys(&source), [format!("wid:{comment}")]);
+        source
+            .apply(
+                &[Edit::ResolveComment {
+                    comment,
+                    resolved: true,
+                }],
+                None,
+                HistoryMode::New,
+            )
+            .unwrap();
+        keys(&source)
+    };
+    // Every copy gives it the same one.
+    let first = given();
+    assert_eq!(first[0].len(), 8);
+    assert_eq!(given(), first);
+}

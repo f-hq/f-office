@@ -512,7 +512,7 @@ impl Work<'_> {
     }
 
     /// The mark of a tracked change of the revision author on the revision date.
-    fn own_mark(&self) -> Result<RevisionMark, Refusal> {
+    pub(super) fn own_mark(&self) -> Result<RevisionMark, Refusal> {
         let date = self.date.map(str::to_owned);
         Ok(RevisionMark::new(self.revision_author()?, date))
     }

@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use f_office::transaction::{
-    Affinity, Block, Commit, Edit, EditPosition, HeaderPages, NodeKey, PropertyOwner,
+    Affinity, Block, Commit, Edit, EditPosition, HeaderPages, MarkupText, NodeKey, PropertyOwner,
     SourceDocument, StoryKey, XmlPart,
 };
 use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
@@ -20,6 +20,7 @@ use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost, Place};
 use crate::content::{NOTE_SEPARATOR, OBJECT, OBJECT_CHARACTER, Paragraph, complete};
 use crate::media::{FirstPictures, Media};
+use crate::moves::MoveNames;
 use crate::stamp::Pen;
 use crate::store::{COMMENTS, MARGINS, STORIES, Story, map_at, string_of};
 
@@ -49,6 +50,8 @@ pub(crate) struct Reading<'r> {
     pub(crate) margins: &'r BTreeSet<String>,
     /// The stories that the reading met and that have no key yet.
     pub(crate) unknown: RefCell<Vec<StoryKey>>,
+    /// The tracked moves.
+    pub(crate) moves: MoveNames<'r>,
     /// The IDs of the floating drawings.
     pub(crate) floating: &'r HashMap<NodeKey, String>,
     /// The floating drawings that the reading met and that have no ID yet.
@@ -95,49 +98,19 @@ pub(crate) fn without_own_margins(xml: &str, known: &BTreeSet<String>) -> String
 /// The markup `xml` of the properties of a section without the references to the headers and the
 /// footers that a copy made, and those references.
 fn split_margins(xml: &str, known: &BTreeSet<String>) -> (String, String) {
-    let mut left = String::with_capacity(xml.len());
-    let mut own = String::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find('<') {
-        let (before, tag) = rest.split_at(start);
-        left.push_str(before);
-        let end = tag.find('>').map_or(tag.len(), |end| end + 1);
-        let (tag, after) = tag.split_at(end);
-        rest = after;
-        let name = tag
-            .trim_start_matches('<')
-            .split([' ', '/', '>'])
-            .next()
-            .unwrap_or("");
-        let local = name.rsplit(':').next().unwrap_or(name);
-        let is_own = MARGIN_REFERENCES.contains(&local)
-            && !known
-                .iter()
-                .any(|id| tag.contains(&format!(r#":id="{id}""#)));
-        if is_own { &mut own } else { &mut left }.push_str(tag);
-    }
-    left.push_str(rest);
-    (left, own)
+    let is_own = |name: &str, id: Option<&str>| {
+        MARGIN_REFERENCES.contains(&name) && !id.is_some_and(|id| known.contains(id))
+    };
+    MarkupText::of(xml).map_or_else(
+        || (xml.to_owned(), String::new()),
+        |markup| markup.split_children(is_own),
+    )
 }
 
 /// The markup `xml` of the properties of a section with the references `own` at its start, where
 /// the references to headers and footers stand.
 fn with_margins(xml: &str, own: &str) -> String {
-    let Some(end) = xml.find('>').filter(|_| !own.is_empty()) else {
-        return xml.to_owned();
-    };
-    let (tag, rest) = xml.split_at(end + 1);
-    match tag.strip_suffix("/>") {
-        Some(open) => {
-            let name = open
-                .trim_start_matches('<')
-                .split(char::is_whitespace)
-                .next()
-                .unwrap_or("");
-            format!("{open}>{own}</{name}>{rest}")
-        }
-        None => format!("{tag}{own}{rest}"),
-    }
+    MarkupText::of(xml).map_or_else(|| xml.to_owned(), |markup| markup.with_first_children(own))
 }
 
 /// The markup of the properties of the last section of `source`, without the references to the
@@ -152,19 +125,10 @@ pub(crate) fn last_section(source: &SourceDocument, known: &BTreeSet<String>) ->
 /// The markup `xml` of the properties of a section without the element that gives its first page
 /// a header and a footer of its own (`w:titlePg`).
 fn without_title_page(xml: &str) -> String {
-    let start = xml
-        .match_indices('<')
-        .find(|(at, _)| {
-            let tag = xml.get(at + 1..).unwrap_or("");
-            let name = tag.split([' ', '/', '>']).next().unwrap_or("");
-            name.rsplit(':').next() == Some("titlePg")
-        })
-        .map(|(at, _)| at);
-    let Some((before, tag)) = start.map(|at| xml.split_at(at)) else {
-        return xml.to_owned();
-    };
-    let end = tag.find('>').map_or(tag.len(), |end| end + 1);
-    format!("{before}{}", tag.get(end..).unwrap_or(""))
+    MarkupText::of(xml).map_or_else(
+        || xml.to_owned(),
+        |markup| markup.split_children(|name, _| name == "titlePg").0,
+    )
 }
 
 /// The entry of the map of margins that holds the markup of the properties of the last section,
@@ -311,6 +275,7 @@ impl Bridge {
             stories: &self.story_ids,
             margins: &self.margin_ids,
             unknown: RefCell::new(Vec::new()),
+            moves: MoveNames::new(&self.moves),
             floating: &self.floating,
             unnamed: RefCell::new(Vec::new()),
             pictures: self.pictures.as_ref(),
@@ -453,6 +418,7 @@ impl Bridge {
             }
         }
         self.know_drawings_as_in(source, (was, known));
+        self.moves.clone_from(&known.moves);
     }
 
     /// Writes the stories of the first version `source` into the shared document `doc`, whose
@@ -704,18 +670,12 @@ impl Bridge {
         }
         let markup = with_margins(&wanted, &own);
         let named = if markup.is_empty() { &held } else { &markup };
-        let name = named.trim_start_matches('<');
-        let end = name.find(|ch: char| ch.is_whitespace() || ch == '/' || ch == '>');
-        commits.push(
-            host.transact(&[Edit::SetPropertyElement {
-                owner: PropertyOwner::Body,
-                name: name
-                    .get(..end.unwrap_or(name.len()))
-                    .unwrap_or("")
-                    .to_owned(),
-                xml: (!markup.is_empty()).then_some(markup),
-            }])?,
-        );
+        let name = MarkupText::of(named).map_or("", |markup| markup.qualified_name());
+        commits.push(host.transact(&[Edit::SetPropertyElement {
+            owner: PropertyOwner::Body,
+            name: name.to_owned(),
+            xml: (!markup.is_empty()).then_some(markup),
+        }])?);
         Ok(())
     }
 

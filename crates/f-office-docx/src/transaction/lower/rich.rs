@@ -327,11 +327,13 @@ impl Work<'_> {
         self.set_child(properties, RUN, "noProof", &[])?;
         let width = OBJECT_REPLACEMENT.len_utf8();
         self.text_changed(at.paragraph, at.offset..at.offset, width);
-        Ok(EditPosition::new(
-            at.paragraph,
-            at.offset + width,
-            Affinity::Before,
-        ))
+        let end = EditPosition::new(at.paragraph, at.offset + width, Affinity::Before);
+        if self.tracks() {
+            let start = EditPosition::new(at.paragraph, at.offset, Affinity::After);
+            let mark = self.own_mark()?;
+            self.set_revisions(EditRange::new(start, end), Some(&mark), None)?;
+        }
+        Ok(end)
     }
 
     /// The width of the first text column of the section that holds `paragraph`, as the body

@@ -1,0 +1,246 @@
+//! The one paragraph that holds a floating drawing (**Held drawing**). Two copies that move one
+//! floating drawing to two paragraphs at the same time each write it there, so that the shared
+//! document then holds it at both. Every copy shows it at the same one of them: at the first
+//! in the order of the text, which a split or a join of a paragraph leaves as it is. The others keep their value, which a copy that may change
+//! no drawing must leave alone, until the next copy that moves or removes the drawing takes them
+//! away with it. Where the paragraph that shows the drawing goes, the next one shows it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use f_office::transaction::{
+    Affinity, Commit, Edit, EditPosition, NodeKey, ObjectWrap, SourceDocument,
+};
+use loro::LoroDoc;
+
+use crate::CollabError;
+use crate::bridge::{Bridge, EngineHost};
+use crate::content::Paragraph;
+use crate::drawing::{FLOATING_KEY, is_drawing_of};
+use crate::store::shown_values;
+
+/// The paragraphs that hold floating drawings which another paragraph shows, by the ID of the
+/// drawing and that of the paragraph.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Hidden {
+    places: BTreeMap<(String, String), Vec<NodeKey>>,
+    /// The engine's paragraph that shows each of those drawings.
+    homes: BTreeMap<String, NodeKey>,
+}
+
+impl Hidden {
+    /// Whether the drawing of the key `key` in the paragraph `paragraph` is one that another
+    /// paragraph shows.
+    pub(crate) fn holds(&self, key: &str, paragraph: &str) -> bool {
+        let id = key.strip_prefix(FLOATING_KEY).unwrap_or(key);
+        let place = (id.to_owned(), paragraph.to_owned());
+        !self.places.is_empty() && self.places.contains_key(&place)
+    }
+
+    /// The keys of the drawings with the IDs of the paragraphs that do not show them, for the
+    /// pen of a write, which leaves them as they are.
+    pub(crate) fn kept(&self) -> BTreeSet<(String, String)> {
+        let places = self.places.keys();
+        places
+            .map(|(id, paragraph)| (format!("{FLOATING_KEY}{id}"), paragraph.clone()))
+            .collect()
+    }
+
+    /// The places without those of the drawings that `shown` does not name.
+    pub(crate) fn of_drawings(&self, shown: &HashMap<NodeKey, String>) -> Self {
+        let ids: BTreeSet<&String> = shown.values().collect();
+        let mut kept = self.clone();
+        kept.places.retain(|(id, _), _| ids.contains(id));
+        kept
+    }
+}
+
+/// Whether the element `drawing` is a drawing of `source` that floats.
+fn floats(source: &SourceDocument, drawing: NodeKey) -> bool {
+    crate::bridge::attached(source, drawing)
+        && source
+            .object_properties(drawing)
+            .is_some_and(|held| held.wrap != ObjectWrap::InLine)
+}
+
+/// A paragraph of the engine that holds a floating drawing in the shared document: its ID, its
+/// element, and the drawing when it shows it.
+struct Holder {
+    paragraph: String,
+    node: NodeKey,
+    drawing: Option<NodeKey>,
+}
+
+impl Bridge {
+    /// The paragraphs that hold a drawing which a local commit to `source` moved or removed and
+    /// that do not show it: the commit takes it from them too.
+    pub(crate) fn left_behind(&mut self, source: &SourceDocument) -> Vec<NodeKey> {
+        if self.hidden.places.is_empty() {
+            return Vec::new();
+        }
+        let here: HashMap<&String, Option<NodeKey>> = self
+            .floating
+            .iter()
+            .filter(|(drawing, _)| floats(source, **drawing))
+            .map(|(drawing, id)| (id, source.paragraph_around(*drawing)))
+            .collect();
+        let moved: BTreeSet<String> = self
+            .hidden
+            .homes
+            .iter()
+            .filter(|(id, home)| here.get(id).copied().flatten() != Some(**home))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut left = Vec::new();
+        self.hidden.places.retain(|(id, _), nodes| {
+            let goes = moved.contains(id);
+            if goes {
+                left.append(nodes);
+            }
+            !goes
+        });
+        self.hidden.homes.retain(|id, _| !moved.contains(id));
+        left.retain(|node| crate::bridge::attached(source, *node));
+        left
+    }
+
+    /// The paragraphs of `source` that hold each floating drawing which more than one paragraph
+    /// of the shared document `doc` holds.
+    fn contested(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+    ) -> Result<BTreeMap<String, Vec<Holder>>, CollabError> {
+        let mut shown: BTreeMap<&String, Vec<NodeKey>> = BTreeMap::new();
+        for (drawing, id) in &self.floating {
+            if floats(source, *drawing) {
+                shown.entry(id).or_default().push(*drawing);
+            }
+        }
+        let hidden: BTreeSet<&String> = self.hidden.places.keys().map(|(id, _)| id).collect();
+        let mut found = BTreeMap::new();
+        for (id, drawings) in shown {
+            if drawings.len() < 2 && !hidden.contains(id) {
+                continue;
+            }
+            let holders: &mut Vec<Holder> = found.entry(id.clone()).or_default();
+            for drawing in drawings {
+                let node = source
+                    .paragraph_around(drawing)
+                    .ok_or(CollabError::Diverged)?;
+                holders.push(Holder {
+                    paragraph: self.shared_paragraph(doc, source, node)?,
+                    node,
+                    drawing: Some(drawing),
+                });
+            }
+        }
+        for ((id, paragraph), nodes) in &self.hidden.places {
+            let holders = found.entry(id.clone()).or_default();
+            for node in nodes {
+                let key = format!("{FLOATING_KEY}{id}");
+                if crate::bridge::attached(source, *node)
+                    && self.stored_property(doc, source, *node, &key).is_some()
+                {
+                    holders.push(Holder {
+                        paragraph: paragraph.clone(),
+                        node: *node,
+                        drawing: None,
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Makes one paragraph alone show each floating drawing that several paragraphs of the shared
+    /// document `doc` hold.
+    pub(crate) fn settle_drawings(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        commits: &mut Vec<Commit>,
+    ) -> Result<(), CollabError> {
+        let is_contested = {
+            let ids: BTreeSet<&String> = self.floating.values().collect();
+            ids.len() < self.floating.len() || !self.hidden.places.is_empty()
+        };
+        if !is_contested {
+            return Ok(());
+        }
+        let contested = self.contested(doc, host.source())?;
+        self.hidden = Hidden::default();
+        let mut stories = Vec::new();
+        for (id, mut holders) in contested {
+            let start = |one: &Holder| EditPosition::new(one.node, 0, Affinity::After);
+            holders.sort_by(|one, other| host.source().order(start(one), start(other)));
+            let Some(home) = holders.first().map(|one| one.paragraph.clone()) else {
+                continue;
+            };
+            let (shows, hides): (Vec<Holder>, Vec<Holder>) =
+                holders.into_iter().partition(|one| one.paragraph == home);
+            if let Some(first) = shows.first().filter(|_| !hides.is_empty()) {
+                self.hidden.homes.insert(id.clone(), first.node);
+            }
+            for one in hides {
+                if let Some(object) = one.drawing {
+                    commits.push(host.transact(&[Edit::RemoveFloating { object }])?);
+                    self.floating.remove(&object);
+                }
+                let place = (id.clone(), one.paragraph);
+                self.hidden.places.entry(place).or_default().push(one.node);
+            }
+            for one in shows.into_iter().filter(|one| one.drawing.is_none()) {
+                let source = host.source();
+                let (story, _) = self.story_with_entries(doc, source, one.node)?;
+                let wanted = Paragraph {
+                    properties: shown_values(&story.stored_properties(&home)),
+                    id: Some(home.clone()),
+                    ..Paragraph::default()
+                };
+                stories.extend(self.sync_floating(host, (one.node, &wanted), commits)?);
+            }
+        }
+        let mut synced = std::collections::HashSet::new();
+        for id in stories {
+            self.sync_named(doc, host, &id, (commits, &mut synced))?;
+        }
+        Ok(())
+    }
+
+    /// The ID in the shared document `doc` of the engine's paragraph `node`, empty for one that it
+    /// does not hold.
+    fn shared_paragraph(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        node: NodeKey,
+    ) -> Result<String, CollabError> {
+        let (_, entries) = self.story_with_entries(doc, source, node)?;
+        let entry = entries.iter().find(|entry| entry.node == node);
+        Ok(entry.and_then(|entry| entry.id.clone()).unwrap_or_default())
+    }
+}
+
+/// Adds to `wanted`, the properties that the engine gives the paragraph `id`, those of the
+/// drawings that another paragraph shows, which the shared document holds as `held`: `kept` names
+/// them ([`Hidden::kept`]).
+pub(crate) fn with_hidden<'w>(
+    wanted: &'w crate::content::Marks,
+    (id, held): (&str, &crate::content::Marks),
+    kept: &BTreeSet<(String, String)>,
+) -> std::borrow::Cow<'w, crate::content::Marks> {
+    let mut all = std::borrow::Cow::Borrowed(wanted);
+    for (drawing, _) in kept.iter().filter(|(_, paragraph)| paragraph == id) {
+        if wanted.contains_key(drawing) {
+            continue;
+        }
+        let own = held.iter().filter(|(key, _)| is_drawing_of(key, drawing));
+        let own: Vec<(String, String)> = own
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !own.is_empty() {
+            all.to_mut().extend(own);
+        }
+    }
+    all
+}

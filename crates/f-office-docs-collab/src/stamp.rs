@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CollabError;
 use crate::content::{MARK_KEY, PARAGRAPH_KEY};
+use crate::doc::is_first_actor;
 use crate::drawing::is_floating_revision;
 use crate::store::{
     BODY, BODY_PARAGRAPHS, STORIES, TABLES, map_at, paragraph_ids, stories, string_of,
@@ -132,8 +133,9 @@ impl Attribution {
     }
 }
 
-/// The stamp of a tracked change, a comment or a reply: its attribution, the author's name and
-/// the date, empty for none.
+/// The stamp of a tracked change, a comment or a reply: its attribution, the author's name, the
+/// date, empty for none, and the ID of the move of which a tracked change is a half
+/// ([`crate::moves`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Stamp {
     pub(crate) user_id: Option<String>,
@@ -141,6 +143,8 @@ pub(crate) struct Stamp {
     pub(crate) verified: bool,
     pub(crate) author_name: String,
     pub(crate) date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) moved: Option<String>,
 }
 
 impl Stamp {
@@ -190,16 +194,22 @@ impl Stamp {
         Self {
             author_name,
             date: self.date,
+            moved: self.moved,
             ..Self::default()
         }
     }
 
-    /// Its author's name and its date.
+    /// Its author's name and its date, with the ID of its move in place of the name that the
+    /// engine knows the move by ([`Bridge::name_moves`](crate::bridge::Bridge::name_moves)). A
+    /// move has a date.
     pub(crate) fn mark(&self) -> RevisionMark {
-        RevisionMark::new(
-            self.author_name.clone(),
-            (!self.date.is_empty()).then(|| self.date.clone()),
-        )
+        let date = (!self.date.is_empty()).then(|| self.date.clone());
+        let id = self.moved.as_ref().filter(|_| date.is_some()).cloned();
+        let mark = RevisionMark::new(self.author_name.clone(), date);
+        match id {
+            Some(id) => mark.of_move(id),
+            None => mark,
+        }
     }
 
     /// It as JSON.
@@ -286,6 +296,9 @@ pub(crate) struct Pen<'a> {
     doc: Option<LoroDoc>,
     /// Whether it signed a value.
     signed: bool,
+    /// The keys of the floating drawings that stay in a paragraph which does not show them, each
+    /// with the ID of the paragraph ([`crate::anchors`]).
+    pub(crate) hidden: BTreeSet<(String, String)>,
 }
 
 impl<'a> Pen<'a> {
@@ -305,6 +318,7 @@ impl<'a> Pen<'a> {
             held: HashMap::new(),
             doc: None,
             signed: false,
+            hidden: BTreeSet::new(),
         }
     }
 
@@ -327,6 +341,11 @@ impl<'a> Pen<'a> {
         for values in held.values_mut() {
             values.sort();
         }
+    }
+
+    /// Whether it writes the first version of a document.
+    pub(crate) const fn writes_first(&self) -> bool {
+        is_first_actor(self.actor)
     }
 
     /// A new ID.

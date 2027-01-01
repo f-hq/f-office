@@ -2,6 +2,7 @@
 //! writes and what the source then says of the drawing, with the package checked and the edit
 //! undone and redone.
 
+use f_office_opc::Limits;
 use f_office_paint::ImageFormat;
 use f_office_units::{Edges, Length};
 use f_office_xml::NodeKey;
@@ -907,4 +908,74 @@ fn a_picture_of_the_file_goes_into_another_document_and_another_story() {
                 .all(|part| !part.name.contains("media"))
         );
     }
+}
+
+#[test]
+fn a_pasted_drawing_takes_its_effects_its_links_and_its_older_form_along() {
+    let effects = r#"<a:blip r:embed="rIdPicture"><a:extLst><a:ext uri="{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}"><a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="rIdLayer"/></a14:imgProps></a:ext></a:extLst></a:blip>"#;
+    let drawn = inline(1)
+        .replace(r#"<a:blip r:embed="rIdPicture"/>"#, effects)
+        .replace(
+            r#"descr="old"/>"#,
+            r#"descr="old"><a:hlinkClick xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:id="rIdLink"/></wp:docPr>"#,
+        );
+    assert!(
+        drawn.contains("imgLayer") && drawn.contains("hlinkClick"),
+        "{drawn}"
+    );
+    let older = r#"<w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:72pt;height:36pt"><v:imagedata r:id="rIdOlder"/></v:shape></w:pict>"#;
+    let file = word_package(
+        &format!("<w:p><w:r>{drawn}</w:r><w:r>{older}</w:r></w:p>"),
+        |builder| {
+            builder
+                .relationship("word/document.xml", "rIdPicture", "image", "media/old.png")
+                .relationship("word/document.xml", "rIdOlder", "image", "media/older.png")
+                .relationship("word/document.xml", "rIdLayer", "image", "media/layer.wdp")
+                .external_relationship(
+                    "word/document.xml",
+                    "rIdLink",
+                    "hyperlink",
+                    "https://example.com/",
+                )
+                .part("word/media/old.png", png())
+                .part("word/media/older.png", [png(), vec![1]].concat())
+                .part("word/media/layer.wdp", b"layer".to_vec())
+        },
+    );
+    let source = open(&file);
+    let all = source.whole().unwrap();
+    let fragment = source.copy(all).unwrap();
+    let blank = word_package("<w:p><w:r><w:t>one</w:t></w:r></w:p>", |builder| builder);
+    let mut other = open(&blank);
+    let at = EditPosition::new(all_paragraphs(&other)[0], 1, Affinity::After);
+    let paste = Edit::Paste {
+        range: EditRange::caret(at),
+        fragment,
+        format: PasteFormat::KeepSource,
+    };
+    other.apply(&[paste], None, HistoryMode::New).unwrap();
+    let saved = other.write_package(&blank, &Limits::default()).unwrap();
+    let again = open(&saved);
+    let held: Vec<Vec<u8>> = again
+        .picture_holders()
+        .into_iter()
+        .flat_map(|holder| again.picture_files(holder))
+        .map(|file| again.picture_bytes(&file.part).unwrap().to_vec())
+        .collect();
+    assert_eq!(held, [png(), b"layer".to_vec(), [png(), vec![1]].concat()]);
+    let links = super::package::part_text(&saved, "word/_rels/document.xml.rels").unwrap();
+    assert!(
+        links.contains(r#"Target="https://example.com/" TargetMode="External""#),
+        "{links}"
+    );
+    let xml = body(&again);
+    let link = xml
+        .split("hlinkClick")
+        .nth(1)
+        .unwrap()
+        .split("r:id=\"")
+        .nth(1)
+        .unwrap();
+    let id = link.split('"').next().unwrap();
+    assert!(links.contains(&format!(r#"Id="{id}""#)), "{id}: {links}");
 }

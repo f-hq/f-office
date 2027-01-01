@@ -13,6 +13,7 @@ use super::*;
 use crate::content::{BlockContent, Marks, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, Run};
 use crate::engine::{engine_blocks, text_edits};
 use crate::media::{FirstPictures, Media};
+use crate::moves::MoveNames;
 use crate::store::{BODY, STORY_TEXT, TABLES, map_at, text_at};
 use crate::stories::Reading;
 use crate::table::CELLS;
@@ -24,6 +25,7 @@ type Nothing = (
     HashMap<NodeKey, String>,
     FirstPictures,
     Media,
+    BTreeMap<String, String>,
 );
 
 /// The reading of a copy that knows no story but the body and no picture, and keeps tracked
@@ -36,6 +38,7 @@ fn reading() -> Reading<'static> {
         stories: &NONE.0,
         margins: &NONE.1,
         unknown: RefCell::default(),
+        moves: MoveNames::new(&NONE.5),
         floating: &NONE.2,
         unnamed: RefCell::default(),
         pictures: Some(&NONE.3),

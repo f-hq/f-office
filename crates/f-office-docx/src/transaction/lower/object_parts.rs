@@ -5,11 +5,12 @@
 use f_office_xml::{NodeKey, ResolvedAttribute};
 
 use super::super::markup::{elements_within, index_in_parent, w_name};
+use super::super::object_files::file_attribute;
 use super::super::object_markup::piece_of;
 use super::super::objects::{ObjectFile, ObjectParts, child, replace_keeping_drawings};
 use super::super::{BlockChange, Edit, ObjectPart, Refusal, RevisionMark};
 use super::{Work, first_key};
-use crate::ns::{A, ASVG, R, WP, WP14};
+use crate::ns::{A, R, WP, WP14};
 
 /// The attributes of an anchor that are values of a part of their own.
 const OWN_ATTRIBUTES: [&str; 2] = ["simplePos", "relativeHeight"];
@@ -110,21 +111,21 @@ impl Work<'_> {
         if files.is_empty() {
             return Ok(());
         }
-        let named: Vec<(NodeKey, String)> = elements_within(&self.part, object)
-            .filter(|node| self.part.is(*node, A, "blip") || self.part.is(*node, ASVG, "svgBlip"))
+        let named: Vec<((NodeKey, &str), String)> = elements_within(&self.part, object)
             .filter_map(|node| {
-                let id = self.part.attribute(node, Some(R), "embed")?;
-                Some((node, id.to_owned()))
+                let attribute = file_attribute(&self.part, node)?;
+                let id = self.part.attribute(node, Some(R), attribute)?;
+                Some(((node, attribute), id.to_owned()))
             })
             .collect();
-        for (node, id) in named {
+        for ((node, attribute), id) in named {
             let Some(file) = files.iter().find(|file| file.id == id) else {
                 continue;
             };
             let relationship = self.picture_relationship(&file.data, &file.extension, true)?;
             self.parts.release_relationship(&id);
             self.part
-                .set_attribute(node, Some(R), "embed", &relationship)?;
+                .set_attribute(node, Some(R), attribute, &relationship)?;
         }
         Ok(())
     }

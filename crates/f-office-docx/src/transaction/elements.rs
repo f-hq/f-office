@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart};
 
+use super::lower::moves::{is_half, move_names};
 use super::lower::review::REVISION_LOCALS;
 use super::markup::{body_of, w_child};
 use super::objects::ObjectParts;
@@ -68,6 +69,9 @@ pub struct RevisionMark {
     pub author: String,
     /// The date (`w:date`), when the change has one.
     pub date: Option<String>,
+    /// The name of the move (`w:name` of its two ranges) of which the change is a half: content
+    /// that is moved away or here stands within a range of that name.
+    pub moved: Option<String>,
 }
 
 impl RevisionMark {
@@ -77,7 +81,23 @@ impl RevisionMark {
         Self {
             author: author.into(),
             date,
+            moved: None,
         }
+    }
+
+    /// The mark as that of a half of the move `name`.
+    #[must_use]
+    pub fn of_move(self, name: impl Into<String>) -> Self {
+        Self {
+            moved: Some(name.into()),
+            ..self
+        }
+    }
+
+    /// The name of the move that an edit writes the change as a half of: a move's ranges need a
+    /// date, and a change without one is no half.
+    pub(super) fn move_name(&self) -> Option<&str> {
+        self.moved.as_deref().filter(|_| self.date.is_some())
     }
 
     /// The mark of the tracked change `node` of `part`.
@@ -115,6 +135,8 @@ pub struct TextSpan {
     /// The markup of the element that the span's one character stands for, other than a tab
     /// written as text.
     pub object: Option<String>,
+    /// That element.
+    pub element: Option<NodeKey>,
     /// The drawing (`w:drawing`) that the element is or holds, if any.
     pub drawing: Option<NodeKey>,
     /// The stories that the element holds or names: the texts of the text boxes of a drawing,
@@ -402,17 +424,17 @@ fn enclosing(part: &XmlPart, node: NodeKey, local: &str) -> Option<NodeKey> {
 const OTHER_CONTAINERS: [&str; 4] = ["sdt", "smartTag", "fldSimple", "customXml"];
 
 /// The elements of a tracked insertion or move to a place.
-const INSERTED: [&str; 2] = ["ins", "moveTo"];
+pub(super) const INSERTED: [&str; 2] = ["ins", "moveTo"];
 
 /// The elements of a tracked deletion or move away from a place.
 const DELETED: [&str; 2] = ["del", "moveFrom"];
 
-/// The mark of the innermost element of `locals` that holds `node` within its paragraph.
-fn enclosing_revision(part: &XmlPart, node: NodeKey, locals: [&str; 2]) -> Option<RevisionMark> {
+/// The innermost element of `locals` that holds `node` within its paragraph.
+fn enclosing_revision(part: &XmlPart, node: NodeKey, locals: [&str; 2]) -> Option<NodeKey> {
     let mut at = part.parent(node);
     while let Some(element) = at.filter(|element| !part.is(*element, W, "p")) {
         if locals.iter().any(|local| part.is(element, W, local)) {
-            return Some(RevisionMark::of(part, element));
+            return Some(element);
         }
         at = part.parent(element);
     }
@@ -436,6 +458,56 @@ fn drawing_in(part: &XmlPart, node: NodeKey) -> Option<NodeKey> {
 }
 
 impl SourceDocument {
+    /// The name of the move of which the tracked change `change` of `part` is a half, if any.
+    fn move_name(&self, part: &XmlPart, change: NodeKey) -> Option<String> {
+        if !is_half(part, change) {
+            return None;
+        }
+        let mut known = self.moves.borrow_mut();
+        if let Some((_, names)) = known.iter().find(|(read, _)| read.is_version(part)) {
+            return names.get(&change).cloned();
+        }
+        let names = move_names(part);
+        let name = names.get(&change).cloned();
+        known.retain(|(read, _)| read.number() != part.number());
+        known.push((part.clone(), names));
+        name
+    }
+
+    /// The mark of the innermost element of `locals` that holds `node` within its paragraph.
+    fn revision_around(
+        &self,
+        part: &XmlPart,
+        node: NodeKey,
+        locals: [&str; 2],
+    ) -> Option<RevisionMark> {
+        let change = enclosing_revision(part, node, locals)?;
+        Some(RevisionMark {
+            moved: self.move_name(part, change),
+            ..RevisionMark::of(part, change)
+        })
+    }
+
+    /// The properties `mark` of a paragraph's mark as property elements, each half of a move with
+    /// the name of the move.
+    fn mark_elements(&self, part: &XmlPart, mark: Option<NodeKey>) -> Vec<PropertyElement> {
+        let mut elements = property_elements(part, mark);
+        for half in [INSERTED[1], DELETED[1]] {
+            let change = mark.and_then(|mark| w_child(part, mark, half));
+            let Some(name) = change.and_then(|change| self.move_name(part, change)) else {
+                continue;
+            };
+            let of_half = |element: &&mut PropertyElement| {
+                element.name.rsplit(':').next() == Some(half) && element.revision.is_some()
+            };
+            if let Some(element) = elements.iter_mut().find(of_half) {
+                let revision = element.revision.take();
+                element.revision = revision.map(|mark| mark.of_move(name));
+            }
+        }
+        elements
+    }
+
     /// The blocks of the body, in the order of the text.
     #[must_use]
     pub fn body_blocks(&self) -> Vec<Block> {
@@ -489,12 +561,13 @@ impl SourceDocument {
                 run: Self::run_elements(part, piece.run),
                 link,
                 object: None,
+                element: None,
                 drawing: None,
                 stories: Vec::new(),
                 shell: None,
                 contained,
-                inserted: enclosing_revision(part, piece.node, INSERTED),
-                deleted: enclosing_revision(part, piece.node, DELETED),
+                inserted: self.revision_around(part, piece.node, INSERTED),
+                deleted: self.revision_around(part, piece.node, DELETED),
             });
         }
         for stop in walk.stops.iter().filter(|stop| stop.width > 0) {
@@ -516,13 +589,14 @@ impl SourceDocument {
                 range: stop.at..stop.at + stop.width,
                 run: Self::run_elements(part, run),
                 link,
+                element: (!is_text).then_some(stop.node),
                 object,
                 drawing: drawing_in(part, stop.node),
                 stories,
                 shell,
                 contained,
-                inserted: enclosing_revision(part, stop.node, INSERTED),
-                deleted: enclosing_revision(part, stop.node, DELETED),
+                inserted: self.revision_around(part, stop.node, INSERTED),
+                deleted: self.revision_around(part, stop.node, DELETED),
             });
         }
         spans.sort_by_key(|span| span.range.start);
@@ -535,7 +609,7 @@ impl SourceDocument {
         Ok(ParagraphElements {
             text: map.text().to_owned(),
             properties,
-            mark: property_elements(part, mark),
+            mark: self.mark_elements(part, mark),
             spans,
             floating,
         })
@@ -556,8 +630,8 @@ impl SourceDocument {
             xml: String::from_utf8(part.node_bytes(node)).ok()?,
             stories,
             shell,
-            inserted: enclosing_revision(part, node, INSERTED),
-            deleted: enclosing_revision(part, node, DELETED),
+            inserted: self.revision_around(part, node, INSERTED),
+            deleted: self.revision_around(part, node, DELETED),
         })
     }
 

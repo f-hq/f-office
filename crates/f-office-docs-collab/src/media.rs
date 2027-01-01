@@ -10,8 +10,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use f_office::ImageFormat;
-use f_office::transaction::{NodeKey, ObjectFile, PictureFile, SourceDocument};
+use f_office::transaction::{MarkupText, NodeKey, ObjectFile, PictureFile, SourceDocument};
 use sha2::{Digest as _, Sha256};
+
+use crate::stories::object_parts;
 
 /// The start of the name of a shared picture in the markup of a drawing, where a file has the ID
 /// of a relationship.
@@ -192,7 +194,7 @@ pub(crate) type FirstPictures = BTreeMap<(String, String), String>;
 /// The pictures of the first version `source`.
 pub(crate) fn first_pictures(source: &SourceDocument) -> FirstPictures {
     let mut found = FirstPictures::new();
-    for drawing in source.drawings() {
+    for drawing in source.picture_holders() {
         let owner = source.part_name(drawing);
         for PictureFile { id, part, .. } in source.picture_files(drawing) {
             found.insert((owner.to_owned(), id), part);
@@ -247,7 +249,10 @@ impl Media {
             })
             .filter_map(|file| Some((file.id.as_str(), self.name_of(source, file)?.to_string())))
             .collect();
-        with_ids(markup, |id| names.get(id).cloned())
+        MarkupText::of(markup).map_or_else(
+            || markup.to_owned(),
+            |markup| markup.with_picture_ids(|id| names.get(id).cloned()),
+        )
     }
 
     /// The name of the picture `file` of `source`: of the one that it stands for while its bytes
@@ -362,48 +367,24 @@ impl Media {
     }
 }
 
-/// The attribute by which the markup of a drawing names a picture, after its prefix.
-const EMBED: &str = ":embed=";
-
-/// The markup `markup` with each ID by which it names a picture replaced by what `new` gives for
-/// it, if it gives something.
-fn with_ids(markup: &str, new: impl Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(markup.len());
-    let mut rest = markup;
-    while let Some(at) = rest.find(EMBED) {
-        let (before, after) = rest.split_at(at + EMBED.len());
-        out.push_str(before);
-        rest = after;
-        let Some(quote) = after.chars().next().filter(|ch| matches!(ch, '"' | '\'')) else {
-            continue;
-        };
-        let Some((id, _)) = after.get(1..).and_then(|after| after.split_once(quote)) else {
-            continue;
-        };
-        if let Some(new) = new(id) {
-            out.push(quote);
-            out.push_str(&new);
-            rest = after.get(1 + id.len()..).unwrap_or("");
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The shared pictures that `markup` names, each once.
-pub(crate) fn names_in(markup: &str) -> Vec<MediaName> {
-    let found = std::cell::RefCell::new(Vec::new());
-    if markup.contains(NAME) {
-        with_ids(markup, |id| {
-            let name = MediaName::parse(id)?;
-            let mut found = found.borrow_mut();
+/// The shared pictures that the drawing or the part of a drawing of the value `value` names, each
+/// once.
+pub(crate) fn names_in(value: &str) -> Vec<MediaName> {
+    let mut found = Vec::new();
+    if value.contains(NAME)
+        && let Some(markup) = MarkupText::of(object_parts(value).1)
+    {
+        for name in markup
+            .picture_ids()
+            .into_iter()
+            .filter_map(MediaName::parse)
+        {
             if !found.contains(&name) {
                 found.push(name);
             }
-            None
-        });
+        }
     }
-    found.into_inner()
+    found
 }
 
 /// The start of a PNG file of one light gray pixel, through its header.
@@ -497,7 +478,7 @@ pub(crate) fn stand_in_name(bytes: &[u8]) -> Option<MediaName> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Media, MediaName, names_in, png_stand_in, stand_in_name, svg_stand_in, with_ids};
+    use super::{Media, MediaName, names_in, png_stand_in, stand_in_name, svg_stand_in};
 
     #[test]
     fn a_name_reads_as_it_is_written_and_nothing_else_does() {
@@ -533,16 +514,6 @@ mod tests {
         let text = MediaName::of(b"x", "png").to_string();
         assert_eq!(stand_in_name(text.as_bytes()), None);
         assert_eq!(stand_in_name(b"\x89PNG"), None);
-    }
-
-    #[test]
-    fn the_ids_of_pictures_give_way_in_either_quotes() {
-        let markup = r#"<a:blip r:embed="rId5" r:link="rId6"/><x r:embed='rId7'/> :embed=rId5"#;
-        let new = |id: &str| (id != "rId6").then(|| format!("{id}!"));
-        assert_eq!(
-            with_ids(markup, new),
-            r#"<a:blip r:embed="rId5!" r:link="rId6"/><x r:embed='rId7!'/> :embed=rId5"#
-        );
     }
 
     #[test]

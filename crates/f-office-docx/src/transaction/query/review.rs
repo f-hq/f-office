@@ -40,6 +40,21 @@ pub struct ThreadComment {
     pub date: Option<String>,
     /// The text of the comment's paragraphs, one `\n` between two paragraphs.
     pub text: String,
+    /// The paragraph ID of its last paragraph (`w14:paraId`), by which Word knows the comment in
+    /// its thread, when it has one.
+    pub paragraph_id: Option<String>,
+}
+
+impl ThreadComment {
+    /// What names the comment in every save of its file (**Comment key**): its paragraph ID, or
+    /// `wid:` and its ID for a comment without one, as another program may write it.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match &self.paragraph_id {
+            Some(id) => id.clone(),
+            None => format!("wid:{}", self.id),
+        }
+    }
 }
 
 /// A comment of the comments part with its replies (**Comment thread**), as Word's comments
@@ -449,6 +464,7 @@ impl SourceDocument {
                 .to_owned(),
             date: part.attribute(node, Some(W), "date").map(str::to_owned),
             text,
+            paragraph_id: paragraph_id.clone(),
         };
         Some((comment, paragraph_id))
     }

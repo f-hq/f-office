@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use f_office_xml::{NodeKey, escaped};
+use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::Work;
 use super::revisions::comment_markup;
@@ -17,9 +17,13 @@ use super::revisions::text::new_text;
 use super::tags::with_start_tag_attributes;
 use crate::kinds;
 use crate::ns::{self, MC, W, W14, W15};
+use crate::params::{HEX_RADIX, MAX_PARA_ID};
 use crate::text_source::{Affinity, SourcePosition};
 use crate::transaction::markup::{elements, index_in_parent};
 use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal};
+
+/// The digits of a paragraph ID.
+const PARA_ID_LENGTH: usize = 8;
 
 /// The marks of a comment in the main part.
 const MARKS: [&str; 3] = ["commentRangeStart", "commentRangeEnd", "commentReference"];
@@ -49,6 +53,10 @@ impl Work<'_> {
                 text,
                 date,
             } => self.reply_to_comment(comment, text, date.as_deref()),
+            Edit::SetCommentParagraphId {
+                comment,
+                paragraph_id,
+            } => self.set_paragraph_id(comment, paragraph_id),
             Edit::ResolveComment { comment, resolved } => self.resolve_comment(comment, *resolved),
             Edit::MoveComment { comment, range } => {
                 let range = self.positions.map_range(*range);
@@ -146,6 +154,51 @@ impl Work<'_> {
         }
         self.write_comment(id, (author, date), text, &paragraph_id)?;
         self.write_extended(&paragraph_id, Some(&parent_id))
+    }
+
+    /// Gives the last paragraph of the comment `comment` the paragraph ID `id`, and its entry and
+    /// those of its replies in the extended comments part that ID.
+    fn set_paragraph_id(&mut self, comment: &str, id: &str) -> Result<(), Refusal> {
+        let found = self.find_comment(comment)?;
+        if found.paragraph_id.as_deref() == Some(id) {
+            return Ok(());
+        }
+        let is_id = u32::from_str_radix(id, HEX_RADIX)
+            .is_ok_and(|number| (1..=MAX_PARA_ID).contains(&number));
+        if id.len() != PARA_ID_LENGTH || !is_id || self.holds_paragraph_id(id) {
+            return Err(Refusal::InvalidValue);
+        }
+        self.numbers.reserve_paragraph_id(id);
+        let old = found.paragraph_id.ok_or(Refusal::NoSuchElement)?;
+        let name = self.comments_part()?;
+        let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+        let paragraph = last_paragraph(part, found.node).ok_or(Refusal::NotEditable)?;
+        part.set_attribute(paragraph, Some(W14), "paraId", id)?;
+        let name = self.extended_part()?;
+        let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+        let entries: Vec<NodeKey> = elements(part)
+            .filter(|node| part.is(*node, W15, "commentEx"))
+            .collect();
+        for entry in entries {
+            for local in ["paraId", "paraIdParent"] {
+                if part.attribute(entry, Some(W15), local) == Some(old.as_str()) {
+                    part.set_attribute(entry, Some(W15), local, id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a paragraph of the source has the paragraph ID `id`. The ID of one that went, such
+    /// as of a comment that now comes back, is free again.
+    fn holds_paragraph_id(&self, id: &str) -> bool {
+        let has = |part: &XmlPart| {
+            elements(part).any(|node| {
+                let own = part.attribute(node, Some(W14), "paraId");
+                own.is_some_and(|own| own.eq_ignore_ascii_case(id))
+            })
+        };
+        has(&self.part) || has(self.main_part()) || self.parts.xml_parts().any(has)
     }
 
     /// Marks the thread of the comment `comment` resolved, or open again, in its entry of the
@@ -319,7 +372,7 @@ impl Work<'_> {
     }
 
     /// Records a change of the paragraph that holds `node`, or is it.
-    fn record_paragraph_of(&mut self, node: NodeKey) {
+    pub(super) fn record_paragraph_of(&mut self, node: NodeKey) {
         let mut at = Some(node);
         while let Some(current) = at {
             if self.part.is(current, W, "p") {
@@ -392,11 +445,16 @@ impl Work<'_> {
     /// paragraph's start tag written again with the declarations that Word writes on a comment's
     /// paragraph.
     fn give_paragraph_id(&mut self, node: NodeKey) -> Result<String, Refusal> {
+        let name = self.comments_part()?;
+        let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
+        let comment = part
+            .attribute(node, Some(W), "id")
+            .unwrap_or_default()
+            .to_owned();
         let id = self
             .numbers
-            .take_paragraph_id()
+            .take_paragraph_id_of(&comment)
             .ok_or(Refusal::NoFreeNumber)?;
-        let name = self.comments_part()?;
         let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         let paragraph = last_paragraph(part, node).ok_or(Refusal::NotEditable)?;
         if part.qualified_name(paragraph, W14, "paraId").is_some() {

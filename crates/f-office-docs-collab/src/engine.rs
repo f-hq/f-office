@@ -24,6 +24,7 @@ use crate::content::{
 use crate::diff::{Change, diff, differing_stretches};
 use crate::drawing::changed_parts;
 use crate::media::Media;
+use crate::moves::element_of;
 use crate::stamp::{DELETED, INSERTED, is_revision_key, revision_of};
 use crate::stories::{Reading, object_parts};
 
@@ -285,12 +286,21 @@ pub(crate) fn property_edit(owner: PropertyOwner, name: &str, value: Option<&Str
         .filter(|_| is_revision_key(&name))
         .and_then(|value| revision_of(value));
     match revision {
-        Some((stamp, xml)) => Edit::SetPropertyRevision {
-            owner,
-            name,
-            xml: xml.unwrap_or_default().to_owned(),
-            mark: stamp.mark(),
-        },
+        Some((stamp, xml)) => {
+            let mark = stamp.mark();
+            let element = element_of(&name, &mark);
+            let xml = if element == name {
+                xml.unwrap_or_default().to_owned()
+            } else {
+                format!("<{element}/>")
+            };
+            Edit::SetPropertyRevision {
+                owner,
+                name: element,
+                xml,
+                mark,
+            }
+        }
         None => Edit::SetPropertyElement {
             owner,
             name,
@@ -741,6 +751,15 @@ fn mark_keys<'a>(engine: &[&'a Marks], wanted: &[&'a Marks]) -> Vec<&'a String> 
     keys
 }
 
+/// The name of the element that the property `name` of the value `value` is in the engine.
+fn held_name(name: &str, value: &str) -> String {
+    let revision = revision_of(value).filter(|_| is_revision_key(name));
+    revision.map_or_else(
+        || name.to_owned(),
+        |(stamp, _)| element_of(name, &stamp.mark()),
+    )
+}
+
 /// The edits that make the properties `current` of the paragraph `node` the properties
 /// `wanted`.
 fn property_edits(node: NodeKey, current: &Marks, wanted: &Marks) -> Vec<Edit> {
@@ -757,14 +776,19 @@ fn property_edits(node: NodeKey, current: &Marks, wanted: &Marks) -> Vec<Edit> {
         if current.get(key) != Some(value)
             && let Some((owner, name)) = owner_of(key)
         {
+            // What was inserted and becomes moved is another element, and the other way around.
+            let held = current.get(key).map(|held| held_name(&name, held));
+            if let Some(held) = held.filter(|held| *held != held_name(&name, value)) {
+                edits.push(property_edit(owner, &held, None));
+            }
             edits.push(property_edit(owner, &name, Some(value)));
         }
     }
-    for key in current.keys() {
+    for (key, value) in current {
         if !wanted.contains_key(key)
             && let Some((owner, name)) = owner_of(key)
         {
-            edits.push(property_edit(owner, &name, None));
+            edits.push(property_edit(owner, &held_name(&name, value), None));
         }
     }
     edits

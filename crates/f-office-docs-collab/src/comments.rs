@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use f_office::transaction::{
     Affinity, CommentThread, Commit, Edit, EditPosition, EditRange, NodeKey, SourceDocument,
-    ThreadComment,
+    ThreadComment, named_number,
 };
 use loro::cursor::{Cursor, Side};
 use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
@@ -43,6 +43,10 @@ pub(crate) struct CommentContent {
     date: String,
     text: String,
     parent: Option<String>,
+    /// Its paragraph ID (`w14:paraId`), by which every save of the file knows it; none for a
+    /// comment of a file that gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paragraph_id: Option<String>,
 }
 
 impl CommentContent {
@@ -62,7 +66,13 @@ impl CommentContent {
             date: stamp.date,
             text: comment.text.clone(),
             parent: parent.map(str::to_owned),
+            paragraph_id: comment.paragraph_id.clone(),
         }
+    }
+
+    /// Its paragraph ID, if its value gives one.
+    pub(crate) fn paragraph_id(&self) -> Option<&str> {
+        self.paragraph_id.as_deref()
     }
 
     /// The content of the value `value`, if it is one.
@@ -88,6 +98,7 @@ impl CommentContent {
             verified: self.verified,
             author_name: self.author_name.clone(),
             date: self.date.clone(),
+            moved: None,
         }
     }
 
@@ -154,6 +165,50 @@ fn shared_comments(doc: &LoroDoc) -> BTreeMap<String, SharedComment> {
             .as_ref()
             .is_none_or(|parent| first.contains(parent))
     });
+    found
+}
+
+/// Whether `id` is a paragraph ID as a file writes one: eight hexadecimal digits of a number from
+/// 1 to below 2^31.
+pub(crate) fn is_paragraph_id(id: &str) -> bool {
+    /// The digits of a paragraph ID.
+    const DIGITS: usize = 8;
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f');
+    id.len() == DIGITS
+        && id.bytes().all(is_digit)
+        && u32::from_str_radix(id, 16)
+            .is_ok_and(|number| (1..=i32::MAX.unsigned_abs()).contains(&number))
+}
+
+/// The paragraph ID of each comment of `shared`, the same ones in every copy: the one that it says,
+/// or one that its ID in the shared document gives where it says none, and where two say one.
+fn paragraph_ids(shared: &BTreeMap<String, SharedComment>) -> BTreeMap<String, String> {
+    let said = |comment: &SharedComment| {
+        let id = comment
+            .content
+            .paragraph_id()
+            .filter(|id| is_paragraph_id(id));
+        id.map(str::to_ascii_uppercase)
+    };
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for id in shared.values().filter_map(said) {
+        *count.entry(id).or_default() += 1;
+    }
+    let mut taken: BTreeSet<String> = count.keys().cloned().collect();
+    let mut found = BTreeMap::new();
+    for (id, comment) in shared {
+        let own = said(comment).filter(|own| count.get(own) == Some(&1));
+        let own = own.unwrap_or_else(|| {
+            let mut number = named_number(id);
+            let mut free = format!("{number:08X}");
+            while !taken.insert(free.clone()) {
+                number = number % i32::MAX.unsigned_abs() + 1;
+                free = format!("{number:08X}");
+            }
+            free
+        });
+        found.insert(id.clone(), own);
+    }
     found
 }
 
@@ -502,17 +557,68 @@ impl Bridge {
                 (*id).clone(),
             )
         });
+        let paragraphs = paragraph_ids(&shared);
+        self.settle_paragraph_ids((&shared, &paragraphs), host, commits)?;
         if !new.is_empty() {
             let author = host.source().revision_author().map(str::to_owned);
             let added = new.into_iter().try_for_each(|(id, comment)| {
-                self.add_shared((doc, id), comment, host).map(|commit| {
-                    commits.push(commit);
-                })
+                commits.push(self.add_shared((doc, id), comment, host)?);
+                self.name_paragraph((id, paragraphs.get(id)), host, commits)
             });
             host.set_author(author);
             added?;
         }
         self.settle_threads(doc, &shared, host, commits)
+    }
+
+    /// Gives the engine's comment of the shared comment `id` the paragraph ID `wanted`, which only
+    /// a paragraph of this copy's own may hold already.
+    fn name_paragraph(
+        &self,
+        (id, wanted): (&str, Option<&String>),
+        host: &mut dyn EngineHost,
+        commits: &mut Vec<Commit>,
+    ) -> Result<(), CollabError> {
+        if let (Some(comment), Some(paragraph_id)) = (self.comments.known.get(id), wanted) {
+            let edit = Edit::SetCommentParagraphId {
+                comment: comment.clone(),
+                paragraph_id: paragraph_id.clone(),
+            };
+            match host.transact(&[edit]) {
+                Ok(commit) => commits.push(commit),
+                Err(CollabError::Engine(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives each comment that the engine holds the paragraph ID that `paragraphs` gives it, where
+    /// the shared comments `shared` say one: another copy's comment may say the same.
+    fn settle_paragraph_ids(
+        &self,
+        (shared, paragraphs): (&BTreeMap<String, SharedComment>, &BTreeMap<String, String>),
+        host: &mut dyn EngineHost,
+        commits: &mut Vec<Commit>,
+    ) -> Result<(), CollabError> {
+        let threads = host.source().comment_threads();
+        let held: BTreeMap<&String, Option<String>> = threads
+            .iter()
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies))
+            .map(|comment| {
+                let id = comment.paragraph_id.as_deref();
+                (&comment.id, id.map(str::to_ascii_uppercase))
+            })
+            .collect();
+        for (id, engine) in &self.comments.known {
+            let says = shared.get(id);
+            let says = says.is_some_and(|comment| comment.content.paragraph_id().is_some());
+            let wanted = paragraphs.get(id).filter(|_| says);
+            if wanted.is_some() && held.get(engine).is_some_and(|held| held.as_ref() != wanted) {
+                self.name_paragraph((id, wanted), host, commits)?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the engine's comments that `shared` no longer holds.

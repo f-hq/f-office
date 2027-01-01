@@ -87,6 +87,8 @@ const SESSIONS: u64 = 16;
 const THREADS: u64 = 8;
 /// The steps of a session.
 const STEPS: usize = 60;
+/// What moved text may hold that is no commenter's to move: a picture, a shape or a note.
+const NOT_TEXT: [&str; 4] = ["<w:drawing", "<w:pict", "footnoteRef", "endnoteRef"];
 /// The steps between two checkpoints.
 const CHECKPOINT: usize = 20;
 
@@ -450,7 +452,12 @@ impl Session {
         SourceHost::set_commenting(&mut other, false);
         let edits = plan.edits(other.source(), person.name);
         let edits = naming_the_same_comments(edits, refused, (&self.room.clients[copy], &other));
-        let named = plan.kind == Kind::Object;
+        let brings = |edit: &Edit| {
+            matches!(edit, Edit::Paste { fragment, .. } if NOT_TEXT
+                .iter()
+                .any(|element| fragment.ooxml.contains(element)))
+        };
+        let named = plan.kind == Kind::Object || refused.iter().any(brings);
         if !named {
             assert_eq!(unnamed(&edits), unnamed(refused), "the copies are the same");
         }
@@ -467,9 +474,9 @@ impl Session {
             !self.judge(&update, &who, said),
             "only the editor refuses {said}"
         );
-        if plan.kind == Kind::Object {
+        if named {
             // The rejection of a suggested picture leaves the text as it was, but no picture is a
-            // commenter's to change.
+            // commenter's to change, or to move with the text around it.
             self.count("picture refused");
             return;
         }

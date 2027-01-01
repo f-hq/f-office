@@ -39,6 +39,18 @@ pub(crate) struct NextNumbers {
     paragraph: u32,
 }
 
+/// A paragraph ID that the text `name` gives, always the same one.
+#[must_use]
+pub fn named_number(name: &str) -> u32 {
+    // The hash FNV-1a, whose two constants spread short names over all 32 bits.
+    const BASIS: u32 = 0x811C_9DC5;
+    const PRIME: u32 = 0x0100_0193;
+    let hash = name.bytes().fold(BASIS, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(PRIME)
+    });
+    (hash & MAX_PARA_ID).max(1)
+}
+
 impl NextNumbers {
     /// The numbers above those of the main part `main`.
     pub(crate) fn of_main(main: &XmlPart) -> Self {
@@ -143,23 +155,34 @@ impl NextNumbers {
     /// reserve, above the last that they gave, as eight hexadecimal digits in upper case; the
     /// numbers then give it no more. None when every ID up to the largest is taken.
     pub(crate) fn take_paragraph_id(&mut self) -> Option<String> {
-        let free =
-            (self.paragraph.max(1)..=MAX_PARA_ID).find(|id| !self.paragraphs.contains(id))?;
+        let from = self.paragraph.max(1);
+        let free = (from..=MAX_PARA_ID)
+            .chain(1..from)
+            .find(|id| !self.paragraphs.contains(id))?;
         Arc::make_mut(&mut self.paragraphs).insert(free);
         self.paragraph = free.saturating_add(1);
         Some(format!("{free:08X}"))
     }
 
+    /// A free paragraph ID for the comment `comment`, which its file gives none: the same one in
+    /// every copy of the document.
+    pub(super) fn take_paragraph_id_of(&mut self, comment: &str) -> Option<String> {
+        let first = named_number(comment);
+        let next = std::mem::replace(&mut self.paragraph, first);
+        let taken = self.take_paragraph_id();
+        self.paragraph = next;
+        taken
+    }
+
+    /// Makes the numbers look for the next free paragraph ID from `first` on, or from the first one
+    /// for none.
+    pub(crate) fn start_paragraph_ids(&mut self, first: Option<u32>) {
+        self.paragraph = first.unwrap_or(1);
+    }
+
     /// Reserves the paragraph ID `id`, in hexadecimal digits, such as the ID of a comment that
     /// an edit brings into the source: the numbers give it no more. Says whether the ID was
     /// free: no part held it, and the numbers had not given or reserved it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the comments of the planner of package changes reserve their IDs here next"
-        )
-    )]
     pub(super) fn reserve_paragraph_id(&mut self, id: &str) -> bool {
         let Ok(id) = u32::from_str_radix(id.trim(), HEX_RADIX) else {
             return false;

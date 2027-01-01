@@ -6,17 +6,19 @@
 
 use f_office_xml::NodeKey;
 
+use super::moves::is_half;
 use super::revisions::{RevisionStamp, prefix, track_attrs};
 use super::tags::rename_element_tags;
 use super::{Work, check_range, first_key, piece_of};
 use crate::ns::W;
 use crate::source_tree::SourceTree;
 use crate::text_source::{Affinity, SourcePosition, TextSourceMap};
+use crate::transaction::elements::INSERTED;
 use crate::transaction::markup::{check_unlocked, index_in_parent};
 use crate::transaction::{BlockChange, EditRange, Refusal, RevisionMark};
 
 /// The tracked changes that hold runs.
-const HOLDERS: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
+pub(super) const HOLDERS: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
 
 /// The text elements of a run by their names in shown and in deleted text.
 const TEXTS: [(&str, &str); 2] = [("t", "delText"), ("instrText", "delInstrText")];
@@ -41,7 +43,8 @@ impl Work<'_> {
         }
         let runs = self.free_runs(paragraph, &bytes)?;
         for run in &runs {
-            self.name_texts(*run, deleted.is_some())?;
+            let is_deleted = deleted.is_some_and(|mark| mark.move_name().is_none());
+            self.name_texts(*run, is_deleted)?;
         }
         for stretch in self.stretches_of(&runs) {
             self.mark_stretch(&stretch, inserted, deleted)?;
@@ -79,7 +82,8 @@ impl Work<'_> {
     }
 
     /// Wraps the runs `stretch`, which no tracked change holds, in an insertion by `inserted`
-    /// and in a deletion by `deleted`, which stands within the insertion.
+    /// and in a deletion by `deleted`, which stands within the insertion, each a half of a move
+    /// when its mark names one.
     pub(super) fn mark_stretch(
         &mut self,
         stretch: &[NodeKey],
@@ -87,16 +91,33 @@ impl Work<'_> {
         deleted: Option<&RevisionMark>,
     ) -> Result<(), Refusal> {
         let deletion = match deleted {
-            Some(mark) => self.wrap(stretch, "del", mark)?,
+            Some(mark) => self.wrap_marked(stretch, ["del", "moveFrom"], mark)?,
             None => None,
         };
         if let Some(mark) = inserted {
             match deletion {
-                Some(deletion) => self.wrap(&[deletion], "ins", mark)?,
-                None => self.wrap(stretch, "ins", mark)?,
+                Some(deletion) => self.wrap_marked(&[deletion], INSERTED, mark)?,
+                None => self.wrap_marked(stretch, INSERTED, mark)?,
             };
         }
         Ok(())
+    }
+
+    /// Wraps `nodes` in the first of the tracked changes `locals` by `mark`, or in the second as a
+    /// half of the move that `mark` names.
+    fn wrap_marked(
+        &mut self,
+        nodes: &[NodeKey],
+        [alone, half]: [&str; 2],
+        mark: &RevisionMark,
+    ) -> Result<Option<NodeKey>, Refusal> {
+        let Some(name) = mark.move_name() else {
+            return self.wrap(nodes, alone, mark);
+        };
+        let change = self.wrap(nodes, half, mark)?;
+        self.moved
+            .extend(change.map(|change| (change, name.to_owned())));
+        Ok(change)
     }
 
     /// Splits the run that holds the byte `offset` of the text of `paragraph` there, when text
@@ -218,6 +239,8 @@ impl Work<'_> {
     /// Takes away each tracked change that holds `run`, whose content goes where it stood.
     pub(super) fn free_run(&mut self, run: NodeKey) -> Result<(), Refusal> {
         while let Some(holder) = self.holder(run) {
+            self.frees_moves |= is_half(&self.part, holder);
+            self.moved.remove(&holder);
             let parent = self.part.parent(holder).ok_or(Refusal::NotEditable)?;
             let at = index_in_parent(&self.part, holder).ok_or(Refusal::NotEditable)?;
             let content: Vec<NodeKey> = self.part.children(holder).collect();
