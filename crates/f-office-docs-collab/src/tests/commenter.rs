@@ -1560,22 +1560,10 @@ fn a_commenter_suggests_no_table_rows_or_table_within_a_cell_and_no_row_deletion
     shared.room.check();
 }
 
-#[test]
-fn a_change_of_a_table_by_its_controls_does_not_pass() {
-    let mut shared = Shared::new(&["one"]);
-    // Ada makes the columns unequal, so that Distribute Columns changes them.
-    let cell = first_cell(&shared.room.clients[0]).1;
-    let change = 600;
-    edit(
-        shared.room.client(0),
-        Edit::ResizeTableColumn { cell, change },
-    );
-    assert!(shared.send(0).is_some(), "Ada's change reaches the room");
-    let client = &shared.room.clients[1];
-    let (paragraph, cell) = first_cell(client);
-    let source = client.source();
-    let other = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[1].cell;
-    let structural = [
+/// Each structural edit of a table by its controls, on cells of the first row of the first
+/// table: `cell`, the first, whose paragraph is `paragraph`, and `other`, the second.
+fn structural_table_edits(paragraph: NodeKey, cell: NodeKey, other: NodeKey) -> Vec<Edit> {
+    vec![
         Edit::MergeCells {
             first: cell,
             last: other,
@@ -1656,8 +1644,25 @@ fn a_change_of_a_table_by_its_controls_does_not_pass() {
                 CellTextDirection::TopToBottom,
             ))],
         },
-    ];
-    for change in structural {
+    ]
+}
+
+#[test]
+fn a_change_of_a_table_by_its_controls_does_not_pass() {
+    let mut shared = Shared::new(&["one"]);
+    // Ada makes the columns unequal, so that Distribute Columns changes them.
+    let cell = first_cell(&shared.room.clients[0]).1;
+    let change = 600;
+    edit(
+        shared.room.client(0),
+        Edit::ResizeTableColumn { cell, change },
+    );
+    assert!(shared.send(0).is_some(), "Ada's change reaches the room");
+    let client = &shared.room.clients[1];
+    let (paragraph, cell) = first_cell(client);
+    let source = client.source();
+    let other = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[1].cell;
+    for change in structural_table_edits(paragraph, cell, other) {
         let snapshot = shared.server.export_snapshot().unwrap();
         let mut other = join(&snapshot, 9);
         sign_in(&mut other, "Bo", Some(BO));
@@ -2076,7 +2081,8 @@ fn a_commenter_takes_back_a_deletion_that_a_picture_went_into_at_the_same_time()
     shared.room.check();
     for client in &shared.room.clients {
         let source = client.source();
-        assert!(source.tracked_changes().is_empty());
+        let changes = source.tracked_changes();
+        assert!(changes.is_empty(), "{changes:?}");
         let paragraph = body_paragraphs(source)[0];
         let text = source.text(paragraph).unwrap().text().to_owned();
         assert_eq!(text, "first \u{FFFC}paragraph");

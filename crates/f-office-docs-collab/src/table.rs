@@ -814,7 +814,7 @@ impl PrefixBest {
             if chain.0 > slot.0 {
                 *slot = chain;
             }
-            at += at & at.wrapping_neg();
+            at += at.isolate_lowest_one();
         }
     }
 }

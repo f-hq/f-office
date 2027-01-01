@@ -148,7 +148,7 @@ impl Work<'_> {
             return Err(Refusal::InvalidValue);
         }
         if height > 1 {
-            return if height % rows == 0 {
+            return if height.is_multiple_of(rows) {
                 Ok(())
             } else {
                 Err(Refusal::InvalidValue)

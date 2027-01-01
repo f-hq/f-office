@@ -550,7 +550,8 @@ fn an_accepted_deletion_takes_away_the_comments_whose_references_it_holds() {
     };
     let bytes = edited(&commented_in_a_deletion(), |_| vec![review(true)]);
     let source = open(&bytes);
-    assert!(source.comment_threads().is_empty());
+    let threads = source.comment_threads();
+    assert!(threads.is_empty(), "{threads:?}");
     let comments = part_text(&bytes, "word/comments.xml").unwrap();
     assert!(!comments.contains("<w:comment "), "{comments}");
     let main = part_text(&bytes, "word/document.xml").unwrap();

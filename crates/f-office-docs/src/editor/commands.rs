@@ -1148,7 +1148,7 @@ pub enum TableEdit {
     /// (Ctrl+Shift+Enter) does (**Table split**).
     SplitTable,
     /// Make the rows of the selection repeat at the top of each page when `repeat`, or stop
-    /// them, as Word's Repeat Header Rows does: [`crate::EditorSession::header_rows`] says
+    /// them, as Word's Repeat Header Rows does: [`super::EditorSession::header_rows`] says
     /// whether the command is on and whether it can run.
     RepeatHeaderRows {
         /// Whether the rows repeat.

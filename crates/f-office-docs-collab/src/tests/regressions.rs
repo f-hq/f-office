@@ -565,7 +565,8 @@ fn an_accepted_deletion_takes_away_the_comment_whose_reference_it_holds_in_every
     room.sync();
     room.check();
     for client in &room.clients {
-        assert!(client.source().comment_threads().is_empty());
+        let threads = client.source().comment_threads();
+        assert!(threads.is_empty(), "{threads:?}");
         let file = open_source(&client.doc().export_docx().unwrap()).unwrap();
         assert_eq!(dump(&file), dump(client.source()));
     }

@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use f_office_xml::{Error as XmlError, NodeKey};
 
+use super::numbers::NextNumbers;
 use super::revisions::text::{new_text, tracked_text};
 use super::revisions::{RevisionStamp, TrackFault, prefix, track_attrs};
 use super::{MARK_ONLY, Work, check_range, first_key, piece, piece_of};
@@ -54,6 +55,14 @@ pub(super) fn refusal(fault: Fault) -> Refusal {
         }
         Fault::Track(TrackFault::NotInRun) => Refusal::NotEditable,
     }
+}
+
+/// The next annotation number of `numbers` for a mark of a tracked change, or the fault of a
+/// refused edit when no number is free.
+pub(super) fn next_annotation(numbers: &mut NextNumbers) -> Result<u64, Fault> {
+    numbers
+        .take_annotation()
+        .ok_or(Fault::Refused(Refusal::NoFreeNumber))
 }
 
 /// Whether an element at the byte `at` of a paragraph's text that takes `width` bytes of it
@@ -171,11 +180,7 @@ impl<'d> Work<'d> {
     ) -> Result<(), Refusal> {
         let w = prefix(&self.part, paragraph).map_err(|fault| refusal(fault.into()))?;
         let numbers = &mut self.numbers;
-        let mut next_id = || {
-            numbers
-                .take_annotation()
-                .ok_or(Fault::Refused(Refusal::NoFreeNumber))
-        };
+        let mut next_id = || next_annotation(numbers);
         let mut check = |_: NodeKey, _: &str| Ok(());
         let units = tracked_text(
             &self.part,

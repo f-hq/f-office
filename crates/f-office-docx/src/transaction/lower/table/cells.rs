@@ -160,7 +160,7 @@ impl Work<'_> {
                 .copied()
                 .collect()
         };
-        let pattern = rows.get(block.rows.0).map(inside).unwrap_or_default();
+        let pattern = rows.get(block.rows.0).map_or_default(inside);
         let mut caret = None;
         for index in block.rows.0..rows.len() {
             let row_node = rows.get(index).ok_or(Refusal::NoSuchElement)?.node;

@@ -100,9 +100,10 @@ fn caret(applied: &Applied) -> Option<NodeKey> {
 
 /// A cell 3,000 twips wide that holds a paragraph for each of `texts`.
 fn cell_of(texts: &[&str]) -> String {
-    let paragraphs: String = (texts.iter())
-        .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
-        .collect();
+    let paragraphs = texts.iter().fold(String::new(), |mut all, text| {
+        let _ = write!(all, "<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        all
+    });
     format!(r#"<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>{paragraphs}</w:tc>"#)
 }
 
@@ -132,8 +133,9 @@ fn tracked_table(rows: &[String]) -> Vec<u8> {
     tracking(&format!("{}{AFTER}", table(&[3000, 3000], "", rows)))
 }
 
-#[test]
-fn rows_deleted_while_tracking_stay_marked_until_a_review_takes_or_keeps_them() {
+/// Three rows of two cells, and the same table with the middle row deleted while the document
+/// tracks its changes.
+fn middle_row_deleted() -> ([String; 3], Applied) {
     let rows = [row(&["A", "B"]), row(&["C", "D"]), row(&["E", "F"])];
     let original = tracked_table(&rows);
     let applied = apply_checked_by(&original, Some(AUTHOR), |source| {
@@ -142,13 +144,24 @@ fn rows_deleted_while_tracking_stay_marked_until_a_review_takes_or_keeps_them() 
             last: paragraph_of(source, "D"),
         }]
     });
+    (rows, applied)
+}
+
+#[test]
+fn rows_deleted_while_tracking_stay_marked_as_deleted_rows() {
+    let (_, applied) = middle_row_deleted();
     let xml = body(&applied.source);
     assert_eq!(xml.matches("<w:tr>").count(), 3, "{xml}");
-    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id="#).count(), 1, "{xml}");
+    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id=""#).count(), 1, "{xml}");
     assert_eq!(xml.matches("<w:delText>").count(), 2, "{xml}");
     assert!(xml.contains(r#"w:author="Alice""#));
     assert!(xml.contains("<w:delText>C</w:delText>"));
     assert_eq!(caret(&applied), Some(paragraph_of(&applied.source, "E")));
+}
+
+#[test]
+fn a_review_takes_or_keeps_rows_deleted_while_tracking() {
+    let (rows, applied) = middle_row_deleted();
     assert_eq!(
         reviewed(&applied.bytes, false),
         table(&[3000, 3000], "", &rows) + AFTER
@@ -191,7 +204,7 @@ fn a_row_that_the_revision_author_inserted_goes_at_once_and_another_is_marked() 
     });
     let xml = body(&by_bob.source);
     assert_eq!(xml.matches("<w:tr>").count(), 2, "{xml}");
-    assert!(xml.contains(r#"<w:del w:id="#) && xml.contains(r#"w:author="Bob""#));
+    assert!(xml.contains(r#"<w:del w:id=""#) && xml.contains(r#"w:author="Bob""#));
     assert_eq!(
         reviewed(&by_bob.bytes, true),
         table(&[3000, 3000], "", &rows) + AFTER
@@ -208,7 +221,7 @@ fn a_table_deleted_while_tracking_marks_each_row_and_an_acceptance_takes_it_away
         }]
     });
     let xml = body(&applied.source);
-    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id="#).count(), 2, "{xml}");
+    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id=""#).count(), 2, "{xml}");
     assert_eq!(
         caret(&applied),
         Some(paragraph_of(&applied.source, "after"))
@@ -628,5 +641,5 @@ fn the_table_commands_without_a_tracked_form_are_refused_while_the_document_trac
         }]
     });
     let xml = body(&rows_deleted.source);
-    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id="#).count(), 1, "{xml}");
+    assert_eq!(xml.matches(r#"<w:trPr><w:del w:id=""#).count(), 1, "{xml}");
 }

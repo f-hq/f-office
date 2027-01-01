@@ -13,7 +13,7 @@ use super::super::super::{BlockChange, Refusal};
 use super::super::Work;
 use super::super::order::ROW_PROPERTIES;
 use super::super::revisions::{RevisionStamp, mark_deleted_content, prefix};
-use super::super::tracked::{Fault, refusal};
+use super::super::tracked::{next_annotation, refusal};
 use crate::ns::W;
 
 impl Work<'_> {
@@ -125,11 +125,7 @@ impl Work<'_> {
         };
         let w = prefix(&self.part, paragraph).map_err(|fault| refusal(fault.into()))?;
         let numbers = &mut self.numbers;
-        let mut next_id = || {
-            numbers
-                .take_annotation()
-                .ok_or(Fault::Refused(Refusal::NoFreeNumber))
-        };
+        let mut next_id = || next_annotation(numbers);
         let mut markup = String::new();
         for child in content {
             markup.push_str(
