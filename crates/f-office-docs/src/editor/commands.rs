@@ -877,7 +877,7 @@ pub enum EditorCommand {
     /// Hide or show the blocks below every heading.
     SetAllHeadingsCollapsed(bool),
     /// Accept the tracked changes of the scope that the range of the text with every change shown
-    /// meets, those of one listed change (`TrackedChange::shown`, `TrackedChangeKind::scope`).
+    /// meets, those of one listed change (`TrackedChange::shown`, `TrackedChange::scope`).
     AcceptChange(EditRange, ChangeScope),
     /// Reject the tracked changes that [`Self::AcceptChange`] takes.
     RejectChange(EditRange, ChangeScope),

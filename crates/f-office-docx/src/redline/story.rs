@@ -678,7 +678,7 @@ fn collect(doc: &XmlDoc, node: NodeId, local: &str, out: &mut Vec<NodeId>) {
 }
 
 /// The children of the properties `node` as they compare: each child element but those of
-/// `skip`, each as [`canonical_element`] gives it.
+/// `skip`, each as `canonical_element` gives it.
 #[must_use]
 pub fn canonical(doc: &XmlDoc, node: NodeId, skip: &[&str]) -> String {
     let mut out = String::new();

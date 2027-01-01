@@ -719,7 +719,7 @@ pub enum Edit {
         /// The text whose tracked changes are accepted, in the text that shows every change
         /// ([`TrackedChange::shown`]).
         range: EditRange,
-        /// Which of them, such as those of one listed change ([`TrackedChangeKind::scope`]);
+        /// Which of them, such as those of one listed change ([`TrackedChange::scope`]);
         /// none for every one.
         scope: Option<ChangeScope>,
     },
