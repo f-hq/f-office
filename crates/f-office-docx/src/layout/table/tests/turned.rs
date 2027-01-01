@@ -968,110 +968,104 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
     assert!(b1 - b0 < v1 - v0);
 }
 
-#[test]
-fn stand_upright_uses_nominal_size_integer_midpoints_and_synthetic_bold_across_shift() {
-    struct ConfigurableVertFont {
-        upm: u16,
-        script_top: u16,
-        descent: u16,
-        frame: Option<(i16, i16)>,
-        widens: bool,
-        strokes: bool,
-    }
-    impl crate::Fonts for ConfigurableVertFont {
-        fn face(
-            &self,
-            _family: &f_office_fonts::FamilyName,
-            bold: bool,
-            _italic: bool,
-        ) -> Option<crate::ChosenFace> {
-            Some(crate::ChosenFace {
-                font: f_office_fonts::FontId::from_index(1),
-                metrics: crate::FaceMetrics {
-                    units_per_em: self.upm,
-                    hhea_ascender: i16::try_from(self.script_top).unwrap(),
-                    hhea_descender: -i16::try_from(self.descent).unwrap(),
-                    hhea_line_gap: 0,
-                    typo_line_gap: 0,
-                    descent: self.descent,
-                    underline_position: -25,
-                    underline_thickness: 12,
-                    strikeout_position: 64,
-                    strikeout_thickness: 12,
-                    superscript_offset: 0,
-                    subscript_offset: 0,
-                    superscript_size: 0,
-                    subscript_size: 0,
-                    line_top: self.script_top,
-                    script_top: self.script_top,
-                    east_asian: true,
-                    average_width: i16::try_from(self.upm / 2).unwrap(),
-                    target_units_per_em: None,
-                    emoji_advance: None,
-                },
-                stands_in: false,
-                synthetic_bold: crate::SyntheticBold::of(bold && self.widens, bold && self.strokes),
-                synthetic_italic: false,
-            })
-        }
-        fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
-            Some(u32::from(ch))
-        }
-        fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
-            Some(self.upm)
-        }
-        fn vertical_origin_y(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<i16> {
-            Some(i16::try_from(self.script_top).unwrap())
-        }
-        fn ideograph_frame(&self, _font: f_office_fonts::FontId) -> Option<(i16, i16)> {
-            self.frame
-        }
-    }
+struct ConfigurableVertFont {
+    upm: u16,
+    script_top: u16,
+    descent: u16,
+    frame: Option<(i16, i16)>,
+    widens: bool,
+    strokes: bool,
+}
 
-    let measure_across_dots = |dir: &str,
-                               font: &ConfigurableVertFont,
-                               hp: u32,
-                               bold: bool|
-     -> i64 {
-        use crate::testing::WordParts;
-        let b = if bold { "<w:b/>" } else { "" };
-        let body = format!(
-            concat!(
-                r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
-                r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
-                r#"</w:tblPr><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>"#,
-                r#"<w:tr><w:trPr><w:trHeight w:val="3600" w:hRule="exact"/></w:trPr>"#,
-                r#"<w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/><w:textDirection w:val="{dir}"/></w:tcPr>"#,
-                r#"<w:p><w:r><w:rPr>{b}<w:sz w:val="{hp}"/></w:rPr><w:t>A国</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
-            ),
-            dir = dir,
-            b = b,
-            hp = hp,
-        );
-        let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
-        let package =
-            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        let arts = crate::ArtPictures::new();
-        let options = crate::Options::default();
-        let list = crate::layout(&package, (font, &arts), &options)
-            .unwrap()
-            .value;
-        let mut runs = Vec::new();
-        collect_glyph_runs(list.pages()[0].items(), &mut runs);
-        let latin = &runs.iter().find(|r| r.text == "A").unwrap().glyphs[0];
-        let ea = &runs.iter().find(|r| r.text == "国").unwrap().glyphs[0];
-        let diff = if dir == "tbRlV" {
-            latin.x.units() - ea.x.units()
-        } else {
-            ea.y.units() - latin.y.units()
-        };
-        f_office_units::div_round(diff, 3_048)
+impl crate::Fonts for ConfigurableVertFont {
+    fn face(
+        &self,
+        _family: &f_office_fonts::FamilyName,
+        bold: bool,
+        _italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        Some(crate::ChosenFace {
+            font: f_office_fonts::FontId::from_index(1),
+            metrics: crate::FaceMetrics {
+                units_per_em: self.upm,
+                hhea_ascender: i16::try_from(self.script_top).unwrap(),
+                hhea_descender: -i16::try_from(self.descent).unwrap(),
+                hhea_line_gap: 0,
+                typo_line_gap: 0,
+                descent: self.descent,
+                underline_position: -25,
+                underline_thickness: 12,
+                strikeout_position: 64,
+                strikeout_thickness: 12,
+                superscript_offset: 0,
+                subscript_offset: 0,
+                superscript_size: 0,
+                subscript_size: 0,
+                line_top: self.script_top,
+                script_top: self.script_top,
+                east_asian: true,
+                average_width: i16::try_from(self.upm / 2).unwrap(),
+                target_units_per_em: None,
+                emoji_advance: None,
+            },
+            stands_in: false,
+            synthetic_bold: crate::SyntheticBold::of(bold && self.widens, bold && self.strokes),
+            synthetic_italic: false,
+        })
+    }
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+    fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
+        Some(self.upm)
+    }
+    fn vertical_origin_y(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<i16> {
+        Some(i16::try_from(self.script_top).unwrap())
+    }
+    fn ideograph_frame(&self, _font: f_office_fonts::FontId) -> Option<(i16, i16)> {
+        self.frame
+    }
+}
+
+fn measure_turned_across_dots(dir: &str, font: &ConfigurableVertFont, hp: u32, bold: bool) -> i64 {
+    use crate::testing::WordParts;
+    let b = if bold { "<w:b/>" } else { "" };
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
+            r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
+            r#"</w:tblPr><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="3600" w:hRule="exact"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/><w:textDirection w:val="{dir}"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:rPr>{b}<w:sz w:val="{hp}"/></w:rPr><w:t>A国</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        ),
+        dir = dir,
+        b = b,
+        hp = hp,
+    );
+    let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let arts = crate::ArtPictures::new();
+    let options = crate::Options::default();
+    let list = crate::layout(&package, (font, &arts), &options)
+        .unwrap()
+        .value;
+    let mut runs = Vec::new();
+    collect_glyph_runs(list.pages()[0].items(), &mut runs);
+    let latin = &runs.iter().find(|r| r.text == "A").unwrap().glyphs[0];
+    let ea = &runs.iter().find(|r| r.text == "国").unwrap().glyphs[0];
+    let diff = if dir == "tbRlV" {
+        latin.x.units() - ea.x.units()
+    } else {
+        ea.y.units() - latin.y.units()
     };
+    f_office_units::div_round(diff, 3_048)
+}
 
-    // 1. Nominal face.size scaling (SimSun 10.5 pt: 87.5 -> 88 dots): R(88/2) - R(88*92/256) = 12,
-    //    not 13 (which happened when snapped glyphs.size disabled drawn_axis scaling).
-    //    Synthetic bold adds floor(256/50)/2 = 2/256 to half-em: R(88*130/256) - 32 = 13 (+1),
-    //    and at 36 pt (300 dots): regular 42, bold 44 (+2).
+#[test]
+fn stand_upright_uses_nominal_size_and_synthetic_bold_across_shift() {
+    // SimSun 10.5 pt (87.5 -> 88 dots): regular R(88/2) - R(88*92/256) = 12, bold 13 (+1);
+    // 36 pt (300 dots): regular 42, bold 44 (+2).
     let simsun = ConfigurableVertFont {
         upm: 256,
         script_top: 220,
@@ -1080,15 +1074,7 @@ fn stand_upright_uses_nominal_size_integer_midpoints_and_synthetic_bold_across_s
         widens: true,
         strokes: true,
     };
-    for dir in ["tbRlV", "lrTbV"] {
-        assert_eq!(measure_across_dots(dir, &simsun, 21, false), 12, "{dir}");
-        assert_eq!(measure_across_dots(dir, &simsun, 21, true), 13, "{dir}");
-        assert_eq!(measure_across_dots(dir, &simsun, 72, false), 42, "{dir}");
-        assert_eq!(measure_across_dots(dir, &simsun, 72, true), 44, "{dir}");
-    }
-
-    // 2. Widen-without-stroke synthetic bold (BIZ UDMincho Medium, upm=2048, widens=true,
-    //    strokes=false): adds floor(2048/50)/2 = 20/2048, giving 36 -> 39 (+3) at 36 pt.
+    // BIZ UDMincho Medium (upm=2048, widens without stroking): 36 pt regular 36, bold 39 (+3).
     let biz_ud = ConfigurableVertFont {
         upm: 2048,
         script_top: 1802,
@@ -1098,13 +1084,18 @@ fn stand_upright_uses_nominal_size_integer_midpoints_and_synthetic_bold_across_s
         strokes: false,
     };
     for dir in ["tbRlV", "lrTbV"] {
-        assert_eq!(measure_across_dots(dir, &biz_ud, 72, false), 36, "{dir}");
-        assert_eq!(measure_across_dots(dir, &biz_ud, 72, true), 39, "{dir}");
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 21, false), 12);
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 21, true), 13);
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 72, false), 42);
+        assert_eq!(measure_turned_across_dots(dir, &simsun, 72, true), 44);
+        assert_eq!(measure_turned_across_dots(dir, &biz_ud, 72, false), 36);
+        assert_eq!(measure_turned_across_dots(dir, &biz_ud, 72, true), 39);
     }
+}
 
-    // 3. Integer design-unit midpoints:
-    //    - Yu Gothic BASE icfb=-143, icft=1700 -> (-143+1700)/2 = 778 (gives 10 at 9 pt, not 9).
-    //    - Microsoft YaHei win (2167, 536) -> (2167-536)/2 = 815 (gives 12 at 14 pt, 26 at 30 pt).
+#[test]
+fn stand_upright_uses_integer_design_unit_midpoints() {
+    // Yu Gothic BASE icfb=-143, icft=1700 -> (-143+1700)/2 = 778 (gives 10 at 9 pt, 16 at 15 pt).
     let yu_gothic = ConfigurableVertFont {
         upm: 2048,
         script_top: 2017,
@@ -1113,9 +1104,16 @@ fn stand_upright_uses_nominal_size_integer_midpoints_and_synthetic_bold_across_s
         widens: false,
         strokes: false,
     };
-    assert_eq!(measure_across_dots("tbRlV", &yu_gothic, 18, false), 10);
-    assert_eq!(measure_across_dots("tbRlV", &yu_gothic, 30, false), 16);
+    assert_eq!(
+        measure_turned_across_dots("tbRlV", &yu_gothic, 18, false),
+        10
+    );
+    assert_eq!(
+        measure_turned_across_dots("tbRlV", &yu_gothic, 30, false),
+        16
+    );
 
+    // Microsoft YaHei win (2167, 536) -> (2167-536)/2 = 815 (gives 12 at 14 pt, 26 at 30 pt).
     let yahei = ConfigurableVertFont {
         upm: 2048,
         script_top: 2167,
@@ -1124,8 +1122,8 @@ fn stand_upright_uses_nominal_size_integer_midpoints_and_synthetic_bold_across_s
         widens: false,
         strokes: false,
     };
-    assert_eq!(measure_across_dots("tbRlV", &yahei, 28, false), 12);
-    assert_eq!(measure_across_dots("tbRlV", &yahei, 60, false), 26);
+    assert_eq!(measure_turned_across_dots("tbRlV", &yahei, 28, false), 12);
+    assert_eq!(measure_turned_across_dots("tbRlV", &yahei, 60, false), 26);
 }
 
 struct ProportionalVertFont;
