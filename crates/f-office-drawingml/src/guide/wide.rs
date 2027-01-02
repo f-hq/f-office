@@ -299,7 +299,8 @@ impl Wide {
 
     /// Converts to `i128` when within [`fixed::LIMIT`].
     pub(crate) fn to_limited(self) -> Option<i128> {
-        self.to_i128().filter(|value| value.abs() <= fixed::LIMIT)
+        self.to_i128()
+            .filter(|value| value.unsigned_abs() <= fixed::LIMIT.unsigned_abs())
     }
 
     pub(crate) fn add(self, other: Self) -> Option<Self> {
@@ -326,6 +327,7 @@ impl Wide {
         }
         if let (Some(a), Some(b), Some(c)) = (self.to_i128(), other.to_i128(), divisor.to_i128())
             && let Some(prod) = a.checked_mul(b)
+            && !(prod == i128::MIN && c == -1)
         {
             return Some(Self::from_i128(fixed::rounded(prod, c)));
         }

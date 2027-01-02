@@ -209,3 +209,38 @@ fn wide_mul_div_handles_full_width_and_sqrt_boundaries() {
     );
     assert_eq!(Wide::from_i128(i128::MIN).to_i128(), Some(i128::MIN));
 }
+
+#[test]
+fn wide_mul_div_avoids_i128_min_div_neg_one_overflow() {
+    use super::wide::Wide;
+    let min = Wide::from_i128(i128::MIN);
+    assert_eq!(min.to_limited(), None);
+    let neg_one = Wide::from_i128(-1);
+    let pos_2_127 = min
+        .mul_div_round(Wide::from_i128(1), neg_one)
+        .expect("2^127 fits in Wide");
+    assert_eq!(pos_2_127.to_i128(), None);
+    assert_eq!(pos_2_127.to_limited(), None);
+    // Dividing 2^127 by 2^120 yields 128 exactly.
+    let back = pos_2_127.mul_div_round(Wide::from_i128(1), Wide::from_i128(1i128 << 120));
+    assert_eq!(back, Some(Wide::from_i128(128)));
+
+    // Four guides whose intermediate product is `i128::MIN` divided by `-1`.
+    let crafted = [
+        ("a", "*/ 1073741824 1073741824 1"),
+        ("b", "*/ -34359738368 1 1"),
+        ("c", "*/ -1 1 65536"),
+        ("d", "*/ a b c"),
+    ];
+    assert_eq!(last(&crafted, [600, 400]), None);
+    // Scaling the 2^127 result back inside `fixed::LIMIT` succeeds cleanly.
+    let scaled_back = [
+        ("a", "*/ 1073741824 1073741824 1"),
+        ("b", "*/ -34359738368 1 1"),
+        ("c", "*/ -1 1 65536"),
+        ("d", "*/ a b c"),
+        ("e", "*/ d 1 a"),
+        ("f", "*/ e 1 65536"),
+    ];
+    assert_eq!(last(&scaled_back, [600, 400]), Some(34_359_738_368 * ONE));
+}

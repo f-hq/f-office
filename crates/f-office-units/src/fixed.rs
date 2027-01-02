@@ -35,6 +35,7 @@ const QUARTER_PI: i128 = 3_622_009_729_038_561_421;
 
 /// `dividend` ÷ `divisor`, rounded to the nearest whole number, a half away from 0; the
 /// quotient is 0 for a divisor of 0, which a shape of no width or no height asks for.
+/// Callers must not pass `(i128::MIN, -1)`, whose exact quotient `2^127` does not fit in `i128`.
 #[must_use]
 pub fn rounded(dividend: i128, divisor: i128) -> i128 {
     if divisor == 0 {
