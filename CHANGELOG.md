@@ -6,9 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
+### Added
+
+- Add Word's context-menu search box, horizontal Paste Options icon row, Font and Paragraph dialogs (applying only changed settings in one undo step), Format Painter double-click lock, multi-range selection, collapsible headings, and tracked move cards in the editor.
+- Add interactive table editing controls and live room sync: hover insert/resize handles, cell selection and drag-move or Ctrl-copy, Delete and Backspace over selected cells, Split Cells, Delete Cells, Split Table, Repeat Header Rows, Distribute Rows, Table Properties, cell Text Direction, cell-only word count, and named undo/redo steps.
+- Add interactive shapes, text boxes, picture styles, and captions in the editor and live rooms: draw shapes and text boxes, edit picture wrap polygons with draggable handles, multi-select and group/ungroup objects, set exact position/wrapping/size in the Layout dialog, apply picture styles and Save as picture, and insert SEQ-field captions.
+- Add review panel filter tabs (`All`, `@mentions me` with unread badge, `Active`, and `Resolved`), 18-emoji comment reactions, and `@mention` autocomplete in the editor and `@f-office/docs-editor` host bridge.
+- Export the editor's design tokens from `@f-office/docs-editor/tokens.css`, reduce the editor WebAssembly module by ~2 MiB, and support `w:pgNum` page number elements and `w16se:symEx` symbol extensions.
+- Render Word 2007 chart styles, chart Data Callout label tails, multi-level chart data table categories, 3-D chart axis titles, reversed 3-D categories, horizontal 3-D bar value axes, scaled DrawingML outer shadows, and SmartArt shape picture fills.
+
 ### Fixed
 
-- Stretch the shapes, pictures and text boxes inside a drawing group or canvas to its relative size (`wp14:sizeRelH`, `wp14:sizeRelV`), as Word for Windows does (#21, thanks @siongkong).
+- Stretch shapes, pictures, and text boxes inside a drawing group or canvas to its relative size (`wp14:sizeRelH`, `wp14:sizeRelV`), and scale rotated child parts accurately (#21, thanks @siongkong).
+- Break lines between CJK ideographs using each run's East Asian language (#20, thanks @siongkong).
+- Select the Latin font slot and Word for Windows substitute faces for unmarked Indic and Thai scripts (#22, thanks @siongkong).
+- Emit per-glyph `/ToUnicode` mappings for multi-glyph clusters with RTL logical order, OpenType CFF safety, and Indic split-vowel accuracy so copying text from exported PDFs matches Word (#23, #24, thanks @siongkong).
+- Assign even and odd page hands by page place for booklets, mirrored margins, gutters, frames, change bars, and odd/even section breaks (#25, thanks @siongkong).
+- Skip hidden line breaks (`<w:br/>` and `<w:cr/>` inside `w:vanish` runs) instead of inserting empty lines (#28, thanks @RazorII).
+- Honor a document's own line-breaking character lists (`w:noLineBreaksBefore` and `w:noLineBreaksAfter`) (thanks @Ryujiyasu).
+- Keep single-cell selection contained inside the clicked or dragged cell when triple-clicking or dragging into cell right padding, and fix a layout panic on page or column breaks inserted after tables.
+- Evaluate DrawingML shape guides with 256-bit intermediates (fixing circular arrow presets) and guard `i128::MIN / -1` against overflow on crafted shapes.
+- Improve Word-for-Windows layout and graphics fidelity across SmartArt data-part paragraph spacing, EMF `LOGFONT` `lfWidth` scaling, EMF+ clamped axial gradients, VML `visibility:hidden` and `recolortarget`, custom tab-stop ordering, vertical East Asian upright alignment, `U+3000` compression under `compressPunctuation`, overstrike `EQ` boxes, and multi-peer review/table collaboration edge cases.
 
 ## [0.17.0] - 2026-12-31
 
@@ -639,7 +659,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/f-hq/f-office/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/f-hq/f-office/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/f-hq/f-office/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.16.0

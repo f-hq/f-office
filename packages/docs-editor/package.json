@@ -1,6 +1,6 @@
 {
   "name": "@f-office/docs-editor",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Interactive Word-exact DOCX editor for web pages: the F-Office document editor as WebAssembly with a typed JavaScript host and automatic open fonts.",
   "license": "MIT",
   "type": "module",
@@ -50,7 +50,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@f-office/core": "^0.17.0"
+    "@f-office/core": "^0.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
